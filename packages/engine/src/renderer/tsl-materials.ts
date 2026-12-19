@@ -155,7 +155,8 @@ export function createBodyMaterial(
           mul(boilFactor, float(0.75)),
         );
         if (textures.earthClouds !== undefined) {
-          const cloudUv = vec2(add(uv().x, mul(timeUniform, float(0.008))), uv().y);
+          // Subtract time offset so cloud features advance toward increasing u (west -> east).
+          const cloudUv = vec2(sub(uv().x, mul(timeUniform, float(0.008))), uv().y);
           const cloudAmt = texture(textures.earthClouds, cloudUv).r;
           mat.colorNode = mix(
             baseClimate,
@@ -187,7 +188,7 @@ export function createBodyMaterial(
 
       const cloudT = mul(timeUniform, float(0.14));
       const cloudBase = add(
-        sin(add(mul(p.x, float(7.5)), cloudT)),
+        sin(sub(mul(p.x, float(7.5)), cloudT)),
         cos(add(mul(p.y, float(8.5)), mul(p.z, float(6.2)))),
       );
       const cloudFine = mul(sin(add(mul(p.x, float(15.0)), mul(cloudT, float(-1.6)))), float(0.5));

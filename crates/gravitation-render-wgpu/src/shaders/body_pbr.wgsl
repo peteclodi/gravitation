@@ -172,7 +172,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Earth cloud layer & subtle shadow modulation.
     var cloud_alpha = 0.0;
     if (kind_code == 5) {
-        let cloud_uv = vec2<f32>(in.uv.x + time * 0.0025, in.uv.y);
+        // Subtract time offset so cloud features advance toward increasing u (west -> east).
+        let cloud_uv = vec2<f32>(in.uv.x - time * 0.0025, in.uv.y);
         let clouds = textureSample(planet_tex, planet_samp, cloud_uv, 3).rgb;
         cloud_alpha = smoothstep(0.28, 0.78, clouds.r) * 0.78;
         albedo = mix(albedo * (1.0 - cloud_alpha * 0.25), vec3<f32>(0.94, 0.96, 1.0), cloud_alpha);
