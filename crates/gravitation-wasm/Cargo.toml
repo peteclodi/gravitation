@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 gravitation-core = { path = "../gravitation-core" }
+gravitation-sim = { path = "../gravitation-sim" }
 wasm-bindgen = "0.2"
 
 [lints]

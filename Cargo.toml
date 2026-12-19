@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/gravitation-core", "crates/gravitation-wasm"]
+members = ["crates/gravitation-core", "crates/gravitation-sim", "crates/gravitation-render-wgpu", "crates/gravitation-audio", "crates/gravitation-hud", "crates/gravitation-wasm", "apps/desktop-native", "apps/android-native"]
 resolver = "2"
 
 [workspace.package]

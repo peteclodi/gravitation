@@ -8,11 +8,13 @@ target/
 crates/gravitation-wasm/pkg/
 apps/web/public/wasm/
 apps/web/.angular/
-apps/desktop/src-tauri/target/
-apps/mobile/android/.gradle/
-apps/mobile/android/build/
-apps/mobile/android/app/build/
-apps/mobile/android/app/src/main/assets/public/
+apps/android-native/android/.gradle/
+apps/android-native/android/build/
+apps/android-native/android/app/build/
+apps/android-native/android/local.properties
+apps/android-native/android/app/src/main/jniLibs/
+dist-windows/
+dist-linux/
 
 # Firebase
 .firebase/

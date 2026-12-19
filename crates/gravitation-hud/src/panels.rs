@@ -1,0 +1,706 @@
+//! Control panels, object roster, body inspector, relativity lab, spawn dock, and conservation HUD.
+
+use egui::{Align2, Color32, RichText, Stroke, Vec2};
+use gravitation_render_wgpu::{NativeQualityTier, RenderQualitySettings};
+use gravitation_sim::gravitation_core::units::au_per_day_to_km_per_s;
+use gravitation_sim::gravitation_core::{BodyKind, RelativityMode, ScenarioKind};
+use gravitation_sim::{
+    catalog_entry, dock_catalog, scenario_descriptor, scenario_descriptors, BodyCategory,
+    SimRuntime,
+};
+
+use crate::format::{classify_earth_climate, format_scientific, format_sim_time};
+use crate::theme::{ACCENT_ALERT, ACCENT_CYAN, ACCENT_GOLD, ACCENT_GREEN, TEXT_MUTED};
+
+const TIME_WARP_PRESETS: [(&str, f64); 5] = [
+    ("0.05d/s", 0.05),
+    ("1d/s", 1.0),
+    ("12d/s", 12.0),
+    ("60d/s", 60.0),
+    ("1 yr/s", 365.25),
+];
+
+const C_SCALE_PRESETS: [(&str, f64); 4] = [
+    ("1.0c", 1.0),
+    ("0.25c", 0.25),
+    ("0.10c", 0.10),
+    ("0.05c", 0.05),
+];
+
+/// Camera & control mode.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum FlightMode {
+    Orbit,
+    Spaceship,
+}
+
+/// New-body spawn interaction mode.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum SpawnPlacementMode {
+    AutoOrbit,
+    Slingshot,
+}
+
+/// Active tab inside the bottom Celestial Spawn Dock.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum CatalogTabFilter {
+    StarsAndWorlds,
+    CompactAndRelativistic,
+}
+
+/// Action emitted by the HUD for the native host app to execute cleanly.
+#[derive(Debug, Clone)]
+pub enum HudAction {
+    LoadScenario(ScenarioKind),
+    ResetScenario,
+    TogglePause,
+    SetDaysPerSecond(f64),
+    ToggleFlightMode,
+    SelectBody(Option<u64>),
+    AutoZoomToBody(u64),
+    FollowBody(Option<u64>),
+    RemoveBody(u64),
+    StartPlacement(BodyKind),
+    SetPlacementMode(SpawnPlacementMode),
+    SetRelativityMode(RelativityMode),
+    SetSpeedOfLightScale(f64),
+    SetCollisionsEnabled(bool),
+    SetRocheEnabled(bool),
+    SetShowSpacetimeGrid(bool),
+    SetShowOrbitTrails(bool),
+    SetInvertControls(bool),
+    SetAudioMuted(bool),
+    SetQualityTier(NativeQualityTier),
+    ResetAutoTunedSettings,
+    ZeroBarycenterMomentum,
+    SetCruiseSpeed(f64),
+    SpaceshipBrake,
+}
+
+#[derive(Debug, Clone)]
+pub struct ToastMessage {
+    pub text: String,
+    pub remaining_sec: f32,
+}
+
+/// Persistent UI state owned by `GravitationHud`.
+#[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct HudState {
+    pub active_scenario: ScenarioKind,
+    pub paused: bool,
+    pub days_per_second: f64,
+    pub flight_mode: FlightMode,
+    pub placement_mode: SpawnPlacementMode,
+    pub pending_place_kind: Option<BodyKind>,
+    pub selected_body_id: Option<u64>,
+    pub followed_body_id: Option<u64>,
+    pub relativity_mode: RelativityMode,
+    pub speed_of_light_scale: f64,
+    pub collisions_enabled: bool,
+    pub roche_enabled: bool,
+    pub invert_controls: bool,
+    pub audio_muted: bool,
+    pub show_relativity_lab: bool,
+    pub show_conservation_hud: bool,
+    pub show_roster: bool,
+    pub dock_tab: CatalogTabFilter,
+    pub auto_downgraded: bool,
+    pub toast: Option<ToastMessage>,
+}
+
+impl Default for HudState {
+    fn default() -> Self {
+        Self {
+            active_scenario: ScenarioKind::OurSolarSystem,
+            paused: false,
+            days_per_second: 12.0,
+            flight_mode: FlightMode::Orbit,
+            placement_mode: SpawnPlacementMode::AutoOrbit,
+            pending_place_kind: None,
+            selected_body_id: None,
+            followed_body_id: None,
+            relativity_mode: RelativityMode::PostNewtonianFull,
+            speed_of_light_scale: 1.0,
+            collisions_enabled: true,
+            roche_enabled: true,
+            invert_controls: false,
+            audio_muted: true,
+            show_relativity_lab: false,
+            show_conservation_hud: false,
+            show_roster: true,
+            dock_tab: CatalogTabFilter::StarsAndWorlds,
+            auto_downgraded: false,
+            toast: None,
+        }
+    }
+}
+
+impl HudState {
+    pub fn push_toast(&mut self, text: impl Into<String>, duration_sec: f32) {
+        self.toast = Some(ToastMessage {
+            text: text.into(),
+            remaining_sec: duration_sec.max(1.0),
+        });
+    }
+
+    pub fn tick_toast(&mut self, dt_sec: f32) {
+        if let Some(toast) = &mut self.toast {
+            toast.remaining_sec -= dt_sec.max(0.0);
+            if toast.remaining_sec <= 0.0 {
+                self.toast = None;
+            }
+        }
+    }
+}
+
+pub fn draw_top_bar(
+    ui: &mut egui::Ui,
+    state: &mut HudState,
+    runtime: &SimRuntime,
+    quality: &RenderQualitySettings,
+    fps: f32,
+    actions: &mut Vec<HudAction>,
+) {
+    egui::Panel::top("gravitation_top_bar").show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("GRAVITATION").color(ACCENT_CYAN).strong());
+
+            let current_title = scenario_descriptor(state.active_scenario).title;
+            egui::ComboBox::from_id_salt("scenario_combo")
+                .selected_text(current_title)
+                .width(190.0)
+                .show_ui(ui, |ui| {
+                    for desc in scenario_descriptors() {
+                        if ui
+                            .selectable_label(state.active_scenario == desc.kind, desc.title)
+                            .clicked()
+                        {
+                            state.active_scenario = desc.kind;
+                            state.days_per_second = desc.default_time_warp_days_per_sec;
+                            state.relativity_mode = desc.default_relativity_mode;
+                            state.speed_of_light_scale = desc.default_c_scale;
+                            actions.push(HudAction::LoadScenario(desc.kind));
+                        }
+                    }
+                });
+
+            if ui.button("Reset").clicked() {
+                actions.push(HudAction::ResetScenario);
+            }
+
+            let play_label = if state.paused { "Play" } else { "Pause" };
+            if ui.button(play_label).clicked() {
+                state.paused = !state.paused;
+                actions.push(HudAction::TogglePause);
+            }
+
+            for (label, warp) in TIME_WARP_PRESETS {
+                let active = (state.days_per_second - warp).abs() < 1e-3;
+                if ui.selectable_label(active, label).clicked() {
+                    state.days_per_second = warp;
+                    actions.push(HudAction::SetDaysPerSecond(warp));
+                }
+            }
+
+            ui.separator();
+
+            let ship_active = state.flight_mode == FlightMode::Spaceship;
+            let ship_btn = ui.selectable_label(
+                ship_active,
+                if ship_active {
+                    "Orbit Cam"
+                } else {
+                    "Spaceship"
+                },
+            );
+            if ship_btn.clicked() {
+                state.flight_mode = if ship_active {
+                    FlightMode::Orbit
+                } else {
+                    FlightMode::Spaceship
+                };
+                actions.push(HudAction::ToggleFlightMode);
+            }
+
+            if ui
+                .selectable_label(state.show_relativity_lab, "Relativity Lab")
+                .clicked()
+            {
+                state.show_relativity_lab = !state.show_relativity_lab;
+            }
+            if ui
+                .selectable_label(state.show_conservation_hud, "Conservation")
+                .clicked()
+            {
+                state.show_conservation_hud = !state.show_conservation_hud;
+            }
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let fps_col = if fps >= 50.0 {
+                    ACCENT_GREEN
+                } else if fps >= 30.0 {
+                    ACCENT_GOLD
+                } else {
+                    ACCENT_ALERT
+                };
+                ui.label(
+                    RichText::new(format!("{fps:.0} FPS • {}", quality.tier.label()))
+                        .color(fps_col)
+                        .monospace()
+                        .small(),
+                );
+                ui.label(
+                    RichText::new(format_sim_time(runtime.time_days()))
+                        .color(TEXT_MUTED)
+                        .monospace()
+                        .small(),
+                );
+            });
+        });
+    });
+}
+
+pub fn draw_object_roster(
+    ui: &mut egui::Ui,
+    state: &mut HudState,
+    runtime: &SimRuntime,
+    actions: &mut Vec<HudAction>,
+) {
+    if !state.show_roster {
+        return;
+    }
+    egui::Panel::left("object_roster_panel")
+        .resizable(true)
+        .default_size(228.0)
+        .min_size(180.0)
+        .max_size(320.0)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("OBJECTS").color(ACCENT_CYAN).small().strong());
+                ui.label(
+                    RichText::new(format!("({})", runtime.body_count()))
+                        .color(TEXT_MUTED)
+                        .small(),
+                );
+            });
+            ui.separator();
+
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for body in runtime.bodies() {
+                    let entry = catalog_entry(body.kind);
+                    let accent = rgb_to_color32(entry.accent_rgb);
+                    let selected = state.selected_body_id == Some(body.id);
+
+                    ui.horizontal(|ui| {
+                        let (dot_rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+                        ui.painter().circle_filled(dot_rect.center(), 4.5, accent);
+
+                        let label_resp = ui.selectable_label(selected, &body.name);
+                        if label_resp.clicked() {
+                            state.selected_body_id = Some(body.id);
+                            actions.push(HudAction::SelectBody(Some(body.id)));
+                        }
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("1M km").clicked() {
+                                state.selected_body_id = Some(body.id);
+                                actions.push(HudAction::AutoZoomToBody(body.id));
+                            }
+                        });
+                    });
+                    ui.label(
+                        RichText::new(format!("   {}", entry.mass_label))
+                            .color(TEXT_MUTED)
+                            .small(),
+                    );
+                }
+            });
+        });
+}
+
+pub fn draw_right_panels(
+    ui: &mut egui::Ui,
+    state: &mut HudState,
+    runtime: &SimRuntime,
+    quality: &RenderQualitySettings,
+    actions: &mut Vec<HudAction>,
+) {
+    let has_selection = state
+        .selected_body_id
+        .is_some_and(|id| runtime.bodies().iter().any(|b| b.id == id));
+    if !has_selection && !state.show_relativity_lab {
+        return;
+    }
+
+    egui::Panel::right("right_inspector_lab_panel")
+        .resizable(true)
+        .default_size(278.0)
+        .min_size(220.0)
+        .max_size(360.0)
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                if let Some(sel_id) = state.selected_body_id {
+                    if let Some(body) = runtime.bodies().iter().find(|b| b.id == sel_id) {
+                        let entry = catalog_entry(body.kind);
+                        ui.label(
+                            RichText::new("INSPECTOR")
+                                .color(ACCENT_CYAN)
+                                .small()
+                                .strong(),
+                        );
+                        ui.label(RichText::new(&body.name).strong());
+                        ui.label(
+                            RichText::new(format!("{} • {}", entry.mass_label, entry.radius_label))
+                                .color(TEXT_MUTED)
+                                .small(),
+                        );
+
+                        let speed_kms = au_per_day_to_km_per_s(body.velocity.norm());
+                        ui.label(format!("Speed: {speed_kms:.2} km/s"));
+                        ui.label(format!("Temp: {:.0} K", body.effective_temp_k));
+
+                        if body.kind == BodyKind::Earth {
+                            let (climate_label, climate_col) =
+                                classify_earth_climate(body.effective_temp_k);
+                            ui.label(RichText::new(climate_label).color(climate_col).small());
+                        }
+
+                        ui.label(
+                            RichText::new(format!("dτ/dt: {:.8}", body.proper_time_rate))
+                                .monospace()
+                                .small(),
+                        );
+                        let drift_days = body.proper_time - runtime.time_days();
+                        ui.label(
+                            RichText::new(format!("Clock Δ: {drift_days:.4e} d"))
+                                .color(TEXT_MUTED)
+                                .monospace()
+                                .small(),
+                        );
+
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.small_button("1M km Zoom").clicked() {
+                                actions.push(HudAction::AutoZoomToBody(body.id));
+                            }
+                            let is_following = state.followed_body_id == Some(body.id);
+                            if ui
+                                .selectable_label(
+                                    is_following,
+                                    if is_following { "Unfollow" } else { "Follow" },
+                                )
+                                .clicked()
+                            {
+                                let next = if is_following { None } else { Some(body.id) };
+                                state.followed_body_id = next;
+                                actions.push(HudAction::FollowBody(next));
+                            }
+                            if ui.small_button("Remove").clicked() {
+                                state.selected_body_id = None;
+                                actions.push(HudAction::RemoveBody(body.id));
+                            }
+                        });
+                        ui.separator();
+                    }
+                }
+
+                if state.show_relativity_lab {
+                    draw_relativity_lab_contents(ui, state, runtime, quality, actions);
+                }
+            });
+        });
+}
+
+fn draw_relativity_lab_contents(
+    ui: &mut egui::Ui,
+    state: &mut HudState,
+    runtime: &SimRuntime,
+    quality: &RenderQualitySettings,
+    actions: &mut Vec<HudAction>,
+) {
+    ui.label(
+        RichText::new("RELATIVITY LAB & SETTINGS")
+            .color(ACCENT_CYAN)
+            .small()
+            .strong(),
+    );
+
+    ui.label(RichText::new("Gravity Model").color(TEXT_MUTED).small());
+    ui.horizontal_wrapped(|ui| {
+        let modes = [
+            (RelativityMode::NewtonianOnly, "Newtonian"),
+            (RelativityMode::PostNewtonian1PN, "1PN"),
+            (RelativityMode::PostNewtonianFull, "1PN + 2.5PN GW"),
+        ];
+        for (mode, label) in modes {
+            if ui
+                .selectable_label(state.relativity_mode == mode, label)
+                .clicked()
+            {
+                state.relativity_mode = mode;
+                actions.push(HudAction::SetRelativityMode(mode));
+            }
+        }
+    });
+
+    ui.label(
+        RichText::new("Speed of Light Scale")
+            .color(TEXT_MUTED)
+            .small(),
+    );
+    let mut c_scale = state.speed_of_light_scale;
+    if ui
+        .add(
+            egui::Slider::new(&mut c_scale, 0.02..=1.0)
+                .logarithmic(true)
+                .suffix(" c"),
+        )
+        .changed()
+    {
+        state.speed_of_light_scale = c_scale;
+        actions.push(HudAction::SetSpeedOfLightScale(c_scale));
+    }
+    ui.horizontal_wrapped(|ui| {
+        for (label, scale) in C_SCALE_PRESETS {
+            let active = (state.speed_of_light_scale - scale).abs() < 1e-3;
+            if ui.selectable_label(active, label).clicked() {
+                state.speed_of_light_scale = scale;
+                actions.push(HudAction::SetSpeedOfLightScale(scale));
+            }
+        }
+    });
+
+    let diag = runtime.diagnostics_f64();
+    ui.label(
+        RichText::new(format!(
+            "GW Strain: h+ {}  h× {}",
+            format_scientific(diag[15]),
+            format_scientific(diag[16])
+        ))
+        .monospace()
+        .small(),
+    );
+
+    ui.separator();
+
+    let mut collisions = state.collisions_enabled;
+    if ui
+        .checkbox(&mut collisions, "Collisions & Mergers")
+        .changed()
+    {
+        state.collisions_enabled = collisions;
+        actions.push(HudAction::SetCollisionsEnabled(collisions));
+    }
+
+    let mut roche = state.roche_enabled;
+    if ui.checkbox(&mut roche, "Roche Tidal Disruption").changed() {
+        state.roche_enabled = roche;
+        actions.push(HudAction::SetRocheEnabled(roche));
+    }
+
+    let mut grid = quality.show_spacetime_grid;
+    if ui.checkbox(&mut grid, "Spacetime Curvature Grid").changed() {
+        actions.push(HudAction::SetShowSpacetimeGrid(grid));
+    }
+
+    let mut trails = quality.show_orbit_trails;
+    if ui.checkbox(&mut trails, "Orbit Trails").changed() {
+        actions.push(HudAction::SetShowOrbitTrails(trails));
+    }
+
+    let mut invert = state.invert_controls;
+    if ui.checkbox(&mut invert, "Invert Y Controls").changed() {
+        state.invert_controls = invert;
+        actions.push(HudAction::SetInvertControls(invert));
+    }
+
+    let mut muted = state.audio_muted;
+    if ui.checkbox(&mut muted, "Mute Cosmic Audio").changed() {
+        state.audio_muted = muted;
+        actions.push(HudAction::SetAudioMuted(muted));
+    }
+
+    ui.separator();
+    ui.label(
+        RichText::new("Native Quality Tier")
+            .color(TEXT_MUTED)
+            .small(),
+    );
+    ui.horizontal_wrapped(|ui| {
+        for tier in [
+            NativeQualityTier::Balanced,
+            NativeQualityTier::High,
+            NativeQualityTier::Ultra,
+        ] {
+            if ui
+                .selectable_label(quality.tier == tier, format!("{tier:?}"))
+                .clicked()
+            {
+                actions.push(HudAction::SetQualityTier(tier));
+            }
+        }
+    });
+
+    if state.auto_downgraded {
+        ui.label(
+            RichText::new("Auto-tuned to hold ≥ 30 FPS")
+                .color(ACCENT_GOLD)
+                .small(),
+        );
+    }
+    if ui.button("Reset Auto-Tuned Settings").clicked() {
+        state.auto_downgraded = false;
+        actions.push(HudAction::ResetAutoTunedSettings);
+    }
+}
+
+pub fn draw_celestial_dock(ui: &mut egui::Ui, state: &mut HudState, actions: &mut Vec<HudAction>) {
+    // Keep the viewport clear for the 1st-person cockpit while flying.
+    if state.flight_mode == FlightMode::Spaceship {
+        return;
+    }
+
+    egui::Panel::bottom("celestial_spawn_dock").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.selectable_value(
+                &mut state.dock_tab,
+                CatalogTabFilter::StarsAndWorlds,
+                "Stars & Worlds",
+            );
+            ui.selectable_value(
+                &mut state.dock_tab,
+                CatalogTabFilter::CompactAndRelativistic,
+                "Compact & Relativistic",
+            );
+
+            ui.separator();
+            if ui
+                .selectable_label(
+                    state.placement_mode == SpawnPlacementMode::AutoOrbit,
+                    "Auto-Orbit",
+                )
+                .clicked()
+            {
+                state.placement_mode = SpawnPlacementMode::AutoOrbit;
+                actions.push(HudAction::SetPlacementMode(SpawnPlacementMode::AutoOrbit));
+            }
+            if ui
+                .selectable_label(
+                    state.placement_mode == SpawnPlacementMode::Slingshot,
+                    "Slingshot",
+                )
+                .clicked()
+            {
+                state.placement_mode = SpawnPlacementMode::Slingshot;
+                actions.push(HudAction::SetPlacementMode(SpawnPlacementMode::Slingshot));
+            }
+        });
+
+        ui.horizontal_wrapped(|ui| {
+            for entry in dock_catalog() {
+                let in_tab = match state.dock_tab {
+                    CatalogTabFilter::StarsAndWorlds => entry.dock_primary,
+                    CatalogTabFilter::CompactAndRelativistic => {
+                        !entry.dock_primary
+                            || matches!(
+                                entry.category,
+                                BodyCategory::CompactRemnant | BodyCategory::Probe
+                            )
+                    }
+                };
+                if !in_tab {
+                    continue;
+                }
+                let active = state.pending_place_kind == Some(entry.kind);
+                let accent = rgb_to_color32(entry.accent_rgb);
+                let btn = egui::Button::new(
+                    RichText::new(format!("{}\n{}", entry.short_name, entry.mass_label))
+                        .color(if active { Color32::WHITE } else { accent })
+                        .small(),
+                )
+                .min_size(Vec2::new(72.0, 42.0))
+                .stroke(Stroke::new(
+                    if active { 1.6 } else { 1.0 },
+                    if active {
+                        ACCENT_CYAN
+                    } else {
+                        accent.gamma_multiply(0.55)
+                    },
+                ));
+                if ui.add(btn).clicked() {
+                    state.pending_place_kind = if active { None } else { Some(entry.kind) };
+                    actions.push(HudAction::StartPlacement(entry.kind));
+                }
+            }
+        });
+    });
+}
+
+pub fn draw_conservation_hud(
+    ctx: &egui::Context,
+    state: &HudState,
+    runtime: &SimRuntime,
+    actions: &mut Vec<HudAction>,
+) {
+    if !state.show_conservation_hud {
+        return;
+    }
+    let diag = runtime.diagnostics_f64();
+    let p_mag = (diag[4] * diag[4] + diag[5] * diag[5] + diag[6] * diag[6]).sqrt();
+    let l_mag = (diag[7] * diag[7] + diag[8] * diag[8] + diag[9] * diag[9]).sqrt();
+
+    egui::Area::new(egui::Id::unique("conservation_hud"))
+        .anchor(Align2::RIGHT_BOTTOM, Vec2::new(-16.0, -102.0))
+        .show(ctx, |ui| {
+            egui::Frame::window(ui.style()).show(ui, |ui| {
+                ui.label(
+                    RichText::new("CONSERVATION LAWS")
+                        .color(ACCENT_CYAN)
+                        .small()
+                        .strong(),
+                );
+                ui.label(
+                    RichText::new(format!("ΔE/E₀: {}", format_scientific(diag[14])))
+                        .monospace()
+                        .small(),
+                );
+                ui.label(
+                    RichText::new(format!("|P|: {}", format_scientific(p_mag)))
+                        .monospace()
+                        .small(),
+                );
+                ui.label(
+                    RichText::new(format!("|L|: {}", format_scientific(l_mag)))
+                        .monospace()
+                        .small(),
+                );
+                if ui.small_button("Zero Barycenter").clicked() {
+                    actions.push(HudAction::ZeroBarycenterMomentum);
+                }
+            });
+        });
+}
+
+pub fn draw_toast(ctx: &egui::Context, state: &HudState) {
+    if let Some(toast) = &state.toast {
+        egui::Area::new(egui::Id::unique("gravitation_toast"))
+            .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 56.0))
+            .show(ctx, |ui| {
+                egui::Frame::window(ui.style())
+                    .stroke(Stroke::new(1.2, ACCENT_GOLD))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(&toast.text).color(ACCENT_GOLD).strong());
+                    });
+            });
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn rgb_to_color32(rgb: [f32; 3]) -> Color32 {
+    Color32::from_rgb(
+        (rgb[0].clamp(0.0, 1.0) * 255.0) as u8,
+        (rgb[1].clamp(0.0, 1.0) * 255.0) as u8,
+        (rgb[2].clamp(0.0, 1.0) * 255.0) as u8,
+    )
+}

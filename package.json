@@ -4,19 +4,18 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/web"
   ],
   "scripts": {
     "wasm:build": "node -e \"import('node:child_process').then(cp=>cp.execFileSync('wasm-pack',['build','crates/gravitation-wasm','--target','web','--release','--out-dir','pkg'],{stdio:'inherit',env:{...process.env,RUSTFLAGS:'-C target-feature=+simd128'}}))\"",
     "build:web": "npm run build --workspace=@gravitation/web",
-    "build:desktop": "npm run build:windows --workspace=@gravitation/desktop",
-    "sync:mobile": "npm run sync --workspace=@gravitation/mobile",
+    "build:desktop": "cargo build -p gravitation-desktop --release",
     "deploy": "npm run wasm:build && npm run build:web && firebase deploy --only hosting",
     "lint": "eslint packages apps/web/src",
     "typecheck": "tsc --noEmit && npm run typecheck --workspace=@gravitation/web",
     "test": "vitest run",
-    "format": "prettier --write \"packages/**/*.ts\" \"apps/web/src/**/*.{ts,html,css}\" \"apps/mobile/*.ts\" \"*.json\" \"apps/web/*.json\" \"apps/desktop/*.json\" \"apps/mobile/*.json\"",
-    "format:check": "prettier --check \"packages/**/*.ts\" \"apps/web/src/**/*.{ts,html,css}\" \"apps/mobile/*.ts\" \"*.json\" \"apps/web/*.json\" \"apps/desktop/*.json\" \"apps/mobile/*.json\""
+    "format": "prettier --write \"packages/**/*.ts\" \"apps/web/src/**/*.{ts,html,css}\" \"*.json\" \"apps/web/*.json\"",
+    "format:check": "prettier --check \"packages/**/*.ts\" \"apps/web/src/**/*.{ts,html,css}\" \"*.json\" \"apps/web/*.json\""
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

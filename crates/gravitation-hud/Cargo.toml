@@ -1,0 +1,23 @@
+[package]
+name = "gravitation-hud"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native egui + egui-wgpu cosmic HUD, 1st-person flight-sim cockpit, and <30 FPS adaptive performance guard"
+
+[dependencies]
+gravitation-sim = { path = "../gravitation-sim" }
+gravitation-render-wgpu = { path = "../gravitation-render-wgpu" }
+egui = { version = "0.38.1", default-features = false, features = ["default_fonts"] }
+egui-wgpu = { version = "0.38.1", default-features = false }
+wgpu = "30"
+glam = "0.34"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[dev-dependencies]
+wgpu = { version = "30", features = ["noop"] }
+pollster = "0.4"
+
+[lints]
+workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "gravitation-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared pure-Rust simulation runtime (bound rings, GW ripples, debris, spaceship flight & shields, catalog) for Native and WASM targets"
+
+[dependencies]
+gravitation-core = { path = "../gravitation-core" }
+
+[lints]
+workspace = true

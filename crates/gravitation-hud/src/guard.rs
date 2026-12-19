@@ -1,0 +1,216 @@
+//! `< 30 FPS` adaptive performance guard and native JSON settings persistence.
+
+use std::path::{Path, PathBuf};
+
+use gravitation_render_wgpu::{step_down_quality, NativeQualityTier, RenderQualitySettings};
+use serde::{Deserialize, Serialize};
+
+const MIN_FPS_THRESHOLD: f32 = 30.0;
+const MAX_FRAME_MS_THRESHOLD: f32 = 1000.0 / MIN_FPS_THRESHOLD; // 33.33 ms
+const WARMUP_SEC: f32 = 2.0;
+const SUSTAINED_LOW_SEC: f32 = 3.0;
+const COOLDOWN_SEC: f32 = 3.5;
+
+/// User & auto-tuned native settings persisted as JSON to OS app-data storage.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct PersistedNativeSettings {
+    pub tier_code: u8,
+    pub msaa_samples: u32,
+    pub enable_hdr_bloom: bool,
+    pub enable_gravitational_lensing: bool,
+    pub max_particles: usize,
+    pub show_spacetime_grid: bool,
+    pub show_orbit_trails: bool,
+    pub invert_controls: bool,
+    pub audio_muted: bool,
+    pub auto_downgraded: bool,
+}
+
+impl Default for PersistedNativeSettings {
+    fn default() -> Self {
+        let quality = RenderQualitySettings::for_tier(NativeQualityTier::High);
+        Self::from_state(&quality, false, true, false)
+    }
+}
+
+impl PersistedNativeSettings {
+    pub fn from_state(
+        quality: &RenderQualitySettings,
+        invert_controls: bool,
+        audio_muted: bool,
+        auto_downgraded: bool,
+    ) -> Self {
+        Self {
+            tier_code: quality.tier as u8,
+            msaa_samples: quality.msaa_samples,
+            enable_hdr_bloom: quality.enable_hdr_bloom,
+            enable_gravitational_lensing: quality.enable_gravitational_lensing,
+            max_particles: quality.max_particles,
+            show_spacetime_grid: quality.show_spacetime_grid,
+            show_orbit_trails: quality.show_orbit_trails,
+            invert_controls,
+            audio_muted,
+            auto_downgraded,
+        }
+    }
+
+    pub fn apply_to_quality(&self, quality: &mut RenderQualitySettings) {
+        let tier = match self.tier_code {
+            1 => NativeQualityTier::Balanced,
+            3 => NativeQualityTier::Ultra,
+            _ => NativeQualityTier::High,
+        };
+        quality.tier = tier;
+        quality.msaa_samples = match self.msaa_samples {
+            1 | 2 | 4 => self.msaa_samples,
+            _ => 1,
+        };
+        quality.enable_hdr_bloom = self.enable_hdr_bloom;
+        quality.enable_gravitational_lensing = self.enable_gravitational_lensing;
+        quality.max_particles = self.max_particles.clamp(2_000, 250_000);
+        quality.show_spacetime_grid = self.show_spacetime_grid;
+        quality.show_orbit_trails = self.show_orbit_trails;
+    }
+
+    pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|err| format!("failed to create settings directory: {err}"))?;
+        }
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|err| format!("failed to serialize settings: {err}"))?;
+        std::fs::write(path, json).map_err(|err| format!("failed to write settings file: {err}"))
+    }
+
+    pub fn load_from_path(path: &Path) -> Option<Self> {
+        let raw = std::fs::read_to_string(path).ok()?;
+        serde_json::from_str::<Self>(&raw).ok()
+    }
+
+    /// Standard OS config path: `%APPDATA%\Gravitation\settings.json` on Windows,
+    /// `$XDG_CONFIG_HOME/gravitation/settings.json` or `$HOME/.config/gravitation/settings.json` on Unix.
+    pub fn default_desktop_settings_path() -> Option<PathBuf> {
+        if cfg!(target_os = "windows") {
+            std::env::var_os("APPDATA")
+                .map(|dir| PathBuf::from(dir).join("Gravitation").join("settings.json"))
+        } else if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+            Some(PathBuf::from(xdg).join("gravitation").join("settings.json"))
+        } else {
+            std::env::var_os("HOME").map(|home| {
+                PathBuf::from(home)
+                    .join(".config")
+                    .join("gravitation")
+                    .join("settings.json")
+            })
+        }
+    }
+}
+
+/// Rolling frame-time governor that progressively steps down quality if FPS stays `< 30`.
+#[derive(Debug)]
+pub struct AdaptivePerformanceGuard {
+    ema_frame_ms: f32,
+    warmup_elapsed_sec: f32,
+    low_fps_elapsed_sec: f32,
+    cooldown_remaining_sec: f32,
+    auto_downgraded: bool,
+    initialized: bool,
+}
+
+impl Default for AdaptivePerformanceGuard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AdaptivePerformanceGuard {
+    pub fn new() -> Self {
+        Self {
+            ema_frame_ms: 16.67,
+            warmup_elapsed_sec: 0.0,
+            low_fps_elapsed_sec: 0.0,
+            cooldown_remaining_sec: 0.0,
+            auto_downgraded: false,
+            initialized: false,
+        }
+    }
+
+    pub fn fps(&self) -> f32 {
+        if self.ema_frame_ms <= 0.1 {
+            60.0
+        } else {
+            (1000.0 / self.ema_frame_ms).min(240.0)
+        }
+    }
+
+    pub fn avg_frame_ms(&self) -> f32 {
+        self.ema_frame_ms
+    }
+
+    pub fn is_auto_downgraded(&self) -> bool {
+        self.auto_downgraded
+    }
+
+    pub fn set_auto_downgraded(&mut self, value: bool) {
+        self.auto_downgraded = value;
+    }
+
+    pub fn notify_scene_reset(&mut self) {
+        self.warmup_elapsed_sec = 0.0;
+        self.low_fps_elapsed_sec = 0.0;
+        self.cooldown_remaining_sec = 0.0;
+    }
+
+    /// Record a frame duration in seconds and optionally step down `quality` to hold `>= 30 FPS`.
+    /// Returns a human-readable notification message if a downgrade occurred.
+    pub fn record_frame(
+        &mut self,
+        dt_sec: f32,
+        quality: &mut RenderQualitySettings,
+    ) -> Option<String> {
+        if !dt_sec.is_finite() || dt_sec <= 0.0 {
+            return None;
+        }
+        // Ignore single-frame OS hitch spikes above 1s.
+        let clamped_dt = dt_sec.min(1.0);
+        let frame_ms = clamped_dt * 1000.0;
+
+        if self.initialized {
+            self.ema_frame_ms = self.ema_frame_ms * 0.88 + frame_ms * 0.12;
+        } else {
+            self.ema_frame_ms = frame_ms;
+            self.initialized = true;
+        }
+
+        if self.warmup_elapsed_sec < WARMUP_SEC {
+            self.warmup_elapsed_sec += clamped_dt;
+            return None;
+        }
+        if self.cooldown_remaining_sec > 0.0 {
+            self.cooldown_remaining_sec = (self.cooldown_remaining_sec - clamped_dt).max(0.0);
+            return None;
+        }
+
+        if self.ema_frame_ms > MAX_FRAME_MS_THRESHOLD {
+            self.low_fps_elapsed_sec += clamped_dt;
+            if self.low_fps_elapsed_sec >= SUSTAINED_LOW_SEC {
+                self.low_fps_elapsed_sec = 0.0;
+                self.cooldown_remaining_sec = COOLDOWN_SEC;
+                if step_down_quality(quality) {
+                    self.auto_downgraded = true;
+                    return Some(format!(
+                        "Auto-tuned quality to keep ≥ 30 FPS ({}, {} particles, {}× MSAA)",
+                        quality.tier.label(),
+                        quality.max_particles,
+                        quality.msaa_samples,
+                    ));
+                }
+            }
+        } else {
+            self.low_fps_elapsed_sec = (self.low_fps_elapsed_sec - clamped_dt * 0.5).max(0.0);
+        }
+
+        None
+    }
+}

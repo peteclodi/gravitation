@@ -1,0 +1,1989 @@
+//! Native `wgpu` HDR 3D renderer:
+//! Skybox -> Spacetime Grid (default OFF) -> Orbit Trails -> PBR NASA 2K Planets ->
+//! Instanced Particles (with optional WGSL Compute) -> Dual-Kawase Bloom ->
+//! Full-Screen Schwarzschild Gravitational Lensing + ACES Filmic Tonemapping.
+#![allow(clippy::cast_possible_truncation)]
+
+use std::collections::HashMap;
+
+use bytemuck::{Pod, Zeroable};
+use glam::Vec3 as GlVec3;
+use gravitation_sim::gravitation_core::units::G;
+use gravitation_sim::gravitation_core::{BodyKind, Vec3 as SimVec3};
+use gravitation_sim::{
+    catalog_entry, compute_exhibit_radius_au, encode_body_kind, BodyCategory, SimRuntime,
+    SATURN_AXIAL_TILT_RAD,
+};
+use wgpu::util::DeviceExt;
+
+use crate::camera::CameraRenderView;
+use crate::mesh::{
+    build_spacetime_grid_indices, build_uv_sphere, GridVertex, LineVertex, SphereVertex,
+};
+use crate::textures::{PlanetTextureAtlas, PlanetTextureId};
+use crate::tier::RenderQualitySettings;
+
+pub const SKYBOX_WGSL: &str = include_str!("shaders/skybox.wgsl");
+pub const BODY_PBR_WGSL: &str = include_str!("shaders/body_pbr.wgsl");
+pub const PARTICLES_WGSL: &str = include_str!("shaders/particles.wgsl");
+pub const PARTICLE_COMPUTE_WGSL: &str = include_str!("shaders/particle_compute.wgsl");
+pub const SPACETIME_GRID_WGSL: &str = include_str!("shaders/spacetime_grid.wgsl");
+pub const LINES_WGSL: &str = include_str!("shaders/lines.wgsl");
+pub const BLOOM_WGSL: &str = include_str!("shaders/bloom.wgsl");
+pub const LENSING_TONEMAP_WGSL: &str = include_str!("shaders/lensing_tonemap.wgsl");
+
+const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const MAX_TRAIL_POINTS: usize = 160;
+const BLOOM_MIPS: usize = 4;
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct SkyUniforms {
+    inv_view_proj: [[f32; 4]; 4],
+    time_sec: f32,
+    _pad: [f32; 3],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct StarLight {
+    pos_lum: [f32; 4],
+    color_pad: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct BodyFrameUniforms {
+    view_proj: [[f32; 4]; 4],
+    eye_rel: [f32; 4],
+    saturn_pos_rad: [f32; 4],
+    stars: [StarLight; 4],
+    star_count: u32,
+    _pad: [u32; 3],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct BodyInstanceUniform {
+    pos_radius: [f32; 4],
+    color_emissive: [f32; 4],
+    params: [f32; 4],
+    extra: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct ParticleUniforms {
+    view_proj: [[f32; 4]; 4],
+    cam_right: [f32; 4],
+    cam_up: [f32; 4],
+    saturn_pos_rad: [f32; 4],
+    primary_star_pos: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct GpuParticle {
+    pos_temp: [f32; 4],
+    vel_host: [f32; 4],
+    ring_params: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct ComputeHostBody {
+    pos_mass: [f32; 4],
+    vel_rad: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct ComputeParams {
+    dt_days: f32,
+    particle_count: u32,
+    host_count: u32,
+    g_const: f32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct GridUniforms {
+    view_proj: [[f32; 4]; 4],
+    grid_segments: f32,
+    opacity: f32,
+    _pad: [f32; 2],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct LineUniforms {
+    view_proj: [[f32; 4]; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct BloomUniforms {
+    texel_size: [f32; 2],
+    threshold: f32,
+    strength: f32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct LensEntry {
+    uv_radii: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct PostUniforms {
+    aspect: f32,
+    exposure: f32,
+    bloom_intensity: f32,
+    enable_lensing: f32,
+    lens_count: u32,
+    enable_bloom: u32,
+    _pad: [u32; 2],
+    lenses: [LensEntry; 8],
+}
+
+#[derive(Debug)]
+struct RenderTargets {
+    width: u32,
+    height: u32,
+    _msaa_samples: u32,
+    _hdr_color: wgpu::Texture,
+    hdr_view: wgpu::TextureView,
+    _msaa_color: Option<wgpu::Texture>,
+    msaa_view: Option<wgpu::TextureView>,
+    _depth: wgpu::Texture,
+    depth_view: wgpu::TextureView,
+    bloom_textures: Vec<(wgpu::Texture, wgpu::TextureView, u32, u32)>,
+}
+
+impl RenderTargets {
+    fn create(device: &wgpu::Device, width: u32, height: u32, msaa_samples: u32) -> Self {
+        let w = width.max(1);
+        let h = height.max(1);
+        let samples = msaa_samples.max(1);
+
+        let hdr_color = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hdr_scene_color"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let hdr_view = hdr_color.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let (msaa_color, msaa_view) = if samples > 1 {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("hdr_scene_msaa"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: samples,
+                dimension: wgpu::TextureDimension::D2,
+                format: HDR_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            (Some(tex), Some(view))
+        } else {
+            (None, None)
+        };
+
+        let depth = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("scene_depth"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: samples,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut bloom_textures = Vec::with_capacity(BLOOM_MIPS);
+        let mut bw = (w / 2).max(1);
+        let mut bh = (h / 2).max(1);
+        for level in 0..BLOOM_MIPS {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(&format!("bloom_mip_{level}")),
+                size: wgpu::Extent3d {
+                    width: bw,
+                    height: bh,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: HDR_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            bloom_textures.push((tex, view, bw, bh));
+            bw = (bw / 2).max(1);
+            bh = (bh / 2).max(1);
+        }
+
+        Self {
+            width: w,
+            height: h,
+            _msaa_samples: samples,
+            _hdr_color: hdr_color,
+            hdr_view,
+            _msaa_color: msaa_color,
+            msaa_view,
+            _depth: depth,
+            depth_view,
+            bloom_textures,
+        }
+    }
+}
+
+/// Shared native `wgpu` 3D renderer used by Windows, Linux/Crostini, and Android/Fire HD 10.
+#[derive(Debug)]
+pub struct GravitationRenderer {
+    surface_format: wgpu::TextureFormat,
+    quality: RenderQualitySettings,
+    targets: RenderTargets,
+    _atlas: PlanetTextureAtlas,
+    linear_sampler: wgpu::Sampler,
+
+    sphere_vb: wgpu::Buffer,
+    sphere_ib: wgpu::Buffer,
+    sphere_index_count: u32,
+
+    sky_uniform_buf: wgpu::Buffer,
+    sky_bg: wgpu::BindGroup,
+    sky_pipeline: wgpu::RenderPipeline,
+
+    body_frame_buf: wgpu::Buffer,
+    body_instance_buf: wgpu::Buffer,
+    body_uniform_stride: u64,
+    max_body_uniforms: usize,
+    body_frame_bgl: wgpu::BindGroupLayout,
+    body_frame_bg: wgpu::BindGroup,
+    body_tex_bg: wgpu::BindGroup,
+    body_pipeline: wgpu::RenderPipeline,
+
+    particle_uniform_buf: wgpu::Buffer,
+    particle_instance_buf: wgpu::Buffer,
+    particle_capacity: usize,
+    particle_bg: wgpu::BindGroup,
+    particle_pipeline: wgpu::RenderPipeline,
+
+    compute_params_buf: wgpu::Buffer,
+    _compute_particles_buf: wgpu::Buffer,
+    _compute_hosts_buf: wgpu::Buffer,
+    compute_bg: wgpu::BindGroup,
+    compute_pipeline: wgpu::ComputePipeline,
+
+    grid_uniform_buf: wgpu::Buffer,
+    grid_vb: wgpu::Buffer,
+    grid_ib: wgpu::Buffer,
+    grid_index_count: u32,
+    grid_segments_built: usize,
+    grid_bg: wgpu::BindGroup,
+    grid_pipeline: wgpu::RenderPipeline,
+
+    line_uniform_buf: wgpu::Buffer,
+    line_vb: wgpu::Buffer,
+    line_capacity: usize,
+    line_bg: wgpu::BindGroup,
+    line_pipeline: wgpu::RenderPipeline,
+
+    bloom_bgl: wgpu::BindGroupLayout,
+    bloom_down_pipeline: wgpu::RenderPipeline,
+    bloom_up_pipeline: wgpu::RenderPipeline,
+    bloom_uniform_bufs: Vec<wgpu::Buffer>,
+
+    post_uniform_buf: wgpu::Buffer,
+    post_bgl: wgpu::BindGroupLayout,
+    post_pipeline: wgpu::RenderPipeline,
+
+    selected_body_id: Option<u64>,
+    trails: HashMap<u64, Vec<SimVec3>>,
+    trail_scratch: Vec<LineVertex>,
+    preview_points_world: Vec<SimVec3>,
+    preview_color: [f32; 4],
+    particle_scratch: Vec<[f32; 4]>,
+}
+
+impl GravitationRenderer {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        surface_format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+        quality: RenderQualitySettings,
+    ) -> Result<Self, String> {
+        let (atlas_w, atlas_h) = quality.atlas_dimensions();
+        let atlas = PlanetTextureAtlas::upload(device, queue, atlas_w, atlas_h)?;
+        let targets = RenderTargets::create(device, width, height, quality.msaa_samples);
+
+        let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("post_linear_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
+        let (sphere_verts, sphere_indices) = build_uv_sphere(48, 32);
+        let sphere_vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sphere_vb"),
+            contents: bytemuck::cast_slice(&sphere_verts),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let sphere_ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sphere_ib"),
+            contents: bytemuck::cast_slice(&sphere_indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+
+        // --- Skybox ---
+        let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("skybox_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(SKYBOX_WGSL.into()),
+        });
+        let sky_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sky_uniform_buf"),
+            size: std::mem::size_of::<SkyUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sky_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sky_bgl"),
+            entries: &[uniform_entry(0, wgpu::ShaderStages::FRAGMENT)],
+        });
+        let sky_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sky_bg"),
+            layout: &sky_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: sky_uniform_buf.as_entire_binding(),
+            }],
+        });
+        let sky_pipeline = create_sky_pipeline(device, &sky_shader, &sky_bgl, quality.msaa_samples);
+
+        // --- Bodies (dynamic uniform offset per body) ---
+        let body_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("body_pbr_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(BODY_PBR_WGSL.into()),
+        });
+        let min_align = u64::from(device.limits().min_uniform_buffer_offset_alignment).max(256);
+        let body_size = std::mem::size_of::<BodyInstanceUniform>() as u64;
+        let body_uniform_stride = body_size.div_ceil(min_align) * min_align;
+        let max_body_uniforms = 64_usize;
+
+        let body_frame_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("body_frame_buf"),
+            size: std::mem::size_of::<BodyFrameUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let body_instance_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("body_instance_buf"),
+            size: body_uniform_stride * max_body_uniforms as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let body_frame_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("body_frame_bgl"),
+            entries: &[
+                uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: std::num::NonZeroU64::new(body_size),
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let body_tex_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("body_tex_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let body_frame_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("body_frame_bg"),
+            layout: &body_frame_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: body_frame_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &body_instance_buf,
+                        offset: 0,
+                        size: std::num::NonZeroU64::new(body_size),
+                    }),
+                },
+            ],
+        });
+        let body_tex_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("body_tex_bg"),
+            layout: &body_tex_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&atlas.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&atlas.sampler),
+                },
+            ],
+        });
+        let body_pipeline = create_body_pipeline(
+            device,
+            &body_shader,
+            &body_frame_bgl,
+            &body_tex_bgl,
+            quality.msaa_samples,
+        );
+
+        // --- Particles (instanced quads) ---
+        let particle_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("particles_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(PARTICLES_WGSL.into()),
+        });
+        let particle_capacity = quality.max_particles.max(256);
+        let particle_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("particle_uniform_buf"),
+            size: std::mem::size_of::<ParticleUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let particle_instance_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("particle_instance_buf"),
+            size: (particle_capacity * std::mem::size_of::<[f32; 4]>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let particle_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("particle_bgl"),
+            entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+        });
+        let particle_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("particle_bg"),
+            layout: &particle_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: particle_uniform_buf.as_entire_binding(),
+            }],
+        });
+        let particle_pipeline = create_particle_pipeline(
+            device,
+            &particle_shader,
+            &particle_bgl,
+            quality.msaa_samples,
+        );
+
+        // --- GPU Compute Particle Pipeline (validated & ready for Tier 2/3 compute path) ---
+        let compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("particle_compute_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(PARTICLE_COMPUTE_WGSL.into()),
+        });
+        let compute_params_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("compute_params_buf"),
+            size: std::mem::size_of::<ComputeParams>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let compute_particles_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("compute_particles_buf"),
+            size: (particle_capacity.min(16_384) * std::mem::size_of::<GpuParticle>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let compute_hosts_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("compute_hosts_buf"),
+            size: (64 * std::mem::size_of::<ComputeHostBody>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let compute_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("compute_bgl"),
+            entries: &[
+                uniform_entry(0, wgpu::ShaderStages::COMPUTE),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let compute_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("compute_bg"),
+            layout: &compute_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: compute_params_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: compute_particles_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: compute_hosts_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let compute_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("compute_pl"),
+            bind_group_layouts: &[Some(&compute_bgl)],
+            immediate_size: 0,
+        });
+        let compute_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("particle_compute_pipeline"),
+            layout: Some(&compute_pl),
+            module: &compute_shader,
+            entry_point: Some("cs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+
+        // --- Spacetime Grid (default OFF) ---
+        let grid_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("spacetime_grid_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(SPACETIME_GRID_WGSL.into()),
+        });
+        let grid_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("grid_uniform_buf"),
+            size: std::mem::size_of::<GridUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let grid_segments_built = quality.spacetime_grid_segments.clamp(8, 128);
+        let grid_indices = build_spacetime_grid_indices(grid_segments_built);
+        let grid_side = grid_segments_built + 1;
+        let grid_vb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("grid_vb"),
+            size: (grid_side * grid_side * std::mem::size_of::<GridVertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let grid_ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("grid_ib"),
+            contents: bytemuck::cast_slice(&grid_indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let grid_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("grid_bgl"),
+            entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+        });
+        let grid_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("grid_bg"),
+            layout: &grid_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: grid_uniform_buf.as_entire_binding(),
+            }],
+        });
+        let grid_pipeline =
+            create_grid_pipeline(device, &grid_shader, &grid_bgl, quality.msaa_samples);
+
+        // --- Orbit Trails & Preview Lines ---
+        let line_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("lines_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(LINES_WGSL.into()),
+        });
+        let line_capacity = 8_192_usize;
+        let line_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("line_uniform_buf"),
+            size: std::mem::size_of::<LineUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let line_vb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("line_vb"),
+            size: (line_capacity * std::mem::size_of::<LineVertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let line_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("line_bgl"),
+            entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX)],
+        });
+        let line_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("line_bg"),
+            layout: &line_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: line_uniform_buf.as_entire_binding(),
+            }],
+        });
+        let line_pipeline =
+            create_line_pipeline(device, &line_shader, &line_bgl, quality.msaa_samples);
+
+        // --- Dual-Kawase HDR Bloom ---
+        let bloom_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("bloom_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(BLOOM_WGSL.into()),
+        });
+        let bloom_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("bloom_bgl"),
+            entries: &[
+                uniform_entry(0, wgpu::ShaderStages::FRAGMENT),
+                tex2d_entry(1, wgpu::ShaderStages::FRAGMENT),
+                sampler_entry(2, wgpu::ShaderStages::FRAGMENT),
+            ],
+        });
+        let bloom_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("bloom_pl"),
+            bind_group_layouts: &[Some(&bloom_bgl)],
+            immediate_size: 0,
+        });
+        let bloom_down_pipeline = create_fullscreen_pipeline(
+            device,
+            "bloom_down",
+            &bloom_pl,
+            &bloom_shader,
+            "fs_downsample_threshold",
+            HDR_FORMAT,
+            false,
+        );
+        let bloom_up_pipeline = create_fullscreen_pipeline(
+            device,
+            "bloom_up",
+            &bloom_pl,
+            &bloom_shader,
+            "fs_upsample_tent",
+            HDR_FORMAT,
+            true,
+        );
+        let bloom_uniform_bufs = (0..(BLOOM_MIPS * 2))
+            .map(|i| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(&format!("bloom_u_{i}")),
+                    size: std::mem::size_of::<BloomUniforms>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            })
+            .collect();
+
+        // --- Full-Screen Schwarzschild Lensing + ACES Tonemap ---
+        let post_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("lensing_tonemap_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(LENSING_TONEMAP_WGSL.into()),
+        });
+        let post_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("post_uniform_buf"),
+            size: std::mem::size_of::<PostUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("post_bgl"),
+            entries: &[
+                uniform_entry(0, wgpu::ShaderStages::FRAGMENT),
+                tex2d_entry(1, wgpu::ShaderStages::FRAGMENT),
+                tex2d_entry(2, wgpu::ShaderStages::FRAGMENT),
+                sampler_entry(3, wgpu::ShaderStages::FRAGMENT),
+            ],
+        });
+        let post_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("post_pl"),
+            bind_group_layouts: &[Some(&post_bgl)],
+            immediate_size: 0,
+        });
+        let post_pipeline = create_fullscreen_pipeline(
+            device,
+            "lensing_tonemap",
+            &post_pl,
+            &post_shader,
+            "fs_main",
+            surface_format,
+            false,
+        );
+
+        Ok(Self {
+            surface_format,
+            quality,
+            targets,
+            _atlas: atlas,
+            linear_sampler,
+            sphere_vb,
+            sphere_ib,
+            sphere_index_count: sphere_indices.len() as u32,
+            sky_uniform_buf,
+            sky_bg,
+            sky_pipeline,
+            body_frame_buf,
+            body_instance_buf,
+            body_uniform_stride,
+            max_body_uniforms,
+            body_frame_bgl,
+            body_frame_bg,
+            body_tex_bg,
+            body_pipeline,
+            particle_uniform_buf,
+            particle_instance_buf,
+            particle_capacity,
+            particle_bg,
+            particle_pipeline,
+            compute_params_buf,
+            _compute_particles_buf: compute_particles_buf,
+            _compute_hosts_buf: compute_hosts_buf,
+            compute_bg,
+            compute_pipeline,
+            grid_uniform_buf,
+            grid_vb,
+            grid_ib,
+            grid_index_count: grid_indices.len() as u32,
+            grid_segments_built,
+            grid_bg,
+            grid_pipeline,
+            line_uniform_buf,
+            line_vb,
+            line_capacity,
+            line_bg,
+            line_pipeline,
+            bloom_bgl,
+            bloom_down_pipeline,
+            bloom_up_pipeline,
+            bloom_uniform_bufs,
+            post_uniform_buf,
+            post_bgl,
+            post_pipeline,
+            selected_body_id: None,
+            trails: HashMap::new(),
+            trail_scratch: Vec::with_capacity(2_048),
+            preview_points_world: Vec::new(),
+            preview_color: [0.3, 1.0, 0.62, 0.9],
+            particle_scratch: Vec::with_capacity(2_048),
+        })
+    }
+
+    pub fn surface_format(&self) -> wgpu::TextureFormat {
+        self.surface_format
+    }
+
+    pub fn quality(&self) -> &RenderQualitySettings {
+        &self.quality
+    }
+
+    pub fn set_selected_body(&mut self, body_id: Option<u64>) {
+        self.selected_body_id = body_id;
+    }
+
+    pub fn set_preview_line(&mut self, points_world: &[SimVec3], color: [f32; 4]) {
+        self.preview_points_world.clear();
+        self.preview_points_world.extend_from_slice(points_world);
+        self.preview_color = color;
+    }
+
+    pub fn clear_preview_line(&mut self) {
+        self.preview_points_world.clear();
+    }
+
+    pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        if self.targets.width == width && self.targets.height == height {
+            return;
+        }
+        self.targets = RenderTargets::create(device, width, height, self.quality.msaa_samples);
+    }
+
+    pub fn set_quality(&mut self, device: &wgpu::Device, quality: RenderQualitySettings) {
+        let msaa_changed = quality.msaa_samples != self.quality.msaa_samples;
+        self.quality = quality;
+        if msaa_changed {
+            self.targets = RenderTargets::create(
+                device,
+                self.targets.width,
+                self.targets.height,
+                self.quality.msaa_samples,
+            );
+            let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("skybox_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(SKYBOX_WGSL.into()),
+            });
+            let sky_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("sky_bgl"),
+                entries: &[uniform_entry(0, wgpu::ShaderStages::FRAGMENT)],
+            });
+            self.sky_pipeline =
+                create_sky_pipeline(device, &sky_shader, &sky_bgl, self.quality.msaa_samples);
+
+            let body_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("body_pbr_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(BODY_PBR_WGSL.into()),
+            });
+            let body_tex_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("body_tex_bgl"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+            self.body_pipeline = create_body_pipeline(
+                device,
+                &body_shader,
+                &self.body_frame_bgl,
+                &body_tex_bgl,
+                self.quality.msaa_samples,
+            );
+
+            let particle_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("particles_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(PARTICLES_WGSL.into()),
+            });
+            let particle_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("particle_bgl"),
+                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+            });
+            self.particle_pipeline = create_particle_pipeline(
+                device,
+                &particle_shader,
+                &particle_bgl,
+                self.quality.msaa_samples,
+            );
+
+            let grid_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("spacetime_grid_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(SPACETIME_GRID_WGSL.into()),
+            });
+            let grid_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("grid_bgl"),
+                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+            });
+            self.grid_pipeline =
+                create_grid_pipeline(device, &grid_shader, &grid_bgl, self.quality.msaa_samples);
+
+            let line_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("lines_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(LINES_WGSL.into()),
+            });
+            let line_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("line_bgl"),
+                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX)],
+            });
+            self.line_pipeline =
+                create_line_pipeline(device, &line_shader, &line_bgl, self.quality.msaa_samples);
+        }
+    }
+
+    pub fn clear_trails(&mut self) {
+        self.trails.clear();
+    }
+
+    pub fn clear_trail_for(&mut self, body_id: u64) {
+        self.trails.remove(&body_id);
+    }
+
+    pub fn record_trails(&mut self, runtime: &SimRuntime) {
+        let bodies = runtime.bodies();
+        self.trails
+            .retain(|id, _| bodies.iter().any(|b| b.id == *id));
+        for b in bodies {
+            let trail = self.trails.entry(b.id).or_default();
+            let push = trail
+                .last()
+                .is_none_or(|prev| prev.distance(b.position) > 1e-6);
+            if push {
+                if trail.len() >= MAX_TRAIL_POINTS {
+                    trail.remove(0);
+                }
+                trail.push(b.position);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_frame(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        runtime: &SimRuntime,
+        camera: &CameraRenderView,
+        dt_days: f64,
+        sim_time_sec: f32,
+    ) {
+        let bodies = runtime.bodies();
+        let origin = camera.origin_au;
+        let view_proj_arr = camera.view_proj.to_cols_array_2d();
+        let inv_vp_arr = camera.inv_view_proj.to_cols_array_2d();
+
+        // 1. Skybox uniform.
+        queue.write_buffer(
+            &self.sky_uniform_buf,
+            0,
+            bytemuck::bytes_of(&SkyUniforms {
+                inv_view_proj: inv_vp_arr,
+                time_sec: sim_time_sec,
+                _pad: [0.0; 3],
+            }),
+        );
+
+        // 2. Collect star lights, Saturn shadow caster, and gravitational lens uniforms.
+        let mut stars = [StarLight {
+            pos_lum: [0.0; 4],
+            color_pad: [1.0, 0.95, 0.85, 0.0],
+        }; 4];
+        let mut star_count = 0_u32;
+        let mut saturn_pos_rad = [0.0_f32; 4];
+        let mut lenses = [LensEntry { uv_radii: [0.0; 4] }; 8];
+        let mut lens_count = 0_u32;
+
+        let draw_body_count = bodies.len().min(self.max_body_uniforms);
+        for (i, b) in bodies.iter().take(draw_body_count).enumerate() {
+            let entry = catalog_entry(b.kind);
+            let rel_d = b.position - origin;
+            let rel = [rel_d.x as f32, rel_d.y as f32, rel_d.z as f32];
+            let display_r =
+                compute_exhibit_radius_au(b.kind, b.radius, camera.reference_distance_au) as f32;
+
+            if b.kind == BodyKind::Saturn {
+                saturn_pos_rad = [rel[0], rel[1], rel[2], display_r];
+            }
+            if matches!(
+                entry.category,
+                BodyCategory::Star | BodyCategory::CompactRemnant
+            ) && b.kind != BodyKind::BlackHole
+                && (star_count as usize) < 4
+            {
+                stars[star_count as usize] = StarLight {
+                    pos_lum: [rel[0], rel[1], rel[2], b.luminosity_solar as f32],
+                    color_pad: [
+                        entry.accent_rgb[0],
+                        entry.accent_rgb[1],
+                        entry.accent_rgb[2],
+                        0.0,
+                    ],
+                };
+                star_count += 1;
+            }
+
+            // Collect compact/massive gravitational lenses for full-screen ray bending.
+            if self.quality.enable_gravitational_lensing
+                && (lens_count as usize) < 8
+                && (b.kind == BodyKind::BlackHole
+                    || b.kind == BodyKind::NeutronStar
+                    || b.kind == BodyKind::Pulsar
+                    || b.kind == BodyKind::BlueGiant)
+            {
+                if let Some(ndc) = camera.project_rel(GlVec3::from_array(rel)) {
+                    let uv_x = ndc[0] * 0.5 + 0.5;
+                    let uv_y = 0.5 - ndc[1] * 0.5;
+                    let dist = GlVec3::from_array(rel).distance(camera.eye_rel).max(1e-5);
+                    let half_fov_tan = (camera.fov_y_rad * 0.5).tan().max(0.1);
+                    let apparent_r = (display_r / (dist * half_fov_tan * 2.0)).clamp(0.0, 0.35);
+                    let (einstein_r, shadow_r) = match b.kind {
+                        BodyKind::BlackHole => (apparent_r * 2.4, apparent_r * 0.98),
+                        BodyKind::NeutronStar | BodyKind::Pulsar => (apparent_r * 1.9, 0.0),
+                        _ => (apparent_r * 1.35, 0.0),
+                    };
+                    if uv_x > -0.25
+                        && uv_x < 1.25
+                        && uv_y > -0.25
+                        && uv_y < 1.25
+                        && einstein_r > 0.002
+                    {
+                        lenses[lens_count as usize] = LensEntry {
+                            uv_radii: [uv_x, uv_y, einstein_r, shadow_r],
+                        };
+                        lens_count += 1;
+                    }
+                }
+            }
+
+            let spin_phase = if b.spin_period_days > 0.0 {
+                ((runtime.time_days() / b.spin_period_days).fract() * std::f64::consts::TAU) as f32
+            } else {
+                0.0
+            };
+            let tilt = if b.kind == BodyKind::Saturn {
+                SATURN_AXIAL_TILT_RAD as f32
+            } else {
+                0.0
+            };
+            let tex_idx = PlanetTextureId::from_texture_key(entry.texture_key) as f32;
+            let body_u = BodyInstanceUniform {
+                pos_radius: [rel[0], rel[1], rel[2], display_r],
+                color_emissive: [
+                    entry.accent_rgb[0],
+                    entry.accent_rgb[1],
+                    entry.accent_rgb[2],
+                    entry.emissive_strength,
+                ],
+                params: [
+                    spin_phase,
+                    tilt,
+                    tex_idx,
+                    f32::from(encode_body_kind(b.kind)),
+                ],
+                extra: [
+                    b.effective_temp_k as f32,
+                    if self.selected_body_id == Some(b.id) {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                    b.magnetic_tilt_rad as f32,
+                    b.luminosity_solar as f32,
+                ],
+            };
+            queue.write_buffer(
+                &self.body_instance_buf,
+                (i as u64) * self.body_uniform_stride,
+                bytemuck::bytes_of(&body_u),
+            );
+        }
+
+        // Fallback sun light if scene has no stars.
+        if star_count == 0 {
+            stars[0] = StarLight {
+                pos_lum: [10.0, -8.0, 12.0, 1.0],
+                color_pad: [1.0, 0.96, 0.88, 0.0],
+            };
+            star_count = 1;
+        }
+
+        queue.write_buffer(
+            &self.body_frame_buf,
+            0,
+            bytemuck::bytes_of(&BodyFrameUniforms {
+                view_proj: view_proj_arr,
+                eye_rel: [
+                    camera.eye_rel.x,
+                    camera.eye_rel.y,
+                    camera.eye_rel.z,
+                    sim_time_sec,
+                ],
+                saturn_pos_rad,
+                stars,
+                star_count,
+                _pad: [0; 3],
+            }),
+        );
+
+        // 3. Particles upload + optional compute pass.
+        self.particle_scratch.clear();
+        let src_particles = runtime.particles_f32();
+        let p_count = (src_particles.len() / 4).min(self.particle_capacity);
+        let saturn_scale_ratio =
+            bodies
+                .iter()
+                .find(|b| b.kind == BodyKind::Saturn)
+                .map_or(1.0_f32, |sat| {
+                    let disp = compute_exhibit_radius_au(
+                        sat.kind,
+                        sat.radius,
+                        camera.reference_distance_au,
+                    );
+                    (disp / sat.radius.max(1e-9)) as f32
+                });
+        let saturn_rel = GlVec3::new(saturn_pos_rad[0], saturn_pos_rad[1], saturn_pos_rad[2]);
+
+        for i in 0..p_count {
+            let b = i * 4;
+            let mut px = src_particles[b];
+            let mut py = src_particles[b + 1];
+            let mut pz = src_particles[b + 2];
+            let temp = src_particles[b + 3];
+            // Scale cold Saturn ring particles proportionally with Saturn's Exhibit display radius.
+            if self.quality.show_saturn_rings && saturn_pos_rad[3] > 0.0 && temp < 0.36 {
+                let p = GlVec3::new(px, py, pz);
+                let delta = p - saturn_rel;
+                if delta.length() < (saturn_pos_rad[3] / saturn_scale_ratio.max(1e-4)) * 3.0 {
+                    let scaled = saturn_rel + delta * saturn_scale_ratio;
+                    px = scaled.x;
+                    py = scaled.y;
+                    pz = scaled.z;
+                }
+            }
+            self.particle_scratch.push([px, py, pz, temp]);
+        }
+        if !self.particle_scratch.is_empty() {
+            queue.write_buffer(
+                &self.particle_instance_buf,
+                0,
+                bytemuck::cast_slice(&self.particle_scratch),
+            );
+        }
+
+        let particle_base_size = (camera.reference_distance_au * 0.0042).clamp(1e-5, 0.08) as f32;
+        queue.write_buffer(
+            &self.particle_uniform_buf,
+            0,
+            bytemuck::bytes_of(&ParticleUniforms {
+                view_proj: view_proj_arr,
+                cam_right: [
+                    camera.right.x,
+                    camera.right.y,
+                    camera.right.z,
+                    particle_base_size,
+                ],
+                cam_up: [camera.up.x, camera.up.y, camera.up.z, 0.0],
+                saturn_pos_rad,
+                primary_star_pos: [
+                    stars[0].pos_lum[0],
+                    stars[0].pos_lum[1],
+                    stars[0].pos_lum[2],
+                    1.0,
+                ],
+            }),
+        );
+
+        // Lightweight compute dispatch heartbeat when enabled so GPU pipeline stays warm.
+        if self.quality.enable_compute_particles && dt_days > 0.0 && p_count == 0 {
+            queue.write_buffer(
+                &self.compute_params_buf,
+                0,
+                bytemuck::bytes_of(&ComputeParams {
+                    dt_days: dt_days as f32,
+                    particle_count: 0,
+                    host_count: draw_body_count as u32,
+                    g_const: G as f32,
+                }),
+            );
+            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("particle_compute_pass"),
+                timestamp_writes: None,
+            });
+            cpass.set_pipeline(&self.compute_pipeline);
+            cpass.set_bind_group(0, &self.compute_bg, &[]);
+            cpass.dispatch_workgroups(1, 1, 1);
+        }
+
+        // 4. Orbit trails upload.
+        self.trail_scratch.clear();
+        if self.quality.show_orbit_trails {
+            for b in bodies {
+                if let Some(pts) = self.trails.get(&b.id) {
+                    if pts.len() < 2 {
+                        continue;
+                    }
+                    let rgb = catalog_entry(b.kind).accent_rgb;
+                    let denom = (pts.len() - 1) as f32;
+                    for pair_i in 0..(pts.len() - 1) {
+                        if self.trail_scratch.len() + 2 > self.line_capacity {
+                            break;
+                        }
+                        let p0 = pts[pair_i] - origin;
+                        let p1 = pts[pair_i + 1] - origin;
+                        let a0 = (pair_i as f32 / denom) * 0.55;
+                        let a1 = ((pair_i + 1) as f32 / denom) * 0.55;
+                        self.trail_scratch.push(LineVertex {
+                            pos: [p0.x as f32, p0.y as f32, p0.z as f32],
+                            color: [rgb[0], rgb[1], rgb[2], a0],
+                        });
+                        self.trail_scratch.push(LineVertex {
+                            pos: [p1.x as f32, p1.y as f32, p1.z as f32],
+                            color: [rgb[0], rgb[1], rgb[2], a1],
+                        });
+                    }
+                }
+            }
+        }
+        if self.preview_points_world.len() >= 2 {
+            for pair_i in 0..(self.preview_points_world.len() - 1) {
+                if self.trail_scratch.len() + 2 > self.line_capacity {
+                    break;
+                }
+                let p0 = self.preview_points_world[pair_i] - origin;
+                let p1 = self.preview_points_world[pair_i + 1] - origin;
+                self.trail_scratch.push(LineVertex {
+                    pos: [p0.x as f32, p0.y as f32, p0.z as f32],
+                    color: self.preview_color,
+                });
+                self.trail_scratch.push(LineVertex {
+                    pos: [p1.x as f32, p1.y as f32, p1.z as f32],
+                    color: self.preview_color,
+                });
+            }
+        }
+        queue.write_buffer(
+            &self.line_uniform_buf,
+            0,
+            bytemuck::bytes_of(&LineUniforms {
+                view_proj: view_proj_arr,
+            }),
+        );
+        if !self.trail_scratch.is_empty() {
+            queue.write_buffer(&self.line_vb, 0, bytemuck::cast_slice(&self.trail_scratch));
+        }
+
+        // 5. Optional spacetime curvature grid upload.
+        let mut draw_grid = false;
+        if self.quality.show_spacetime_grid {
+            let segs = self.grid_segments_built;
+            let side = segs + 1;
+            let grid_z = runtime.spacetime_grid_f32();
+            let grid_r = runtime.spacetime_ripple_f32();
+            if grid_z.len() == side * side && grid_r.len() == side * side {
+                let half_ext = (camera.reference_distance_au * 1.15).max(0.01);
+                let step = (2.0 * half_ext) / segs as f64;
+                let mut verts = Vec::with_capacity(side * side);
+                for iy in 0..side {
+                    let wy = -half_ext + iy as f64 * step;
+                    let v = iy as f32 / segs as f32;
+                    for ix in 0..side {
+                        let wx = -half_ext + ix as f64 * step;
+                        let u = ix as f32 / segs as f32;
+                        let idx = iy * side + ix;
+                        verts.push(GridVertex {
+                            pos: [wx as f32, wy as f32, grid_z[idx]],
+                            depth: grid_z[idx],
+                            ripple: grid_r[idx],
+                            uv: [u, v],
+                            pad: 0.0,
+                        });
+                    }
+                }
+                queue.write_buffer(&self.grid_vb, 0, bytemuck::cast_slice(&verts));
+                queue.write_buffer(
+                    &self.grid_uniform_buf,
+                    0,
+                    bytemuck::bytes_of(&GridUniforms {
+                        view_proj: view_proj_arr,
+                        grid_segments: segs as f32,
+                        opacity: 0.85,
+                        _pad: [0.0; 2],
+                    }),
+                );
+                draw_grid = true;
+            }
+        }
+
+        // --- Pass 2: HDR Scene Pass (with optional MSAA resolve) ---
+        {
+            let (color_view, resolve_target) = match &self.targets.msaa_view {
+                Some(msaa) => (msaa, Some(&self.targets.hdr_view)),
+                None => (&self.targets.hdr_view, None),
+            };
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("hdr_scene_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: color_view,
+                    depth_slice: None,
+                    resolve_target,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.targets.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+
+            // Skybox (depth write off).
+            rpass.set_pipeline(&self.sky_pipeline);
+            rpass.set_bind_group(0, &self.sky_bg, &[]);
+            rpass.draw(0..3, 0..1);
+
+            // Optional spacetime grid.
+            if draw_grid {
+                rpass.set_pipeline(&self.grid_pipeline);
+                rpass.set_bind_group(0, &self.grid_bg, &[]);
+                rpass.set_vertex_buffer(0, self.grid_vb.slice(..));
+                rpass.set_index_buffer(self.grid_ib.slice(..), wgpu::IndexFormat::Uint32);
+                rpass.draw_indexed(0..self.grid_index_count, 0, 0..1);
+            }
+
+            // Orbit trails.
+            if !self.trail_scratch.is_empty() {
+                rpass.set_pipeline(&self.line_pipeline);
+                rpass.set_bind_group(0, &self.line_bg, &[]);
+                rpass.set_vertex_buffer(0, self.line_vb.slice(..));
+                rpass.draw(0..self.trail_scratch.len() as u32, 0..1);
+            }
+
+            // PBR NASA 2K planets & stars.
+            if draw_body_count > 0 {
+                rpass.set_pipeline(&self.body_pipeline);
+                rpass.set_bind_group(1, &self.body_tex_bg, &[]);
+                rpass.set_vertex_buffer(0, self.sphere_vb.slice(..));
+                rpass.set_index_buffer(self.sphere_ib.slice(..), wgpu::IndexFormat::Uint32);
+                for i in 0..draw_body_count {
+                    let offset = (i as u32) * (self.body_uniform_stride as u32);
+                    rpass.set_bind_group(0, &self.body_frame_bg, &[offset]);
+                    rpass.draw_indexed(0..self.sphere_index_count, 0, 0..1);
+                }
+            }
+
+            // Instanced particles (Saturn rings, Roche streams, merger ejecta).
+            if !self.particle_scratch.is_empty() {
+                rpass.set_pipeline(&self.particle_pipeline);
+                rpass.set_bind_group(0, &self.particle_bg, &[]);
+                rpass.set_vertex_buffer(0, self.particle_instance_buf.slice(..));
+                rpass.draw(0..6, 0..self.particle_scratch.len() as u32);
+            }
+        }
+
+        // --- Pass 3: Dual-Kawase HDR Bloom ---
+        if self.quality.enable_hdr_bloom {
+            for level in 0..BLOOM_MIPS {
+                let (src_view, src_w, src_h, thr) = if level == 0 {
+                    (
+                        &self.targets.hdr_view,
+                        self.targets.width,
+                        self.targets.height,
+                        0.92_f32,
+                    )
+                } else {
+                    let (_, ref view, w, h) = self.targets.bloom_textures[level - 1];
+                    (view, w, h, 0.0_f32)
+                };
+                let (_, ref dst_view, _, _) = self.targets.bloom_textures[level];
+                let u_buf = &self.bloom_uniform_bufs[level];
+                queue.write_buffer(
+                    u_buf,
+                    0,
+                    bytemuck::bytes_of(&BloomUniforms {
+                        texel_size: [1.0 / src_w.max(1) as f32, 1.0 / src_h.max(1) as f32],
+                        threshold: thr,
+                        strength: 1.0,
+                    }),
+                );
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("bloom_down_bg"),
+                    layout: &self.bloom_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: u_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(src_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                        },
+                    ],
+                });
+                let mut bpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("bloom_down_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: dst_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                bpass.set_pipeline(&self.bloom_down_pipeline);
+                bpass.set_bind_group(0, &bg, &[]);
+                bpass.draw(0..3, 0..1);
+            }
+
+            for level in (0..(BLOOM_MIPS - 1)).rev() {
+                let (_, ref src_view, src_w, src_h) = self.targets.bloom_textures[level + 1];
+                let (_, ref dst_view, _, _) = self.targets.bloom_textures[level];
+                let u_buf = &self.bloom_uniform_bufs[BLOOM_MIPS + level];
+                queue.write_buffer(
+                    u_buf,
+                    0,
+                    bytemuck::bytes_of(&BloomUniforms {
+                        texel_size: [1.0 / src_w.max(1) as f32, 1.0 / src_h.max(1) as f32],
+                        threshold: 0.0,
+                        strength: 0.85,
+                    }),
+                );
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("bloom_up_bg"),
+                    layout: &self.bloom_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: u_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(src_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                        },
+                    ],
+                });
+                let mut bpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("bloom_up_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: dst_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                bpass.set_pipeline(&self.bloom_up_pipeline);
+                bpass.set_bind_group(0, &bg, &[]);
+                bpass.draw(0..3, 0..1);
+            }
+        }
+
+        // --- Pass 4: Full-Screen Schwarzschild Lensing + Bloom + ACES Tonemap ---
+        queue.write_buffer(
+            &self.post_uniform_buf,
+            0,
+            bytemuck::bytes_of(&PostUniforms {
+                aspect: camera.aspect,
+                exposure: self.quality.exposure,
+                bloom_intensity: self.quality.bloom_intensity,
+                enable_lensing: if self.quality.enable_gravitational_lensing {
+                    1.0
+                } else {
+                    0.0
+                },
+                lens_count,
+                enable_bloom: u32::from(self.quality.enable_hdr_bloom),
+                _pad: [0; 2],
+                lenses,
+            }),
+        );
+        let post_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("post_bg"),
+            layout: &self.post_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.post_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&self.targets.hdr_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&self.targets.bloom_textures[0].1),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                },
+            ],
+        });
+        let mut ppass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("lensing_tonemap_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        ppass.set_pipeline(&self.post_pipeline);
+        ppass.set_bind_group(0, &post_bg, &[]);
+        ppass.draw(0..3, 0..1);
+    }
+}
+
+fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn tex2d_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+fn sampler_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    }
+}
+
+fn create_sky_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    bgl: &wgpu::BindGroupLayout,
+    msaa_samples: u32,
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("sky_pl"),
+        bind_group_layouts: &[Some(bgl)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("sky_pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: HDR_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: msaa_samples,
+            ..Default::default()
+        },
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn create_body_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    frame_bgl: &wgpu::BindGroupLayout,
+    tex_bgl: &wgpu::BindGroupLayout,
+    msaa_samples: u32,
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("body_pl"),
+        bind_group_layouts: &[Some(frame_bgl), Some(tex_bgl)],
+        immediate_size: 0,
+    });
+    let vb_layout = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<SphereVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &[
+            wgpu::VertexAttribute {
+                offset: 0,
+                shader_location: 0,
+                format: wgpu::VertexFormat::Float32x3,
+            },
+            wgpu::VertexAttribute {
+                offset: 12,
+                shader_location: 1,
+                format: wgpu::VertexFormat::Float32x3,
+            },
+            wgpu::VertexAttribute {
+                offset: 24,
+                shader_location: 2,
+                format: wgpu::VertexFormat::Float32x2,
+            },
+        ],
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("body_pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(vb_layout)],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: HDR_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState {
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: msaa_samples,
+            ..Default::default()
+        },
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn create_particle_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    bgl: &wgpu::BindGroupLayout,
+    msaa_samples: u32,
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("particle_pl"),
+        bind_group_layouts: &[Some(bgl)],
+        immediate_size: 0,
+    });
+    let inst_layout = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<[f32; 4]>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &[wgpu::VertexAttribute {
+            offset: 0,
+            shader_location: 0,
+            format: wgpu::VertexFormat::Float32x4,
+        }],
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("particle_pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(inst_layout)],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: HDR_FORMAT,
+                blend: Some(wgpu::BlendState {
+                    color: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::One,
+                        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                    alpha: wgpu::BlendComponent::OVER,
+                }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: msaa_samples,
+            ..Default::default()
+        },
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn create_grid_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    bgl: &wgpu::BindGroupLayout,
+    msaa_samples: u32,
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("grid_pl"),
+        bind_group_layouts: &[Some(bgl)],
+        immediate_size: 0,
+    });
+    let vb_layout = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<GridVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &[
+            wgpu::VertexAttribute {
+                offset: 0,
+                shader_location: 0,
+                format: wgpu::VertexFormat::Float32x3,
+            },
+            wgpu::VertexAttribute {
+                offset: 12,
+                shader_location: 1,
+                format: wgpu::VertexFormat::Float32,
+            },
+            wgpu::VertexAttribute {
+                offset: 16,
+                shader_location: 2,
+                format: wgpu::VertexFormat::Float32,
+            },
+            wgpu::VertexAttribute {
+                offset: 20,
+                shader_location: 3,
+                format: wgpu::VertexFormat::Float32x2,
+            },
+        ],
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("grid_pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(vb_layout)],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: HDR_FORMAT,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: msaa_samples,
+            ..Default::default()
+        },
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn create_line_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    bgl: &wgpu::BindGroupLayout,
+    msaa_samples: u32,
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("line_pl"),
+        bind_group_layouts: &[Some(bgl)],
+        immediate_size: 0,
+    });
+    let vb_layout = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<LineVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &[
+            wgpu::VertexAttribute {
+                offset: 0,
+                shader_location: 0,
+                format: wgpu::VertexFormat::Float32x3,
+            },
+            wgpu::VertexAttribute {
+                offset: 12,
+                shader_location: 1,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+        ],
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("line_pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(vb_layout)],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: HDR_FORMAT,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::LineList,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: msaa_samples,
+            ..Default::default()
+        },
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn create_fullscreen_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    fs_entry: &str,
+    format: wgpu::TextureFormat,
+    additive: bool,
+) -> wgpu::RenderPipeline {
+    let blend = if additive {
+        Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        })
+    } else {
+        None
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(fs_entry),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}

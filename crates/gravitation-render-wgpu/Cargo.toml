@@ -1,0 +1,21 @@
+[package]
+name = "gravitation-render-wgpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared native wgpu 3D HDR renderer (PBR NASA 2K planets, Schwarzschild lensing, Dual-Kawase bloom, ACES, WGSL compute particles)"
+
+[dependencies]
+gravitation-sim = { path = "../gravitation-sim" }
+wgpu = "30"
+glam = "0.34"
+bytemuck = { version = "1.25", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+[dev-dependencies]
+naga = { version = "30", features = ["wgsl-in"] }
+wgpu = { version = "30", features = ["noop"] }
+pollster = "0.4"
+
+[lints]
+workspace = true

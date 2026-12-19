@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product
+    Id="*"
+    Name="Gravitation"
+    Language="1033"
+    Version="2.0.0.0"
+    Manufacturer="Pete Clodi"
+    UpgradeCode="8E3C6F72-5C2A-4D1B-9F2E-1B0D7A5E3C42">
+
+    <Package
+      InstallerVersion="500"
+      Compressed="yes"
+      InstallScope="perMachine"
+      Platform="x64"
+      Description="Gravitation — True Native Relativistic N-Body Simulator (wgpu DX12/Vulkan)" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Gravitation is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="GravitationIcon" SourceFile="assets\icons\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="GravitationIcon" />
+
+    <Feature Id="ProductFeature" Title="Gravitation" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+      <ComponentRef Id="ApplicationShortcut" />
+    </Feature>
+  </Product>
+
+  <Fragment>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="Gravitation" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="Gravitation" />
+      </Directory>
+    </Directory>
+  </Fragment>
+
+  <Fragment>
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="D3B91C45-2F8A-47E1-8C92-7A4E5F2D6B11" Win64="yes">
+        <File
+          Id="GravitationExe"
+          Source="target\release\gravitation.exe"
+          KeyPath="yes"
+          Checksum="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <Component Id="ApplicationShortcut" Guid="6F7A8B9C-1D2E-4F3A-9B5C-8D7E6F5A4B3C" Win64="yes">
+        <Shortcut
+          Id="StartMenuShortcut"
+          Name="Gravitation"
+          Description="Relativistic N-Body Gravity Simulator"
+          Target="[INSTALLFOLDER]gravitation.exe"
+          WorkingDirectory="INSTALLFOLDER"
+          Icon="GravitationIcon" />
+        <RemoveFolder Id="CleanUpShortCut" Directory="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue
+          Root="HKCU"
+          Key="Software\Gravitation"
+          Name="installed"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>
