@@ -8,6 +8,7 @@ import {
   Line,
   LineBasicMaterial,
   Mesh,
+  MeshBasicMaterial,
   PerspectiveCamera,
   PlaneGeometry,
   PointLight,
@@ -115,6 +116,8 @@ export class GravitationRenderer implements RendererPort {
   private previewLine: Line;
   private previewGeometry: BufferGeometry;
   private previewMaterial: LineBasicMaterial;
+  private ghostMaterial: MeshBasicMaterial;
+  private ghostMesh: Mesh;
 
   private readonly bodyVisuals = new Map<number, BodyVisual>();
   private readonly trailGroup = new Group();
@@ -169,6 +172,16 @@ export class GravitationRenderer implements RendererPort {
     this.previewLine.visible = false;
     this.previewLine.frustumCulled = false;
     this.scene.add(this.previewLine);
+
+    this.ghostMaterial = new MeshBasicMaterial({
+      color: 0x56f0ff,
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+    });
+    this.ghostMesh = new Mesh(this.sharedSphereGeo, this.ghostMaterial);
+    this.ghostMesh.visible = false;
+    this.scene.add(this.ghostMesh);
   }
 
   public async init(container: HTMLElement): Promise<GpuProfile> {
@@ -846,6 +859,27 @@ export class GravitationRenderer implements RendererPort {
       this.previewLine.visible = false;
     }
 
+    if (input.placementGhost !== null) {
+      const entry = getCatalogEntry(input.placementGhost.kind);
+      const ghostPos = input.placementGhost.positionAu;
+      this.ghostMesh.position.set(
+        ghostPos.x - input.focusOriginAu.x,
+        ghostPos.y - input.focusOriginAu.y,
+        ghostPos.z - input.focusOriginAu.z,
+      );
+      this.ghostMaterial.color.set(entry.accentHex);
+      const displayR = computeDisplayRadiusAu(
+        input.placementGhost.kind,
+        entry.exhibitRadiusAu * 0.1,
+        input.scaleMode,
+        input.cameraDistanceAu,
+      );
+      this.ghostMesh.scale.setScalar(displayR);
+      this.ghostMesh.visible = true;
+    } else {
+      this.ghostMesh.visible = false;
+    }
+
     void this.renderer.render(this.scene, this.camera);
     return this.renderer.info.render.calls;
   }
@@ -861,6 +895,7 @@ export class GravitationRenderer implements RendererPort {
     this.sharedSelectionGeo.dispose();
     this.previewGeometry.dispose();
     this.previewMaterial.dispose();
+    this.ghostMaterial.dispose();
     this.spacetimeGeometry?.dispose();
     this.spacetimeRippleAttr = null;
     this.particleGeometry?.dispose();

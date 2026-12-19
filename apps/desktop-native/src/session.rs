@@ -78,6 +78,7 @@ pub struct AppSession {
     pressed_body_id: Option<u64>,
     pub dragging_body_id: Option<u64>,
     drag_plane_z: f64,
+    pub auto_orbit_anchor_au: Option<SimVec3>,
     pub slingshot_anchor_au: Option<SimVec3>,
     pub preview_line: Option<(Vec<SimVec3>, [f32; 4])>,
     pub touch_tracker: MultiTouchTracker,
@@ -142,6 +143,7 @@ impl AppSession {
             pressed_body_id: None,
             dragging_body_id: None,
             drag_plane_z: 0.0,
+            auto_orbit_anchor_au: None,
             slingshot_anchor_au: None,
             preview_line: None,
             touch_tracker: MultiTouchTracker::default(),
@@ -195,7 +197,8 @@ impl AppSession {
             self.save_settings();
         }
 
-        let dt_days = if self.hud.state.paused {
+        let sim_suspended = self.hud.state.paused || self.dragging_body_id.is_some();
+        let dt_days = if sim_suspended {
             0.0
         } else {
             (self.hud.state.days_per_second * f64::from(clamped_dt)).min(12.0)
@@ -317,6 +320,7 @@ impl AppSession {
                 self.hud.state.selected_body_id = None;
                 self.hud.state.followed_body_id = None;
                 self.hud.state.pending_place_kind = None;
+                self.auto_orbit_anchor_au = None;
                 self.slingshot_anchor_au = None;
                 self.preview_line = None;
                 self.cleared_all_trails = true;
@@ -349,6 +353,7 @@ impl AppSession {
                         self.orbit_camera.pitch_rad,
                     );
                     self.hud.state.pending_place_kind = None;
+                    self.auto_orbit_anchor_au = None;
                     self.slingshot_anchor_au = None;
                     self.preview_line = None;
                 } else {
@@ -391,11 +396,13 @@ impl AppSession {
                 self.cleared_trail_body = Some(id);
             }
             HudAction::StartPlacement(_) => {
+                self.auto_orbit_anchor_au = None;
                 self.slingshot_anchor_au = None;
                 self.preview_line = None;
             }
             HudAction::SetPlacementMode(mode) => {
                 self.hud.state.placement_mode = mode;
+                self.auto_orbit_anchor_au = None;
                 self.slingshot_anchor_au = None;
                 self.preview_line = None;
             }
@@ -482,6 +489,7 @@ impl AppSession {
         if right_button {
             self.right_down = pressed;
             if pressed {
+                self.auto_orbit_anchor_au = None;
                 self.slingshot_anchor_au = None;
                 self.preview_line = None;
             }
@@ -506,12 +514,9 @@ impl AppSession {
                     self.orbit_camera.focus_origin_au.z,
                 ) {
                     if self.hud.state.placement_mode == SpawnPlacementMode::AutoOrbit {
-                        let new_id = self
-                            .runtime
-                            .add_body_auto_orbit(place_kind, world_pos, false, true);
-                        self.hud.state.selected_body_id = Some(new_id);
-                        self.hud.state.pending_place_kind = None;
-                        self.preview_line = None;
+                        // Defer adding the body (and its gravity/recoil) until pointer release.
+                        self.auto_orbit_anchor_au = Some(world_pos);
+                        self.update_auto_orbit_preview(place_kind, world_pos);
                     } else {
                         self.slingshot_anchor_au = Some(world_pos);
                     }
@@ -529,6 +534,22 @@ impl AppSession {
             }
         } else {
             self.left_down = false;
+            if let (Some(anchor), Some(place_kind)) = (
+                self.auto_orbit_anchor_au.take(),
+                self.hud.state.pending_place_kind,
+            ) {
+                if self.hud.state.placement_mode == SpawnPlacementMode::AutoOrbit {
+                    let final_pos =
+                        intersect_horizontal_plane(&cam, ndc_x, ndc_y, anchor.z).unwrap_or(anchor);
+                    let new_id = self
+                        .runtime
+                        .add_body_auto_orbit(place_kind, final_pos, false, true);
+                    self.hud.state.selected_body_id = Some(new_id);
+                    self.hud.state.pending_place_kind = None;
+                    self.preview_line = None;
+                    return;
+                }
+            }
             if let (Some(anchor), Some(place_kind)) = (
                 self.slingshot_anchor_au.take(),
                 self.hud.state.pending_place_kind,
@@ -569,6 +590,26 @@ impl AppSession {
         let aspect = (viewport_w.max(1.0) / viewport_h.max(1.0)) as f32;
         let cam = self.active_camera_view(aspect);
         let (ndc_x, ndc_y) = screen_to_ndc(x, y, viewport_w, viewport_h);
+
+        // Live auto-orbit preview while positioning (hover or held before release).
+        if let Some(place_kind) = self.hud.state.pending_place_kind {
+            if self.hud.state.placement_mode == SpawnPlacementMode::AutoOrbit
+                && self.slingshot_anchor_au.is_none()
+            {
+                let plane_z = self
+                    .auto_orbit_anchor_au
+                    .map_or(self.orbit_camera.focus_origin_au.z, |a| a.z);
+                if let Some(world_pos) = intersect_horizontal_plane(&cam, ndc_x, ndc_y, plane_z) {
+                    if self.auto_orbit_anchor_au.is_some() {
+                        self.auto_orbit_anchor_au = Some(world_pos);
+                    }
+                    self.update_auto_orbit_preview(place_kind, world_pos);
+                }
+                if self.auto_orbit_anchor_au.is_some() {
+                    return;
+                }
+            }
+        }
 
         // Live slingshot preview with smart circular-orbit magnet.
         if let (Some(anchor), Some(place_kind)) =
@@ -657,6 +698,9 @@ impl AppSession {
                 } else {
                     self.left_down = false;
                     self.single_touch_last = None;
+                    self.auto_orbit_anchor_au = None;
+                    self.slingshot_anchor_au = None;
+                    self.preview_line = None;
                 }
             }
             TouchPhaseKind::Moved => {
@@ -692,6 +736,7 @@ impl AppSession {
             .collect();
         if let Some(&kind) = primary.get(digit_index) {
             self.hud.state.pending_place_kind = Some(kind);
+            self.auto_orbit_anchor_au = None;
             self.slingshot_anchor_au = None;
             self.preview_line = None;
         }
@@ -713,14 +758,36 @@ impl AppSession {
     }
 
     pub fn cancel_or_exit_shortcut(&mut self) {
-        if self.hud.state.pending_place_kind.is_some() || self.slingshot_anchor_au.is_some() {
+        if self.hud.state.pending_place_kind.is_some()
+            || self.auto_orbit_anchor_au.is_some()
+            || self.slingshot_anchor_au.is_some()
+        {
             self.hud.state.pending_place_kind = None;
+            self.auto_orbit_anchor_au = None;
             self.slingshot_anchor_au = None;
             self.preview_line = None;
         } else if self.hud.state.flight_mode == FlightMode::Spaceship {
             self.hud.state.flight_mode = FlightMode::Orbit;
             self.apply_hud_action(HudAction::ToggleFlightMode);
         }
+    }
+
+    fn update_auto_orbit_preview(&mut self, place_kind: BodyKind, world_pos: SimVec3) {
+        let found = self
+            .runtime
+            .compute_auto_orbit_into_scratch(place_kind, world_pos, false);
+        let auto = self.runtime.auto_orbit_f64();
+        let vel = if found {
+            SimVec3::new(auto[1], auto[2], auto[3])
+        } else {
+            SimVec3::ZERO
+        };
+        let class = self
+            .runtime
+            .predict_placement(place_kind, world_pos, vel, 96, found);
+        let pts = extract_preview_world_points(&self.runtime);
+        let color = preview_color_for_classification(class, found);
+        self.preview_line = Some((pts, color));
     }
 }
 

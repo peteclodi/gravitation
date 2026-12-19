@@ -133,6 +133,8 @@ export class GravitationEngine {
   private pendingPlaceKind: BodyKind | null = null;
   private activePreview: OrbitPreviewData | null = null;
 
+  private autoOrbitAnchorAu: Vec3Data | null = null;
+  private hoverPreviewPosAu: Vec3Data | null = null;
   private slingshotAnchorAu: Vec3Data | null = null;
   private slingshotVelocity: Vec3Data = { x: 0, y: 0, z: 0 };
   private slingshotSnapped = false;
@@ -142,7 +144,6 @@ export class GravitationEngine {
   private dragStartX = 0;
   private dragStartY = 0;
   private dragActive = false;
-  private dragWasPaused = false;
 
   private overlays: OverlaySettings = {
     showSpacetimeGrid: false,
@@ -182,7 +183,8 @@ export class GravitationEngine {
       onPrimaryHover: (x, y) => this.handlePrimaryHover(x, y),
       onPrimaryDown: (x, y) => this.handlePrimaryDown(x, y),
       onPrimaryMove: (x, y) => this.handlePrimaryMove(x, y),
-      onPrimaryUp: () => this.handlePrimaryUp(),
+      onPrimaryUp: (x, y) => this.handlePrimaryUp(x, y),
+      onPrimaryCancel: () => this.handlePrimaryCancel(),
       onWheelZoom: () => {
         this.zoomTargetDistanceAu = null;
         if (this.selectedBodyId !== null && !this.dragActive) {
@@ -370,6 +372,7 @@ export class GravitationEngine {
     if (worldPos === null) {
       return;
     }
+    this.hoverPreviewPosAu = worldPos;
     const auto = this.sim.computeAutoOrbit(
       this.pendingPlaceKind,
       worldPos,
@@ -399,24 +402,29 @@ export class GravitationEngine {
       }
 
       if (this.placementMode === PlacementMode.AutoOrbit) {
-        this.selectedBodyId = this.sim.addBodyAutoOrbit(
+        // Defer adding the body (and its gravity/recoil) until pointer release.
+        this.autoOrbitAnchorAu = worldPos;
+        this.hoverPreviewPosAu = worldPos;
+        const auto = this.sim.computeAutoOrbit(
           this.pendingPlaceKind,
           worldPos,
           this.retrogradePlacement,
-          this.balanceRecoil,
         );
-        if (this.pendingPlaceKind === BodyKind.Saturn) {
-          this.seedGpuSaturnForId(this.selectedBodyId);
-        }
-        this.audio.playPlacementChime(true);
-        this.pendingPlaceKind = null;
-        this.activePreview = null;
+        const vel = auto?.velocity ?? { x: 0, y: 0, z: 0 };
+        this.activePreview = this.sim.predictPlacement(
+          this.pendingPlaceKind,
+          worldPos,
+          vel,
+          64,
+          auto !== null,
+        );
         this.emitTelemetry(true);
         return;
       }
 
       // Slingshot mode: anchor placement point and begin dragging aim vector.
       this.slingshotAnchorAu = worldPos;
+      this.hoverPreviewPosAu = worldPos;
       this.slingshotAutoOrbit = this.sim.computeAutoOrbit(
         this.pendingPlaceKind,
         worldPos,
@@ -459,8 +467,6 @@ export class GravitationEngine {
           return;
         }
         this.dragActive = true;
-        this.dragWasPaused = this.paused;
-        this.paused = true;
         this.camera.followBody(null);
       }
 
@@ -476,6 +482,40 @@ export class GravitationEngine {
         this.renderer.clearBodyTrail(this.draggingBodyId);
         this.emitTelemetry(false);
       }
+      return;
+    }
+
+    if (
+      this.pendingPlaceKind !== null &&
+      this.placementMode === PlacementMode.AutoOrbit &&
+      this.autoOrbitAnchorAu !== null
+    ) {
+      const now = performance.now();
+      if (now - this.lastPreviewMs < PREVIEW_INTERVAL_MS) {
+        return;
+      }
+      this.lastPreviewMs = now;
+      const camState = this.camera.getState();
+      const worldPos = this.renderer.screenToOrbitalPlane(clientX, clientY, camState.focusOriginAu);
+      if (worldPos === null) {
+        return;
+      }
+      this.autoOrbitAnchorAu = worldPos;
+      this.hoverPreviewPosAu = worldPos;
+      const auto = this.sim.computeAutoOrbit(
+        this.pendingPlaceKind,
+        worldPos,
+        this.retrogradePlacement,
+      );
+      const vel = auto?.velocity ?? { x: 0, y: 0, z: 0 };
+      this.activePreview = this.sim.predictPlacement(
+        this.pendingPlaceKind,
+        worldPos,
+        vel,
+        64,
+        auto !== null,
+      );
+      this.emitTelemetry(true);
       return;
     }
 
@@ -528,19 +568,49 @@ export class GravitationEngine {
     this.emitTelemetry(true);
   }
 
-  private handlePrimaryUp(): void {
+  private handlePrimaryUp(clientX?: number, clientY?: number): void {
     if (this.draggingBodyId !== null) {
       const droppedId = this.draggingBodyId;
       const wasDragging = this.dragActive;
       this.draggingBodyId = null;
       this.dragActive = false;
       if (wasDragging) {
-        this.paused = this.dragWasPaused;
         this.camera.followBody(droppedId);
         this.updateFollowedOrigin();
         this.audio.playPlacementChime(this.placementMode === PlacementMode.AutoOrbit);
         this.emitTelemetry(true);
       }
+      return;
+    }
+
+    if (
+      this.pendingPlaceKind !== null &&
+      this.placementMode === PlacementMode.AutoOrbit &&
+      this.autoOrbitAnchorAu !== null
+    ) {
+      let finalPos = this.autoOrbitAnchorAu;
+      if (clientX !== undefined && clientY !== undefined) {
+        const camState = this.camera.getState();
+        const hit = this.renderer.screenToOrbitalPlane(clientX, clientY, camState.focusOriginAu);
+        if (hit !== null) {
+          finalPos = hit;
+        }
+      }
+      this.selectedBodyId = this.sim.addBodyAutoOrbit(
+        this.pendingPlaceKind,
+        finalPos,
+        this.retrogradePlacement,
+        this.balanceRecoil,
+      );
+      if (this.pendingPlaceKind === BodyKind.Saturn) {
+        this.seedGpuSaturnForId(this.selectedBodyId);
+      }
+      this.audio.playPlacementChime(true);
+      this.autoOrbitAnchorAu = null;
+      this.hoverPreviewPosAu = null;
+      this.pendingPlaceKind = null;
+      this.activePreview = null;
+      this.emitTelemetry(true);
       return;
     }
 
@@ -569,11 +639,25 @@ export class GravitationEngine {
       this.seedGpuSaturnForId(this.selectedBodyId);
     }
     this.audio.playPlacementChime(this.slingshotSnapped);
+    this.autoOrbitAnchorAu = null;
+    this.hoverPreviewPosAu = null;
     this.slingshotAnchorAu = null;
     this.slingshotAutoOrbit = null;
     this.slingshotSnapped = false;
     this.pendingPlaceKind = null;
     this.activePreview = null;
+    this.emitTelemetry(true);
+  }
+
+  private handlePrimaryCancel(): void {
+    this.autoOrbitAnchorAu = null;
+    this.hoverPreviewPosAu = null;
+    this.slingshotAnchorAu = null;
+    this.slingshotAutoOrbit = null;
+    this.slingshotSnapped = false;
+    this.activePreview = null;
+    this.draggingBodyId = null;
+    this.dragActive = false;
     this.emitTelemetry(true);
   }
 
@@ -662,9 +746,10 @@ export class GravitationEngine {
       this.applyPerformanceSettings(guardStep.settings, true);
     }
 
-    const dtDays = this.paused ? 0 : dtSec * this.daysPerSecond;
+    const simSuspended = this.paused || this.dragActive;
+    const dtDays = simSuspended ? 0 : dtSec * this.daysPerSecond;
     let events: SimEventData[] = [];
-    if (!this.paused) {
+    if (!simSuspended) {
       this.sim.step(dtDays);
       events = this.sim.drainEvents();
     }
@@ -784,6 +869,15 @@ export class GravitationEngine {
       ? this.sim.getSpacetimeRippleView()
       : null;
 
+    const ghostPositionAu =
+      this.pendingPlaceKind !== null
+        ? (this.slingshotAnchorAu ?? this.autoOrbitAnchorAu ?? this.hoverPreviewPosAu)
+        : null;
+    const placementGhost =
+      this.pendingPlaceKind !== null && ghostPositionAu !== null
+        ? { kind: this.pendingPlaceKind, positionAu: ghostPositionAu }
+        : null;
+
     this.drawCalls = this.renderer.render({
       bodiesBuffer,
       bodyIds,
@@ -798,7 +892,7 @@ export class GravitationEngine {
       speedOfLightScale: this.speedOfLightScale,
       relativityMode: this.relativityMode,
       dtDays,
-      paused: this.paused,
+      paused: simSuspended,
       events,
       timeSeconds: this.elapsedSeconds,
       dpr: this.governor.currentDpr,
@@ -808,6 +902,7 @@ export class GravitationEngine {
         this.activePreview !== null
           ? previewColorForClassification(this.activePreview.classification)
           : 0x4dff9e,
+      placementGhost,
       focusOriginAu: renderOriginAu,
       cameraDistanceAu: camState.distanceAu,
       cameraYawRad: camState.yawRad,
@@ -931,6 +1026,8 @@ export class GravitationEngine {
     this.selectedBodyId = null;
     this.pendingPlaceKind = null;
     this.activePreview = null;
+    this.autoOrbitAnchorAu = null;
+    this.hoverPreviewPosAu = null;
     this.slingshotAnchorAu = null;
     this.draggingBodyId = null;
     this.dragActive = false;
@@ -979,6 +1076,8 @@ export class GravitationEngine {
 
   public setPlacementMode(mode: PlacementMode): void {
     this.placementMode = mode;
+    this.autoOrbitAnchorAu = null;
+    this.hoverPreviewPosAu = null;
     this.slingshotAnchorAu = null;
     this.activePreview = null;
     this.emitTelemetry(true);
@@ -997,6 +1096,8 @@ export class GravitationEngine {
   public armPlacement(kind: BodyKind | null): void {
     this.pendingPlaceKind = kind;
     this.activePreview = null;
+    this.autoOrbitAnchorAu = null;
+    this.hoverPreviewPosAu = null;
     this.slingshotAnchorAu = null;
     this.emitTelemetry(true);
   }
@@ -1057,6 +1158,9 @@ export class GravitationEngine {
     if (mode === FlightMode.Spaceship) {
       this.pendingPlaceKind = null;
       this.activePreview = null;
+      this.autoOrbitAnchorAu = null;
+      this.hoverPreviewPosAu = null;
+      this.slingshotAnchorAu = null;
       this.draggingBodyId = null;
       this.dragActive = false;
       const cam = this.camera.getState();

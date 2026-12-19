@@ -4,6 +4,7 @@ export interface PointerGestureHandlers {
   readonly onPrimaryDown?: (clientX: number, clientY: number, shiftKey: boolean) => void;
   readonly onPrimaryMove?: (clientX: number, clientY: number) => void;
   readonly onPrimaryUp?: (clientX: number, clientY: number) => void;
+  readonly onPrimaryCancel?: () => void;
   readonly onPrimaryHover?: (clientX: number, clientY: number) => void;
   readonly onWheelZoom?: () => void;
   readonly onCameraChange?: (state: CameraState) => void;
@@ -155,6 +156,7 @@ export class CameraController {
       // Transition cleanly from single-touch to 2-finger pinch/pan/tilt.
       if (this.primaryPointerId !== null) {
         this.primaryPointerId = null;
+        this.handlers.onPrimaryCancel?.();
       }
       const [a, b] = Array.from(this.pointers.values());
       if (a !== undefined && b !== undefined) {
@@ -254,6 +256,20 @@ export class CameraController {
     }
   };
 
+  private readonly handlePointerCancel = (event: PointerEvent): void => {
+    if (!this.enabled) {
+      return;
+    }
+    this.pointers.delete(event.pointerId);
+    if (this.orbitPointerId === event.pointerId) {
+      this.orbitPointerId = null;
+    }
+    if (this.primaryPointerId === event.pointerId) {
+      this.primaryPointerId = null;
+      this.handlers.onPrimaryCancel?.();
+    }
+  };
+
   private readonly handleWheel = (event: WheelEvent): void => {
     if (!this.enabled) {
       return;
@@ -275,7 +291,7 @@ export class CameraController {
     this.element.addEventListener('pointerdown', this.handlePointerDown);
     this.element.addEventListener('pointermove', this.handlePointerMove);
     this.element.addEventListener('pointerup', this.handlePointerUp);
-    this.element.addEventListener('pointercancel', this.handlePointerUp);
+    this.element.addEventListener('pointercancel', this.handlePointerCancel);
     this.element.addEventListener('wheel', this.handleWheel, { passive: false });
     this.element.addEventListener('contextmenu', this.handleContextMenu);
   }
@@ -284,7 +300,7 @@ export class CameraController {
     this.element.removeEventListener('pointerdown', this.handlePointerDown);
     this.element.removeEventListener('pointermove', this.handlePointerMove);
     this.element.removeEventListener('pointerup', this.handlePointerUp);
-    this.element.removeEventListener('pointercancel', this.handlePointerUp);
+    this.element.removeEventListener('pointercancel', this.handlePointerCancel);
     this.element.removeEventListener('wheel', this.handleWheel);
     this.element.removeEventListener('contextmenu', this.handleContextMenu);
     this.pointers.clear();

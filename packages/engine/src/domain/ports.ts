@@ -89,6 +89,7 @@ export interface RenderFrameInput {
   readonly selectedBodyId: number | null;
   readonly previewWorldPoints: Float32Array | null;
   readonly previewColorHex: number;
+  readonly placementGhost: { readonly kind: BodyKind; readonly positionAu: Vec3Data } | null;
   readonly focusOriginAu: Vec3Data;
   readonly cameraDistanceAu: number;
   readonly cameraYawRad: number;

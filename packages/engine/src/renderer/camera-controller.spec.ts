@@ -135,9 +135,11 @@ describe('CameraController (mouse & multi-touch gestures)', () => {
     const target = new MockPointerTarget();
     const onPrimaryDown = vi.fn();
     const onPrimaryUp = vi.fn();
+    const onPrimaryCancel = vi.fn();
     const controller = new CameraController(target as unknown as HTMLElement, {
       onPrimaryDown,
       onPrimaryUp,
+      onPrimaryCancel,
     });
 
     const start = controller.getState();
@@ -146,6 +148,7 @@ describe('CameraController (mouse & multi-touch gestures)', () => {
 
     // Second finger lands -> cancels primary drag cleanly and begins 2-finger gesture.
     target.dispatch('pointerdown', makePointer(11, 200, 200, 0, 'touch'));
+    expect(onPrimaryCancel).toHaveBeenCalledTimes(1);
     // Pinch outward (zoom in) + shift right (pan) + drag down (pitch tilt).
     target.dispatch('pointermove', makePointer(11, 320, 260, 0, 'touch'));
     const afterPinch = controller.getState();
@@ -154,6 +157,27 @@ describe('CameraController (mouse & multi-touch gestures)', () => {
 
     target.dispatch('pointerup', makePointer(10, 100, 200, 0, 'touch'));
     target.dispatch('pointerup', makePointer(11, 320, 260, 0, 'touch'));
+    expect(onPrimaryUp).not.toHaveBeenCalled();
+
+    controller.dispose();
+  });
+
+  it('invokes onPrimaryCancel instead of onPrimaryUp on pointercancel', () => {
+    const target = new MockPointerTarget();
+    const onPrimaryDown = vi.fn();
+    const onPrimaryUp = vi.fn();
+    const onPrimaryCancel = vi.fn();
+    const controller = new CameraController(target as unknown as HTMLElement, {
+      onPrimaryDown,
+      onPrimaryUp,
+      onPrimaryCancel,
+    });
+
+    target.dispatch('pointerdown', makePointer(21, 140, 180, 0, 'touch'));
+    target.dispatch('pointercancel', makePointer(21, 140, 180, 0, 'touch'));
+
+    expect(onPrimaryDown).toHaveBeenCalledWith(140, 180, false);
+    expect(onPrimaryCancel).toHaveBeenCalledTimes(1);
     expect(onPrimaryUp).not.toHaveBeenCalled();
 
     controller.dispose();
