@@ -46,11 +46,11 @@ mod backend {
         let sample_rate = supported.sample_rate() as f32;
         let sample_format = supported.sample_format();
         let config: cpal::StreamConfig = supported.into();
-        let err_fn = |_err: cpal::StreamError| {};
+        let err_fn = |_err: cpal::Error| {};
 
         let stream = match sample_format {
             cpal::SampleFormat::F32 => device.build_output_stream(
-                &config,
+                config,
                 move |data: &mut [f32], _| {
                     fill_interleaved_f32(&synth, data, channels, sample_rate);
                 },
@@ -58,7 +58,7 @@ mod backend {
                 None,
             ),
             cpal::SampleFormat::I16 => device.build_output_stream(
-                &config,
+                config,
                 move |data: &mut [i16], _| {
                     let mut tmp = [0.0_f32; 512];
                     let frames_per_chunk = tmp.len() / 2;
