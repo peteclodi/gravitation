@@ -213,8 +213,8 @@ impl SimRuntime {
     }
 
     pub fn step(&mut self, dt_days: f64) {
-        self.sim.step(dt_days);
-        self.particles.step_verlet(self.sim.bodies(), dt_days);
+        let actual_dt = self.sim.step_bounded(dt_days, 256);
+        self.particles.step_verlet(self.sim.bodies(), actual_dt);
         self.record_gw_sample();
 
         for ev in self.sim.drain_events() {

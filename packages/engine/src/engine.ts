@@ -746,7 +746,7 @@ export class GravitationEngine {
       this.applyPerformanceSettings(guardStep.settings, true);
     }
 
-    const simSuspended = this.paused || this.dragActive;
+    const simSuspended = this.paused || this.dragActive || this.pendingPlaceKind !== null;
     const dtDays = simSuspended ? 0 : dtSec * this.daysPerSecond;
     let events: SimEventData[] = [];
     if (!simSuspended) {
@@ -854,7 +854,7 @@ export class GravitationEngine {
       this.relativityMode === RelativityMode.PostNewtonianFull
         ? Math.hypot(diag.hPlus, diag.hCross)
         : 0;
-    this.audio.updateGwHum(gwMag, this.speedOfLightScale, this.paused);
+    this.audio.updateGwHum(gwMag, this.speedOfLightScale, simSuspended);
 
     const halfExtent = Math.max(1.5, camState.distanceAu * 0.95);
     const spacetimeHeights = this.overlays.showSpacetimeGrid

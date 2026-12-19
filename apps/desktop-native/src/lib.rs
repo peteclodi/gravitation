@@ -196,29 +196,29 @@ mod tests {
     #[test]
     fn unplaced_and_dragged_bodies_apply_zero_gravity_until_released() {
         let mut session = test_session(NativeQualityTier::High);
-        let mut control = test_session(NativeQualityTier::High);
-        for s in [&mut session, &mut control] {
-            s.apply_hud_action(HudAction::LoadScenario(ScenarioKind::BlankCosmos));
-            let _sun = s
-                .runtime
-                .add_preset_body(BodyKind::Sun, Vec3::ZERO, Vec3::ZERO);
-            let _earth = s.runtime.add_body_auto_orbit(
-                BodyKind::Earth,
-                Vec3::new(1.0, 0.0, 0.0),
-                false,
-                false,
-            );
-        }
+        session.apply_hud_action(HudAction::LoadScenario(ScenarioKind::BlankCosmos));
+        let _sun = session
+            .runtime
+            .add_preset_body(BodyKind::Sun, Vec3::ZERO, Vec3::ZERO);
+        let _earth = session.runtime.add_body_auto_orbit(
+            BodyKind::Earth,
+            Vec3::new(1.0, 0.0, 0.0),
+            false,
+            false,
+        );
 
         // Arm BlueGiant in AutoOrbit mode, press left mouse, move cursor, and step frames.
         session.hud.state.placement_mode = gravitation_hud::SpawnPlacementMode::AutoOrbit;
         session.hud.state.pending_place_kind = Some(BodyKind::BlueGiant);
         let count_before = session.runtime.body_count();
+        let earth_pos_before = session.runtime.bodies()[1].position;
+        let earth_vel_before = session.runtime.bodies()[1].velocity;
+        let time_before_place = session.runtime.time_days();
         session.cursor_px = (900.0, 360.0);
         session.on_mouse_button(true, false, true, 1280.0, 720.0);
         session.on_cursor_moved(920.0, 340.0, 1280.0, 720.0);
 
-        // No body added yet while held, and stepping matches control identically (zero gravity).
+        // No body added yet while held, and the entire simulation is suspended until placed.
         assert_eq!(session.runtime.body_count(), count_before);
         assert!(session.auto_orbit_anchor_au.is_some());
         assert!(session.preview_line.is_some());
@@ -232,22 +232,22 @@ mod tests {
         };
         let (mut out1, _) = session.step_frame(0.05, 1280, 720, raw.clone());
         out1.textures_delta.clear();
-        let (mut out2, _) = control.step_frame(0.05, 1280, 720, raw.clone());
-        out2.textures_delta.clear();
 
         assert_eq!(session.runtime.body_count(), count_before);
+        assert!((session.runtime.time_days() - time_before_place).abs() < 1e-12);
         let earth_pos = session.runtime.bodies()[1].position;
         let earth_vel = session.runtime.bodies()[1].velocity;
-        let ctrl_pos = control.runtime.bodies()[1].position;
-        let ctrl_vel = control.runtime.bodies()[1].velocity;
-        assert!(earth_pos.distance(ctrl_pos) < 1e-12);
-        assert!(earth_vel.distance(ctrl_vel) < 1e-12);
+        assert!(earth_pos.distance(earth_pos_before) < 1e-12);
+        assert!(earth_vel.distance(earth_vel_before) < 1e-12);
 
-        // Releasing left mouse actually places the BlueGiant.
+        // Releasing left mouse actually places the BlueGiant and resumes stepping.
         session.on_mouse_button(true, false, false, 1280.0, 720.0);
         assert_eq!(session.runtime.body_count(), count_before + 1);
         assert!(session.auto_orbit_anchor_au.is_none());
         assert!(session.hud.state.pending_place_kind.is_none());
+        let (mut out2, _) = session.step_frame(0.05, 1280, 720, raw.clone());
+        out2.textures_delta.clear();
+        assert!(session.runtime.time_days() > time_before_place);
 
         // While dragging an existing body, physics stepping is suspended (zero gravity pulled).
         let earth_id = session.runtime.bodies()[1].id;

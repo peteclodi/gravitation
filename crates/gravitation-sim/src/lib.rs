@@ -323,4 +323,66 @@ mod tests {
         }
         assert_eq!(scenario_descriptors().len(), 7);
     }
+
+    #[test]
+    fn black_hole_preview_and_close_encounter_never_lock_up() {
+        let mut rt = SimRuntime::new(ScenarioKind::OurSolarSystem);
+        let start = std::time::Instant::now();
+        let test_positions = [
+            Vec3::new(1e-4, 0.0, 0.0),
+            Vec3::new(0.01, 0.0, 0.0),
+            Vec3::new(0.1, 0.0, 0.0),
+            Vec3::new(0.39, 0.0, 0.0),
+            Vec3::new(0.72, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(1.002, 0.0, 0.0),
+            Vec3::new(1.52, 0.0, 0.0),
+            Vec3::new(2.0, 0.5, 0.0),
+            Vec3::new(3.0, -1.0, 0.0),
+            Vec3::new(5.2, 0.0, 0.0),
+            Vec3::new(0.0, 0.05, 0.0),
+            Vec3::new(-0.4, -0.4, 0.0),
+            Vec3::new(0.8, -0.8, 0.0),
+            Vec3::new(-1.0, 0.0, 0.0),
+            Vec3::new(1.2, 1.2, 0.0),
+            Vec3::new(-2.5, 1.5, 0.0),
+            Vec3::new(3.8, 2.2, 0.0),
+            Vec3::new(-4.5, -0.5, 0.0),
+            Vec3::new(5.0, 0.0, 0.0),
+        ];
+
+        for pos in test_positions {
+            let found = rt.compute_auto_orbit_into_scratch(BodyKind::BlackHole, pos, false);
+            let auto = rt.auto_orbit_f64();
+            let vel = if found {
+                Vec3::new(auto[1], auto[2], auto[3])
+            } else {
+                Vec3::ZERO
+            };
+            let _class = rt.predict_placement(BodyKind::BlackHole, pos, vel, 96, found);
+            assert!(rt.preview_world_f32().iter().all(|v| v.is_finite()));
+            assert!(rt.preview_comoving_f32().iter().all(|v| v.is_finite()));
+        }
+        assert!(
+            start.elapsed().as_millis() < 500,
+            "black hole preview sweep took too long: {:?}",
+            start.elapsed()
+        );
+
+        let bh_start = std::time::Instant::now();
+        rt.add_preset_body(BodyKind::BlackHole, Vec3::new(0.4, 0.0, 0.0), Vec3::ZERO);
+        for _ in 0..5 {
+            rt.step(1.0);
+        }
+        assert!(
+            bh_start.elapsed().as_secs() < 5,
+            "black hole encounter stepping took too long: {:?}",
+            bh_start.elapsed()
+        );
+        for b in rt.bodies() {
+            assert!(
+                b.position.x.is_finite() && b.position.y.is_finite() && b.position.z.is_finite()
+            );
+        }
+    }
 }

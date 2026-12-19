@@ -13,6 +13,7 @@ import { GravitationStore } from '../state/gravitation.store';
           <div class="hud-panel placement-banner" role="status" aria-live="polite">
             <span class="dot" [style.background]="armed.accentHex"></span>
             <strong>Placing {{ armed.name }}</strong>
+            <span class="suspended-pill mono">Simulation suspended until placed</span>
             <span class="fact">{{ armed.factCard }}</span>
             @if (store.previewPill(); as pill) {
               <span
@@ -119,6 +120,15 @@ import { GravitationStore } from '../state/gravitation.store';
         padding: 2px 8px;
         font-size: 11px;
         background: rgba(4, 10, 22, 0.8);
+      }
+
+      .suspended-pill {
+        border: 1px solid rgba(255, 207, 92, 0.55);
+        border-radius: var(--radius-pill);
+        padding: 2px 8px;
+        font-size: 11px;
+        color: var(--accent-amber);
+        background: rgba(40, 28, 6, 0.72);
       }
 
       .dock {

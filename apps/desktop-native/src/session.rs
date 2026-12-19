@@ -197,7 +197,9 @@ impl AppSession {
             self.save_settings();
         }
 
-        let sim_suspended = self.hud.state.paused || self.dragging_body_id.is_some();
+        let sim_suspended = self.hud.state.paused
+            || self.dragging_body_id.is_some()
+            || self.hud.state.pending_place_kind.is_some();
         let dt_days = if sim_suspended {
             0.0
         } else {

@@ -1,6 +1,5 @@
 use crate::body::Body;
 use crate::config::PhysicsConfig;
-use crate::ias15::Ias15State;
 use crate::units::G;
 use crate::vec3::Vec3;
 
@@ -278,11 +277,12 @@ pub fn analyze_orbital_elements(
 pub fn predict_orbit_preview(
     bodies: &[Body],
     config: &PhysicsConfig,
-    ghost: Body,
+    ghost: &Body,
     num_samples: usize,
     horizon_days: Option<f64>,
     snapped_to_circular: bool,
 ) -> OrbitPreview {
+    const SUBSTEPS_PER_SAMPLE: usize = 8;
     let samples = num_samples.max(2);
     let Some((parent_idx, _)) = find_dominant_parent(bodies, ghost.position) else {
         return OrbitPreview {
@@ -316,34 +316,69 @@ pub fn predict_orbit_preview(
     let horizon = horizon_days.unwrap_or(default_horizon).max(1e-6);
     let dt_sample = horizon / (samples - 1) as f64;
 
-    let mut preview_bodies = bodies.to_vec();
-    let ghost_idx = preview_bodies.len();
-    preview_bodies.push(ghost);
+    // Fast, strictly O(samples) two-body Velocity-Verlet integrator for `(parent, ghost)`.
+    // Avoids cloning all N bodies or running unbounded adaptive IAS15 substeps on a massive
+    // ghost body (e.g. a 10 M_sun Black Hole hovered near inner planets).
+    let sub_dt = dt_sample / SUBSTEPS_PER_SAMPLE as f64;
+    let parent = &bodies[parent_idx];
+    let c = config.effective_c();
+    let soft_sq = (parent.radius + ghost.radius).max(1e-4).powi(2);
+    let capture_r =
+        (parent.effective_capture_radius(c) + ghost.effective_capture_radius(c)).max(1e-5);
 
-    let mut preview_cfg = config.clone();
-    preview_cfg.enable_collisions = false;
-    preview_cfg.enable_roche_disruption = false;
-    preview_cfg.ias15_tolerance = 1e-7;
+    let p_mass = parent.mass.max(0.0);
+    let g_mass = ghost.mass.max(0.0);
+    let mut p_pos = parent.position;
+    let mut p_vel = parent.velocity;
+    let mut g_pos = ghost.position;
+    let mut g_vel = ghost.velocity;
 
-    let mut state = Ias15State::new();
+    let two_body_accel = |pp: Vec3, gp: Vec3| -> (Vec3, Vec3) {
+        let r = gp - pp;
+        let inv_r3 = 1.0 / (r.norm_sq() + soft_sq).powf(1.5);
+        (r * (G * g_mass * inv_r3), r * (-G * p_mass * inv_r3))
+    };
+
+    let (mut p_acc, mut g_acc) = two_body_accel(p_pos, g_pos);
+
     let mut comoving_points = Vec::with_capacity(samples);
     let mut world_points = Vec::with_capacity(samples);
+    world_points.push(g_pos);
+    comoving_points.push(g_pos - p_pos);
 
-    let parent_pos0 = preview_bodies[parent_idx].position;
-    let ghost_pos0 = preview_bodies[ghost_idx].position;
-    world_points.push(ghost_pos0);
-    comoving_points.push(ghost_pos0 - parent_pos0);
-
+    let mut collided = false;
     for _ in 1..samples {
-        state.step_exact(&mut preview_bodies, &preview_cfg, dt_sample);
-        let p_pos = preview_bodies[parent_idx].position;
-        let g_pos = preview_bodies[ghost_idx].position;
+        for _ in 0..SUBSTEPS_PER_SAMPLE {
+            p_vel += p_acc * (0.5 * sub_dt);
+            g_vel += g_acc * (0.5 * sub_dt);
+            p_pos += p_vel * sub_dt;
+            g_pos += g_vel * sub_dt;
+            let (next_pa, next_ga) = two_body_accel(p_pos, g_pos);
+            p_acc = next_pa;
+            g_acc = next_ga;
+            p_vel += p_acc * (0.5 * sub_dt);
+            g_vel += g_acc * (0.5 * sub_dt);
+
+            if (g_pos - p_pos).norm() <= capture_r {
+                collided = true;
+                break;
+            }
+        }
         world_points.push(g_pos);
         comoving_points.push(g_pos - p_pos);
+        if collided {
+            break;
+        }
     }
 
+    let final_class = if collided {
+        OrbitClassification::CollisionCourse
+    } else {
+        elements.classification
+    };
+
     OrbitPreview {
-        classification: elements.classification,
+        classification: final_class,
         elements: Some(elements),
         comoving_points,
         world_points,

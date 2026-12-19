@@ -392,23 +392,37 @@ impl Ias15State {
     ///
     /// Preserves `dt_recommended` across remainder substeps for peak efficiency.
     pub fn step_exact(&mut self, bodies: &mut [Body], config: &PhysicsConfig, target_dt: f64) {
+        let _ = self.step_exact_bounded(bodies, config, target_dt, usize::MAX);
+    }
+
+    /// Advance by up to `max_substeps` adaptive IAS15 substeps toward `target_dt`, returning
+    /// the actual elapsed simulation time (matching `target_dt` sign).
+    pub fn step_exact_bounded(
+        &mut self,
+        bodies: &mut [Body],
+        config: &PhysicsConfig,
+        target_dt: f64,
+        max_substeps: usize,
+    ) -> f64 {
         let n = bodies.len();
-        if n == 0 || target_dt == 0.0 {
+        if n == 0 || target_dt == 0.0 || max_substeps == 0 {
             if n > 0 {
                 self.refresh_rates(bodies, config);
             }
-            return;
+            return 0.0;
         }
         self.ensure_body_count(n);
 
         let sign = target_dt.signum();
-        let mut remaining = target_dt.abs();
+        let target_abs = target_dt.abs();
+        let mut remaining = target_abs;
         let saved_initial = if self.dt_recommended > 0.0 {
             self.dt_recommended
         } else {
             Self::estimate_initial_dt(bodies, config)
         };
         let mut dt_next = saved_initial;
+        let mut substeps = 0usize;
 
         while remaining > 0.0 {
             let mut is_final_remainder = false;
@@ -420,7 +434,7 @@ impl Ias15State {
             let (dt_used, dt_suggested) = self.step_adaptive(bodies, config, sign * dt_try);
             let used_abs = dt_used.abs();
             remaining -= used_abs;
-            if remaining <= 1e-15 * target_dt.abs().max(1.0) {
+            if remaining <= 1e-15 * target_abs.max(1.0) {
                 remaining = 0.0;
             }
             if !is_final_remainder {
@@ -434,7 +448,12 @@ impl Ias15State {
                 dt_next = dt_suggested.abs();
                 self.dt_recommended = dt_next;
             }
+            substeps += 1;
+            if substeps >= max_substeps {
+                break;
+            }
         }
+        sign * (target_abs - remaining.max(0.0))
     }
 
     /// Advance by a single adaptive IAS15 substep, returning `(dt_used, dt_next_suggested)`.

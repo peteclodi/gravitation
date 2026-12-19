@@ -178,12 +178,20 @@ impl Simulation {
     /// Advance simulation by `dt_days` Julian days, resolving mergers, Roche disruptions,
     /// and updating equilibrium radiative temperatures.
     pub fn step(&mut self, dt_days: f64) {
+        let _ = self.step_bounded(dt_days, usize::MAX);
+    }
+
+    /// Advance simulation by up to `max_substeps` adaptive IAS15 substeps toward `dt_days`,
+    /// returning the actual elapsed Julian days. Used by interactive runtimes to prevent stalls
+    /// during grazing near-singular encounters.
+    pub fn step_bounded(&mut self, dt_days: f64, max_substeps: usize) -> f64 {
         if self.bodies.is_empty() || dt_days == 0.0 {
-            return;
+            return 0.0;
         }
-        self.ias15
-            .step_exact(&mut self.bodies, &self.config, dt_days);
-        self.time_days += dt_days;
+        let actual_dt =
+            self.ias15
+                .step_exact_bounded(&mut self.bodies, &self.config, dt_days, max_substeps);
+        self.time_days += actual_dt;
 
         let mutated = resolve_interactions(&mut self.bodies, &self.config, &mut self.events);
         if mutated {
@@ -191,6 +199,7 @@ impl Simulation {
             self.ias15.refresh_rates(&mut self.bodies, &self.config);
         }
         update_radiative_temperatures(&mut self.bodies);
+        actual_dt
     }
 
     pub fn drain_events(&mut self) -> Vec<SimEvent> {
@@ -214,7 +223,7 @@ impl Simulation {
         predict_orbit_preview(
             &self.bodies,
             &self.config,
-            ghost,
+            &ghost,
             num_samples,
             horizon_days,
             snapped_to_circular,
