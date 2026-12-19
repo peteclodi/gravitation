@@ -1,0 +1,31 @@
+{
+  "name": "gravitation",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "wasm:build": "RUSTFLAGS=\"-C target-feature=+simd128\" wasm-pack build crates/gravitation-wasm --target web --release --out-dir pkg",
+    "build:web": "npm run build --workspace=@gravitation/web",
+    "build:desktop": "npm run build:windows --workspace=@gravitation/desktop",
+    "sync:mobile": "npm run sync --workspace=@gravitation/mobile",
+    "deploy": "npm run wasm:build && npm run build:web && firebase deploy --only hosting",
+    "lint": "eslint packages apps/web/src",
+    "typecheck": "tsc --noEmit && npm run typecheck --workspace=@gravitation/web",
+    "test": "vitest run",
+    "format": "prettier --write \"packages/**/*.ts\" \"apps/web/src/**/*.{ts,html,css}\" \"apps/mobile/*.ts\" \"*.json\" \"apps/web/*.json\" \"apps/desktop/*.json\" \"apps/mobile/*.json\"",
+    "format:check": "prettier --check \"packages/**/*.ts\" \"apps/web/src/**/*.{ts,html,css}\" \"apps/mobile/*.ts\" \"*.json\" \"apps/web/*.json\" \"apps/desktop/*.json\" \"apps/mobile/*.json\""
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^25.1.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.0.0",
+    "prettier": "^3.10.3",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "gravitation-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure Rust f64 N-body Newtonian and Post-Newtonian General Relativity physics engine"
+
+[dependencies]
+
+[lints]
+workspace = true

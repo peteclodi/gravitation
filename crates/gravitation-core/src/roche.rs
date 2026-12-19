@@ -1,0 +1,194 @@
+use crate::body::{Body, BodyKind};
+use crate::config::PhysicsConfig;
+use crate::units::{
+    schwarzschild_radius_au, AU_METERS, CMB_TEMP_K, SOLAR_LUMINOSITY_W, SOLAR_MASS_KG,
+    STEFAN_BOLTZMANN_SI,
+};
+use crate::vec3::Vec3;
+
+/// Discrete astrophysical event emitted during a simulation step.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SimEvent {
+    Merger {
+        survivor_id: u64,
+        absorbed_id: u64,
+        position: Vec3,
+        impact_energy: f64,
+        ejecta_mass: f64,
+    },
+    RocheDisruption {
+        primary_id: u64,
+        disrupted_id: u64,
+        position: Vec3,
+        velocity: Vec3,
+        mass: f64,
+        roche_radius_au: f64,
+    },
+}
+
+/// Compute the tidal disruption (Roche) limit distance in AU between a massive primary
+/// and a less-massive non-stellar, non-compact satellite.
+pub fn compute_roche_limit_au(primary: &Body, satellite: &Body) -> Option<f64> {
+    if satellite.mass <= 0.0
+        || satellite.mass >= primary.mass
+        || satellite.is_compact()
+        || satellite.is_star()
+        || satellite.kind == BodyKind::AtomicClockProbe
+    {
+        return None;
+    }
+    let factor = if satellite.is_fluid { 2.44 } else { 1.26 };
+    let mass_ratio = primary.mass / satellite.mass;
+    Some(factor * satellite.radius * mass_ratio.cbrt())
+}
+
+/// Resolve physical contact mergers and Roche-limit tidal disruptions.
+/// Returns `true` if `bodies` was mutated (requiring an integrator buffer reset).
+pub fn resolve_interactions(
+    bodies: &mut Vec<Body>,
+    config: &PhysicsConfig,
+    events: &mut Vec<SimEvent>,
+) -> bool {
+    let mut mutated = false;
+    let c = config.effective_c();
+
+    // Resolve collisions / mergers until no overlapping pairs remain.
+    if config.enable_collisions {
+        'merge_loop: loop {
+            let n = bodies.len();
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    let r = bodies[i].position.distance(bodies[j].position);
+                    let r_hit = bodies[i].effective_capture_radius(c)
+                        + bodies[j].effective_capture_radius(c);
+                    if r <= r_hit {
+                        let mass_equal = (bodies[j].mass - bodies[i].mass).abs()
+                            <= 1e-15 * bodies[i].mass.max(bodies[j].mass).max(1.0);
+                        let (survivor_idx, absorbed_idx) = if bodies[j].mass > bodies[i].mass
+                            || (mass_equal && bodies[j].id < bodies[i].id)
+                        {
+                            (j, i)
+                        } else {
+                            (i, j)
+                        };
+
+                        let survivor = bodies[survivor_idx].clone();
+                        let absorbed = bodies[absorbed_idx].clone();
+
+                        let m1 = survivor.mass;
+                        let m2 = absorbed.mass;
+                        let m_tot = m1 + m2;
+                        let rel_v = survivor.velocity - absorbed.velocity;
+
+                        let (new_pos, new_vel, impact_energy) = if m_tot > 0.0 {
+                            let pos = (survivor.position * m1 + absorbed.position * m2) / m_tot;
+                            let vel = (survivor.velocity * m1 + absorbed.velocity * m2) / m_tot;
+                            let mu = (m1 * m2) / m_tot;
+                            (pos, vel, 0.5 * mu * rel_v.norm_sq())
+                        } else {
+                            (survivor.position, survivor.velocity, 0.0)
+                        };
+
+                        let new_radius = if survivor.kind == BodyKind::BlackHole {
+                            schwarzschild_radius_au(m_tot, c)
+                        } else {
+                            (survivor.radius.powi(3) + absorbed.radius.powi(3)).cbrt()
+                        };
+
+                        // Estimate thermal heating from inelastic impact kinetic energy.
+                        let energy_joules = impact_energy
+                            * SOLAR_MASS_KG
+                            * (AU_METERS / crate::units::DAY_SECONDS).powi(2);
+                        let mass_kg = (m_tot * SOLAR_MASS_KG).max(1.0);
+                        let delta_t = (energy_joules / (mass_kg * 1_000.0)).min(1e6);
+
+                        let merged = &mut bodies[survivor_idx];
+                        merged.mass = m_tot;
+                        merged.position = new_pos;
+                        merged.velocity = new_vel;
+                        merged.radius = new_radius;
+                        merged.effective_temp_k = (merged.effective_temp_k + delta_t).max(0.0);
+
+                        events.push(SimEvent::Merger {
+                            survivor_id: survivor.id,
+                            absorbed_id: absorbed.id,
+                            position: new_pos,
+                            impact_energy,
+                            ejecta_mass: m2 * 0.01,
+                        });
+
+                        bodies.remove(absorbed_idx);
+                        mutated = true;
+                        continue 'merge_loop;
+                    }
+                }
+            }
+            break;
+        }
+    }
+
+    // Resolve Roche-limit tidal disruptions.
+    if config.enable_roche_disruption {
+        let mut to_remove: Vec<usize> = Vec::new();
+        let n = bodies.len();
+        for i in 0..n {
+            for j in 0..n {
+                if i == j || to_remove.contains(&j) {
+                    continue;
+                }
+                if let Some(roche_r) = compute_roche_limit_au(&bodies[i], &bodies[j]) {
+                    let dist = bodies[i].position.distance(bodies[j].position);
+                    if dist < roche_r {
+                        events.push(SimEvent::RocheDisruption {
+                            primary_id: bodies[i].id,
+                            disrupted_id: bodies[j].id,
+                            position: bodies[j].position,
+                            velocity: bodies[j].velocity,
+                            mass: bodies[j].mass,
+                            roche_radius_au: roche_r,
+                        });
+                        to_remove.push(j);
+                    }
+                }
+            }
+        }
+        if !to_remove.is_empty() {
+            to_remove.sort_unstable();
+            to_remove.dedup();
+            for idx in to_remove.into_iter().rev() {
+                bodies.remove(idx);
+            }
+            mutated = true;
+        }
+    }
+
+    mutated
+}
+
+/// Update equilibrium radiative surface temperatures of non-stellar, non-compact bodies
+/// from the inverse-square bolometric flux of all luminous bodies using Stefan-Boltzmann.
+pub fn update_radiative_temperatures(bodies: &mut [Body]) {
+    let four_pi = 4.0 * std::f64::consts::PI;
+    let four_sigma = 4.0 * STEFAN_BOLTZMANN_SI;
+
+    let sources: Vec<(Vec3, f64)> = bodies
+        .iter()
+        .filter(|b| b.luminosity_solar > 0.0)
+        .map(|b| (b.position, b.luminosity_solar * SOLAR_LUMINOSITY_W))
+        .collect();
+
+    for body in bodies.iter_mut() {
+        if body.is_star() || body.is_compact() {
+            continue;
+        }
+        let mut total_flux = 0.0;
+        for (src_pos, src_lum_w) in &sources {
+            let d_m = body.position.distance(*src_pos) * AU_METERS;
+            if d_m > 0.0 {
+                total_flux += src_lum_w / (four_pi * d_m * d_m);
+            }
+        }
+        let t_eq = ((1.0 - body.albedo.clamp(0.0, 1.0)) * total_flux / four_sigma).powf(0.25);
+        body.effective_temp_k = (t_eq * body.greenhouse_factor).max(CMB_TEMP_K);
+    }
+}

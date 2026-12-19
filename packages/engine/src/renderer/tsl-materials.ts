@@ -1,0 +1,515 @@
+import {
+  abs,
+  add,
+  attribute,
+  clamp,
+  cos,
+  dot,
+  float,
+  max,
+  mix,
+  mul,
+  normalView,
+  positionLocal,
+  positionViewDirection,
+  pow,
+  sin,
+  smoothstep,
+  sub,
+  uniform,
+  uv,
+  vec3,
+} from 'three/tsl';
+import {
+  AdditiveBlending,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  DoubleSide,
+  MeshBasicNodeMaterial,
+  MeshStandardNodeMaterial,
+  Points,
+  PointsMaterial,
+  type Material,
+} from 'three/webgpu';
+import { BodyKind } from '../domain/enums.js';
+
+export type FloatUniformNode = ReturnType<typeof uniform<'float'>>;
+
+export function createFloatUniform(initial: number): FloatUniformNode {
+  return uniform(initial, 'float');
+}
+
+const _ZERO_VEC3 = vec3(0, 0, 0);
+type RgbNode = typeof _ZERO_VEC3;
+
+function rgb(hex: string): RgbNode {
+  const c = new Color(hex);
+  return vec3(c.r, c.g, c.b);
+}
+
+/**
+ * Create a unified TSL node material for any celestial body.
+ * Automatically compiles to both WGSL (WebGPU) and GLSL ES 3.00 (WebGL2).
+ */
+export function createBodyMaterial(
+  kind: BodyKind,
+  timeUniform: FloatUniformNode,
+  tempUniform: FloatUniformNode,
+  properTimeRateUniform?: FloatUniformNode,
+): Material {
+  const nDotV = clamp(abs(dot(normalView, positionViewDirection)), float(0.0), float(1.0));
+  const fresnel = pow(sub(float(1.0), nDotV), float(2.6));
+  const p = positionLocal;
+
+  switch (kind) {
+    case BodyKind.BlueGiant:
+    case BodyKind.Sun:
+    case BodyKind.RedDwarf:
+    case BodyKind.WhiteDwarf: {
+      const mat = new MeshBasicNodeMaterial();
+      const baseColor =
+        kind === BodyKind.BlueGiant
+          ? rgb('#6ebaff')
+          : kind === BodyKind.Sun
+            ? rgb('#ff9f26')
+            : kind === BodyKind.RedDwarf
+              ? rgb('#d6381f')
+              : rgb('#dcedff');
+      const hotColor =
+        kind === BodyKind.BlueGiant
+          ? rgb('#ffffff')
+          : kind === BodyKind.Sun
+            ? rgb('#fff6d1')
+            : kind === BodyKind.RedDwarf
+              ? rgb('#ff9d5c')
+              : rgb('#ffffff');
+      const spotColor =
+        kind === BodyKind.BlueGiant
+          ? rgb('#2b6ed9')
+          : kind === BodyKind.Sun
+            ? rgb('#b5420b')
+            : kind === BodyKind.RedDwarf
+              ? rgb('#6e1008')
+              : rgb('#a2ccff');
+      const rimColor =
+        kind === BodyKind.BlueGiant
+          ? rgb('#42a0ff')
+          : kind === BodyKind.Sun
+            ? rgb('#ff6600')
+            : kind === BodyKind.RedDwarf
+              ? rgb('#ff4124')
+              : rgb('#80d4ff');
+
+      const speed = kind === BodyKind.WhiteDwarf ? float(0.85) : float(0.42);
+      const t = mul(timeUniform, speed);
+      // Multi-octave convective granulation cells + cooler magnetic starspots.
+      const g1 = sin(add(mul(p.x, float(8.5)), t));
+      const g2 = cos(add(mul(p.y, float(10.5)), mul(t, float(-0.65))));
+      const g3 = sin(add(mul(p.z, float(12.0)), mul(t, float(0.5))));
+      const f1 = sin(add(mul(p.x, float(19.0)), mul(p.y, float(17.0))));
+      const f2 = cos(add(mul(p.z, float(23.0)), mul(t, float(1.1))));
+      const f3 = sin(add(mul(add(p.x, p.z), float(34.0)), mul(t, float(-0.85))));
+
+      const coarse = mul(add(add(g1, g2), g3), float(0.18));
+      const fine = mul(add(add(f1, f2), f3), float(0.09));
+      const gran = clamp(add(float(0.52), add(coarse, fine)), float(0.0), float(1.0));
+      const spotMask = smoothstep(float(0.18), float(0.38), gran);
+      const limbDark = pow(max(nDotV, float(0.02)), float(0.55));
+      const photosphere = mix(spotColor, mix(baseColor, hotColor, gran), spotMask);
+      mat.colorNode = add(
+        mul(photosphere, add(float(0.32), mul(limbDark, float(0.88)))),
+        mul(rimColor, mul(fresnel, float(1.65))),
+      );
+      return mat;
+    }
+
+    case BodyKind.Earth: {
+      const mat = new MeshStandardNodeMaterial();
+      mat.roughness = 0.56;
+      mat.metalness = 0.1;
+
+      // Multi-frequency continents + mountain/desert biome variation.
+      const c1 = sin(add(mul(p.x, float(4.8)), float(0.5)));
+      const c2 = cos(add(mul(p.y, float(3.9)), mul(p.z, float(4.7))));
+      const c3 = mul(sin(add(mul(p.x, float(11.3)), mul(p.y, float(9.7)))), float(0.38));
+      const c4 = mul(cos(add(mul(p.z, float(13.1)), mul(p.x, float(-8.4)))), float(0.24));
+      const height = add(mul(add(c1, c2), float(0.45)), add(c3, c4));
+
+      const coastMask = smoothstep(float(-0.04), float(0.08), height);
+      const landMask = smoothstep(float(0.06), float(0.2), height);
+      const aridNoise = smoothstep(float(0.15), float(0.65), sub(float(1.0), abs(p.z)));
+      const desertMask = mul(aridNoise, smoothstep(float(0.18), float(0.45), abs(c3)));
+      const polar = smoothstep(float(0.74), float(0.92), abs(p.z));
+
+      // Drifting animated cloud layer.
+      const cloudT = mul(timeUniform, float(0.14));
+      const cloudBase = add(
+        sin(add(mul(p.x, float(7.5)), cloudT)),
+        cos(add(mul(p.y, float(8.5)), mul(p.z, float(6.2)))),
+      );
+      const cloudFine = mul(sin(add(mul(p.x, float(15.0)), mul(cloudT, float(-1.6)))), float(0.5));
+      const clouds = smoothstep(float(0.45), float(1.15), add(cloudBase, cloudFine));
+
+      // Live radiative climate shift from Stefan-Boltzmann temperature uniform.
+      const freezeFactor = sub(float(1.0), smoothstep(float(235.0), float(268.0), tempUniform));
+      const boilFactor = smoothstep(float(355.0), float(430.0), tempUniform);
+
+      const deepOcean = rgb('#0c2f66');
+      const shelfOcean = rgb('#1d7da8');
+      const oceanBase = mix(deepOcean, shelfOcean, coastMask);
+      const oceanColor = mix(oceanBase, rgb('#dceeff'), freezeFactor);
+
+      const lushLand = rgb('#266e3d');
+      const desertLand = rgb('#b5945b');
+      const biomeLand = mix(lushLand, desertLand, desertMask);
+      const landColor = mix(
+        mix(biomeLand, rgb('#eef5ff'), freezeFactor),
+        rgb('#8f3415'),
+        boilFactor,
+      );
+
+      const surface = mix(oceanColor, landColor, landMask);
+      const withIce = mix(surface, rgb('#f0f7ff'), polar);
+      const withClouds = mix(
+        withIce,
+        rgb('#f5f9ff'),
+        mul(clouds, mul(sub(float(1.0), boilFactor), float(0.72))),
+      );
+      const withHeat = mix(withClouds, rgb('#df4f1a'), mul(boilFactor, float(0.68)));
+
+      mat.colorNode = withHeat;
+      mat.emissiveNode = add(
+        mul(rgb('#4ca8ff'), mul(fresnel, mul(sub(float(1.0), boilFactor), float(1.15)))),
+        mul(rgb('#ff551a'), mul(boilFactor, float(0.85))),
+      );
+      return mat;
+    }
+
+    case BodyKind.Jupiter:
+    case BodyKind.Saturn: {
+      const mat = new MeshStandardNodeMaterial();
+      mat.roughness = kind === BodyKind.Jupiter ? 0.74 : 0.8;
+      mat.metalness = 0.02;
+
+      const bandFreq = kind === BodyKind.Jupiter ? float(15.5) : float(20.0);
+      const eddy = mul(
+        add(
+          sin(add(mul(p.x, float(7.5)), mul(timeUniform, float(0.24)))),
+          mul(cos(add(mul(p.y, float(13.0)), mul(p.z, float(9.0)))), float(0.45)),
+        ),
+        float(0.14),
+      );
+      const lat = add(p.z, eddy);
+      const bands = add(float(0.5), mul(sin(mul(lat, bandFreq)), float(0.5)));
+      const fineBands = add(float(0.5), mul(sin(mul(lat, mul(bandFreq, float(2.3)))), float(0.5)));
+
+      if (kind === BodyKind.Jupiter) {
+        const belt = mix(rgb('#b56c3b'), rgb('#e8d5bb'), bands);
+        const detail = mix(belt, rgb('#7a4326'), mul(fineBands, float(0.28)));
+        // Great Red Spot anticyclonic oval.
+        const sdx = sub(p.x, float(0.55));
+        const sdz = mul(sub(p.z, float(-0.32)), float(2.2));
+        const spotDist = pow(add(mul(sdx, sdx), mul(sdz, sdz)), float(0.5));
+        const spotMask = sub(float(1.0), smoothstep(float(0.08), float(0.21), spotDist));
+        mat.colorNode = mix(detail, rgb('#c94d2e'), mul(spotMask, float(0.75)));
+        mat.emissiveNode = mul(rgb('#c8a27a'), mul(fresnel, float(0.18)));
+      } else {
+        const satBase = mix(rgb('#c9b078'), rgb('#f5e8c6'), bands);
+        mat.colorNode = mix(satBase, rgb('#a88d58'), mul(fineBands, float(0.2)));
+        mat.emissiveNode = mul(rgb('#e6d3a3'), mul(fresnel, float(0.16)));
+      }
+      return mat;
+    }
+
+    case BodyKind.Moon:
+    case BodyKind.Mercury: {
+      const mat = new MeshStandardNodeMaterial();
+      mat.roughness = 0.96;
+      mat.metalness = 0.0;
+      const maria = smoothstep(
+        float(-0.2),
+        float(0.35),
+        add(sin(mul(p.x, float(4.2))), cos(mul(p.z, float(4.8)))),
+      );
+      const craters = clamp(
+        add(
+          float(0.5),
+          mul(
+            add(
+              sin(add(mul(p.x, float(18.0)), mul(p.z, float(11.0)))),
+              cos(add(mul(p.y, float(21.0)), mul(p.x, float(-13.0)))),
+            ),
+            float(0.25),
+          ),
+        ),
+        float(0.0),
+        float(1.0),
+      );
+      const dark = kind === BodyKind.Moon ? rgb('#525864') : rgb('#594f47');
+      const light = kind === BodyKind.Moon ? rgb('#cdd3dc') : rgb('#baa697');
+      const mid = kind === BodyKind.Moon ? rgb('#8d94a0') : rgb('#87776b');
+      mat.colorNode = mix(dark, mix(mid, light, craters), maria);
+      return mat;
+    }
+
+    case BodyKind.NeutronStar:
+    case BodyKind.Pulsar: {
+      const mat = new MeshBasicNodeMaterial();
+      const poles = pow(abs(p.z), float(4.0));
+      const core = kind === BodyKind.Pulsar ? rgb('#d8faff') : rgb('#bde9ff');
+      const rim = kind === BodyKind.Pulsar ? rgb('#2ee2ff') : rgb('#4cb0ff');
+      mat.colorNode = add(
+        add(core, mul(rgb('#ffffff'), mul(poles, float(1.4)))),
+        mul(rim, mul(fresnel, float(2.4))),
+      );
+      return mat;
+    }
+
+    case BodyKind.BlackHole: {
+      const mat = new MeshBasicNodeMaterial();
+      // Pitch-black event horizon with Doppler-brightened asymmetric 1.5 r_s photon ring.
+      const ring = pow(sub(float(1.0), nDotV), float(5.5));
+      const doppler = add(float(0.75), mul(p.x, float(0.45)));
+      mat.colorNode = add(rgb('#000000'), mul(rgb('#ff9e44'), mul(ring, mul(doppler, float(3.4)))));
+      return mat;
+    }
+
+    case BodyKind.AtomicClockProbe: {
+      const mat = new MeshStandardNodeMaterial();
+      const rateNode = properTimeRateUniform ?? createFloatUniform(1.0);
+      const pulse = add(
+        float(0.5),
+        mul(sin(mul(timeUniform, mul(rateNode, float(8.0)))), float(0.5)),
+      );
+      const dilation = clamp(
+        sub(float(1.0), smoothstep(float(0.55), float(0.995), rateNode)),
+        float(0.0),
+        float(1.0),
+      );
+      const clockColor = mix(rgb('#55ffa8'), rgb('#ff6b3d'), dilation);
+      mat.colorNode = clockColor;
+      mat.emissiveNode = mul(clockColor, add(float(0.45), mul(pulse, float(0.95))));
+      mat.roughness = 0.25;
+      mat.metalness = 0.8;
+      return mat;
+    }
+
+    case BodyKind.Custom: {
+      const mat = new MeshStandardNodeMaterial();
+      mat.colorNode = rgb('#d0d8ff');
+      mat.roughness = 0.5;
+      mat.metalness = 0.2;
+      return mat;
+    }
+  }
+}
+
+/**
+ * Additive translucent relativistic jet cones swept by rapidly spinning pulsars.
+ */
+export function createPulsarBeamMaterial(timeUniform: FloatUniformNode): MeshBasicNodeMaterial {
+  const mat = new MeshBasicNodeMaterial();
+  mat.transparent = true;
+  mat.depthWrite = false;
+  mat.blending = AdditiveBlending;
+  mat.side = DoubleSide;
+
+  const coord = uv();
+  const fadeAlong = pow(sub(float(1.0), coord.y), float(1.8));
+  const shimmer = add(
+    float(0.75),
+    mul(sin(add(mul(coord.y, float(22.0)), mul(timeUniform, float(18.0)))), float(0.25)),
+  );
+  mat.colorNode = mul(rgb('#66f2ff'), mul(fadeAlong, shimmer));
+  mat.opacityNode = mul(fadeAlong, float(0.55));
+  return mat;
+}
+
+/**
+ * Single-pass analytic Einstein-ring / corona billboard surrounding stars and compact objects.
+ * Zero extra post-processing framebuffer bandwidth — safe for GTX 650 Ti Boost & Fire HD 10.
+ */
+export function createLensHaloMaterial(
+  hexColor: string,
+  isBlackHole: boolean,
+  lensingBoostUniform?: FloatUniformNode,
+): MeshBasicNodeMaterial {
+  const mat = new MeshBasicNodeMaterial();
+  mat.transparent = true;
+  mat.depthWrite = false;
+  mat.blending = AdditiveBlending;
+  mat.side = DoubleSide;
+
+  const centered = sub(uv(), float(0.5));
+  const dist = mul(
+    pow(add(mul(centered.x, centered.x), mul(centered.y, centered.y)), float(0.5)),
+    float(2.0),
+  );
+
+  if (isBlackHole) {
+    const boost = lensingBoostUniform ?? createFloatUniform(1.0);
+    // Sharp Einstein ring peaking near normalized radius 0.36; magnifies when c is lowered.
+    const ringBand = pow(
+      clamp(sub(float(1.0), mul(abs(sub(dist, float(0.36))), float(5.5))), float(0.0), float(1.0)),
+      float(2.2),
+    );
+    const outerGlow = mul(
+      pow(clamp(sub(float(1.0), dist), float(0.0), float(1.0)), float(3.2)),
+      float(0.42),
+    );
+    mat.colorNode = mul(add(mul(rgb('#ffd8a8'), ringBand), mul(rgb('#ff7a2e'), outerGlow)), boost);
+    mat.opacityNode = clamp(mul(add(ringBand, outerGlow), boost), float(0.0), float(0.95));
+  } else {
+    const glow = pow(clamp(sub(float(1.0), dist), float(0.0), float(1.0)), float(2.8));
+    mat.colorNode = mul(rgb(hexColor), mul(glow, float(0.85)));
+    mat.opacityNode = mul(glow, float(0.6));
+  }
+  return mat;
+}
+
+/**
+ * Curvature-shaded wireframe spacetime embedding fabric reacting to both gravity wells
+ * and retarded-time quadrupole GW wave crests (`aRipple` vertex attribute).
+ */
+export function createSpacetimeFabricMaterial(): MeshBasicNodeMaterial {
+  const mat = new MeshBasicNodeMaterial();
+  mat.wireframe = true;
+  mat.transparent = true;
+  mat.depthWrite = false;
+
+  const depthNorm = clamp(
+    mul(sub(float(0.0), positionLocal.z), float(0.18)),
+    float(0.0),
+    float(1.0),
+  );
+  const ripple = attribute('aRipple', 'float');
+  const crest = clamp(ripple, float(0.0), float(1.0));
+  const trough = clamp(sub(float(0.0), ripple), float(0.0), float(1.0));
+  const rippleEnergy = clamp(add(crest, trough), float(0.0), float(1.0));
+
+  const wellColor = mix(rgb('#1f4e8c'), rgb('#38e8ff'), depthNorm);
+  const withTrough = mix(wellColor, rgb('#6d4aff'), mul(trough, float(0.75)));
+  mat.colorNode = mix(withTrough, rgb('#78ffff'), mul(crest, float(0.9)));
+  mat.opacityNode = clamp(
+    add(add(float(0.18), mul(depthNorm, float(0.5))), mul(rippleEnergy, float(0.45))),
+    float(0.12),
+    float(0.92),
+  );
+  return mat;
+}
+
+/**
+ * Single-pass additive billboard material for expanding merger flashes and Roche pulses.
+ */
+export function createShockwaveMaterial(
+  progressUniform: FloatUniformNode,
+  isRocheUniform: FloatUniformNode,
+): MeshBasicNodeMaterial {
+  const mat = new MeshBasicNodeMaterial();
+  mat.transparent = true;
+  mat.depthWrite = false;
+  mat.blending = AdditiveBlending;
+  mat.side = DoubleSide;
+
+  const centered = sub(uv(), float(0.5));
+  const dist = mul(
+    pow(add(mul(centered.x, centered.x), mul(centered.y, centered.y)), float(0.5)),
+    float(2.0),
+  );
+  const fade = pow(clamp(sub(float(1.0), progressUniform), float(0.0), float(1.0)), float(1.6));
+  const ringPos = add(float(0.18), mul(progressUniform, float(0.72)));
+  const ring = pow(
+    clamp(sub(float(1.0), mul(abs(sub(dist, ringPos)), float(9.0))), float(0.0), float(1.0)),
+    float(2.0),
+  );
+  const coreFlash = mul(
+    pow(clamp(sub(float(1.0), dist), float(0.0), float(1.0)), float(3.0)),
+    pow(clamp(sub(float(1.0), progressUniform), float(0.0), float(1.0)), float(2.8)),
+  );
+
+  const mergerColor = add(mul(rgb('#fff3d1'), coreFlash), mul(rgb('#ff6a2b'), ring));
+  const rocheColor = add(mul(rgb('#9ef9ff'), coreFlash), mul(rgb('#ffbe55'), ring));
+  mat.colorNode = mul(mix(mergerColor, rocheColor, isRocheUniform), mul(fade, float(1.4)));
+  mat.opacityNode = clamp(mul(add(ring, coreFlash), fade), float(0.0), float(0.95));
+  return mat;
+}
+
+/**
+ * Deterministic multi-spectral Milky Way starfield rendered in a single draw call.
+ */
+export function createStarfield(starCount: number, radiusAu: number): Points {
+  const positions = new Float32Array(starCount * 3);
+  const colors = new Float32Array(starCount * 3);
+
+  let seed = 0x1337_cafe;
+  const nextRand = (): number => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  for (let i = 0; i < starCount; i += 1) {
+    const u = nextRand();
+    const v = nextRand();
+    const theta = 2 * Math.PI * u;
+    const inBand = i < starCount * 0.45;
+    const rawZ = inBand ? (v - 0.5) * 0.28 : 2 * v - 1;
+    const sinPhi = Math.sqrt(Math.max(0, 1 - rawZ * rawZ));
+    const r = radiusAu * (0.75 + 0.25 * nextRand());
+
+    const x = r * sinPhi * Math.cos(theta);
+    const y = r * sinPhi * Math.sin(theta);
+    const z = r * rawZ;
+
+    const tilt = 0.48;
+    const cosT = Math.cos(tilt);
+    const sinT = Math.sin(tilt);
+    positions[i * 3] = x;
+    positions[i * 3 + 1] = y * cosT - z * sinT;
+    positions[i * 3 + 2] = y * sinT + z * cosT;
+
+    const tint = nextRand();
+    const brightness = 0.45 + 0.55 * nextRand();
+    if (tint < 0.25) {
+      colors[i * 3] = 0.72 * brightness;
+      colors[i * 3 + 1] = 0.86 * brightness;
+      colors[i * 3 + 2] = 1.0 * brightness;
+    } else if (tint < 0.82) {
+      colors[i * 3] = 0.96 * brightness;
+      colors[i * 3 + 1] = 0.96 * brightness;
+      colors[i * 3 + 2] = 1.0 * brightness;
+    } else {
+      colors[i * 3] = 1.0 * brightness;
+      colors[i * 3 + 1] = 0.82 * brightness;
+      colors[i * 3 + 2] = 0.62 * brightness;
+    }
+  }
+
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new BufferAttribute(colors, 3));
+
+  const material = new PointsMaterial({
+    size: 1.6,
+    sizeAttenuation: false,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+  });
+
+  const points = new Points(geometry, material);
+  points.frustumCulled = false;
+  return points;
+}
+
+/**
+ * Helper returning a clean translucent trail material.
+ */
+export function makeTrailMaterial(hexColor: string, opacity: number): MeshBasicNodeMaterial {
+  const mat = new MeshBasicNodeMaterial();
+  mat.colorNode = rgb(hexColor);
+  mat.transparent = true;
+  mat.opacity = opacity;
+  return mat;
+}

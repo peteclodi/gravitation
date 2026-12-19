@@ -1,0 +1,19 @@
+{
+  "name": "Gravitation — Relativistic Cosmos Simulator",
+  "short_name": "Gravitation",
+  "description": "Interactive Newtonian and General Relativistic multi-body cosmos simulator.",
+  "theme_color": "#03050c",
+  "background_color": "#03050c",
+  "display": "standalone",
+  "orientation": "any",
+  "scope": "/",
+  "start_url": "/",
+  "icons": [
+    {
+      "src": "icons/gravitation.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

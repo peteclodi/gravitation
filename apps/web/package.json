@@ -1,0 +1,28 @@
+{
+  "name": "@gravitation/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync:wasm": "node -e \"import('node:fs').then(fs=>{fs.mkdirSync('public/wasm',{recursive:true});fs.copyFileSync('../../crates/gravitation-wasm/pkg/gravitation_wasm_bg.wasm','public/wasm/gravitation_wasm_bg.wasm');})\"",
+    "prestart": "npm run sync:wasm",
+    "start": "ng serve --host 127.0.0.1 --port 4200",
+    "prebuild": "npm run sync:wasm",
+    "build": "ng build --configuration production",
+    "typecheck": "tsc -p tsconfig.app.json --noEmit"
+  },
+  "dependencies": {
+    "@angular/common": "22.3.4",
+    "@angular/compiler": "22.3.4",
+    "@angular/core": "22.3.4",
+    "@angular/platform-browser": "22.3.4",
+    "@angular/service-worker": "22.3.4",
+    "@gravitation/engine": "*",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@angular/build": "22.3.2",
+    "@angular/cli": "22.3.2",
+    "@angular/compiler-cli": "22.3.4"
+  }
+}

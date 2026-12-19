@@ -1,0 +1,207 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { CameraState } from '../domain/types.js';
+import { CameraController } from './camera-controller.js';
+
+type Listener = (event: unknown) => void;
+
+class MockPointerTarget {
+  public readonly style: { touchAction: string } = { touchAction: '' };
+  public readonly clientHeight = 800;
+  private readonly listeners = new Map<string, Set<Listener>>();
+
+  public addEventListener(type: string, listener: Listener): void {
+    let set = this.listeners.get(type);
+    if (set === undefined) {
+      set = new Set<Listener>();
+      this.listeners.set(type, set);
+    }
+    set.add(listener);
+  }
+
+  public removeEventListener(type: string, listener: Listener): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  public setPointerCapture(_pointerId: number): void {
+    // No-op in headless unit test.
+  }
+
+  public dispatch(type: string, event: Record<string, unknown>): void {
+    const set = this.listeners.get(type);
+    if (set === undefined) {
+      return;
+    }
+    for (const listener of set) {
+      listener(event);
+    }
+  }
+
+  public listenerCount(type: string): number {
+    return this.listeners.get(type)?.size ?? 0;
+  }
+}
+
+function makePointer(
+  pointerId: number,
+  clientX: number,
+  clientY: number,
+  button = 0,
+  pointerType = 'mouse',
+  shiftKey = false,
+): Record<string, unknown> {
+  return { pointerId, clientX, clientY, button, pointerType, shiftKey };
+}
+
+describe('CameraController (mouse & multi-touch gestures)', () => {
+  it('handles mouse wheel logarithmic zoom with min/max clamping and onWheelZoom hook', () => {
+    const target = new MockPointerTarget();
+    const onCameraChange = vi.fn<(state: CameraState) => void>();
+    const onWheelZoom = vi.fn();
+    const controller = new CameraController(target as unknown as HTMLElement, {
+      onCameraChange,
+      onWheelZoom,
+    });
+
+    const initial = controller.getState().distanceAu;
+    target.dispatch('wheel', { deltaY: -100, preventDefault: vi.fn() });
+    const zoomedIn = controller.getState().distanceAu;
+    expect(zoomedIn).toBeLessThan(initial);
+    expect(onWheelZoom).toHaveBeenCalledTimes(1);
+
+    for (let i = 0; i < 120; i += 1) {
+      target.dispatch('wheel', { deltaY: 120, preventDefault: vi.fn() });
+    }
+    expect(controller.getState().distanceAu).toBe(120);
+
+    for (let i = 0; i < 200; i += 1) {
+      target.dispatch('wheel', { deltaY: -120, preventDefault: vi.fn() });
+    }
+    expect(controller.getState().distanceAu).toBe(1e-4);
+    expect(onCameraChange).toHaveBeenCalled();
+
+    controller.dispose();
+  });
+
+  it('orbits with right-drag and pans with Shift+right-drag while clearing followedBodyId', () => {
+    const target = new MockPointerTarget();
+    const controller = new CameraController(target as unknown as HTMLElement, {});
+    controller.followBody(42);
+
+    const start = controller.getState();
+    target.dispatch('pointerdown', makePointer(1, 200, 200, 2));
+    target.dispatch('pointermove', makePointer(1, 260, 240, 2));
+    const orbited = controller.getState();
+    expect(orbited.yawRad).toBeLessThan(start.yawRad);
+    expect(orbited.pitchRad).toBeLessThan(start.pitchRad);
+    expect(orbited.followedBodyId).toBe(42);
+
+    target.dispatch('pointermove', makePointer(1, 310, 280, 2, 'mouse', true));
+    const panned = controller.getState();
+    expect(panned.focusOriginAu.x).not.toBe(start.focusOriginAu.x);
+    expect(panned.followedBodyId).toBeNull();
+    target.dispatch('pointerup', makePointer(1, 310, 280, 2));
+
+    controller.dispose();
+  });
+
+  it('routes mouse hover and left-drag placement gestures cleanly', () => {
+    const target = new MockPointerTarget();
+    const onPrimaryHover = vi.fn();
+    const onPrimaryDown = vi.fn();
+    const onPrimaryMove = vi.fn();
+    const onPrimaryUp = vi.fn();
+    const controller = new CameraController(target as unknown as HTMLElement, {
+      onPrimaryHover,
+      onPrimaryDown,
+      onPrimaryMove,
+      onPrimaryUp,
+    });
+
+    target.dispatch('pointermove', makePointer(1, 100, 120, 0, 'mouse'));
+    expect(onPrimaryHover).toHaveBeenCalledWith(100, 120);
+
+    target.dispatch('pointerdown', makePointer(1, 100, 120, 0, 'mouse'));
+    target.dispatch('pointermove', makePointer(1, 160, 180, 0, 'mouse'));
+    target.dispatch('pointerup', makePointer(1, 160, 180, 0, 'mouse'));
+
+    expect(onPrimaryDown).toHaveBeenCalledWith(100, 120, false);
+    expect(onPrimaryMove).toHaveBeenCalledWith(160, 180);
+    expect(onPrimaryUp).toHaveBeenCalledWith(160, 180);
+
+    controller.dispose();
+  });
+
+  it('transitions from 1-finger touch to 2-finger pinch zoom, pan, and tilt', () => {
+    const target = new MockPointerTarget();
+    const onPrimaryDown = vi.fn();
+    const onPrimaryUp = vi.fn();
+    const controller = new CameraController(target as unknown as HTMLElement, {
+      onPrimaryDown,
+      onPrimaryUp,
+    });
+
+    const start = controller.getState();
+    target.dispatch('pointerdown', makePointer(10, 100, 200, 0, 'touch'));
+    expect(onPrimaryDown).toHaveBeenCalledWith(100, 200, false);
+
+    // Second finger lands -> cancels primary drag cleanly and begins 2-finger gesture.
+    target.dispatch('pointerdown', makePointer(11, 200, 200, 0, 'touch'));
+    // Pinch outward (zoom in) + shift right (pan) + drag down (pitch tilt).
+    target.dispatch('pointermove', makePointer(11, 320, 260, 0, 'touch'));
+    const afterPinch = controller.getState();
+    expect(afterPinch.distanceAu).toBeLessThan(start.distanceAu);
+    expect(afterPinch.pitchRad).toBeGreaterThan(start.pitchRad);
+
+    target.dispatch('pointerup', makePointer(10, 100, 200, 0, 'touch'));
+    target.dispatch('pointerup', makePointer(11, 320, 260, 0, 'touch'));
+    expect(onPrimaryUp).not.toHaveBeenCalled();
+
+    controller.dispose();
+  });
+
+  it('supports 2D/3D view presets, followBody, and clean listener disposal', () => {
+    const target = new MockPointerTarget();
+    const controller = new CameraController(target as unknown as HTMLElement, {});
+
+    controller.setTopDownView();
+    expect(controller.getState().pitchRad).toBeCloseTo(0.05, 6);
+    expect(controller.getState().yawRad).toBe(0);
+
+    controller.setSpacetime3DView();
+    expect(controller.getState().pitchRad).toBeCloseTo(0.78, 6);
+
+    controller.followBody(7);
+    expect(controller.getState().followedBodyId).toBe(7);
+
+    controller.dispose();
+    expect(target.listenerCount('pointerdown')).toBe(0);
+    expect(target.listenerCount('pointermove')).toBe(0);
+    expect(target.listenerCount('pointerup')).toBe(0);
+    expect(target.listenerCount('pointercancel')).toBe(0);
+    expect(target.listenerCount('wheel')).toBe(0);
+    expect(target.listenerCount('contextmenu')).toBe(0);
+  });
+
+  it('reverses vertical pitch direction when invertControls is enabled', () => {
+    const target = new MockPointerTarget();
+    const controller = new CameraController(target as unknown as HTMLElement, {});
+    const startPitch = controller.getState().pitchRad;
+
+    controller.setInvertControls(false);
+    target.dispatch('pointerdown', makePointer(1, 200, 200, 2));
+    target.dispatch('pointermove', makePointer(1, 200, 240, 2));
+    target.dispatch('pointerup', makePointer(1, 200, 240, 2));
+    const normalPitch = controller.getState().pitchRad;
+    expect(normalPitch).toBeLessThan(startPitch);
+
+    controller.setState({ pitchRad: startPitch });
+    controller.setInvertControls(true);
+    target.dispatch('pointerdown', makePointer(2, 200, 200, 2));
+    target.dispatch('pointermove', makePointer(2, 200, 240, 2));
+    target.dispatch('pointerup', makePointer(2, 200, 240, 2));
+    const invertedPitch = controller.getState().pitchRad;
+    expect(invertedPitch).toBeGreaterThan(startPitch);
+
+    controller.dispose();
+  });
+});
