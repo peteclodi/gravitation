@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "app.gravitation.desktop",
   "build": {
-    "beforeDevCommand": "npm run start --workspace=@gravitation/web",
+    "beforeDevCommand": "npm --prefix ../.. run start --workspace=@gravitation/web",
     "devUrl": "http://127.0.0.1:4200",
-    "beforeBuildCommand": "npm run wasm:build && npm run build:web",
+    "beforeBuildCommand": "npm --prefix ../.. run wasm:build && npm --prefix ../.. run build:web",
     "frontendDist": "../../web/dist/gravitation/browser"
   },
   "app": {

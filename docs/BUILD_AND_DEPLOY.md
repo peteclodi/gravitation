@@ -12,7 +12,7 @@ This guide covers all three deployment targets:
 - **Node.js** `>= 24.15.0` (e.g. `nvm use default`)
 - **Rust** stable with `wasm32-unknown-unknown` target + `wasm-pack`
 - **Windows desktop builds** (on Windows): Visual Studio C++ Build Tools + WebView2 Runtime (embedded bootstrapper enabled in `tauri.conf.json`)
-- **Fire HD 10 APK builds**: JDK 17 (`openjdk-17-jdk`) + Android SDK (`ANDROID_HOME`) + `adb` for sideloading
+- **Fire HD 10 APK builds**: JDK 21 (required by Android Gradle Plugin 9.4.1) + Android SDK (`ANDROID_HOME`) + `adb` for sideloading
 
 ---
 
@@ -77,7 +77,7 @@ npm run build:web
 npm run sync:mobile
 ```
 
-Build the APK (requires JDK 17 + Android SDK):
+Build the APK (requires JDK 21 + Android SDK):
 ```bash
 cd apps/mobile/android
 ./gradlew assembleDebug
