@@ -17,9 +17,11 @@ describe('SpaceshipController & collision prevention', () => {
     expect(res.velocity.y).toBeCloseTo(0.015, 9);
   });
 
-  it('flies smoothly under virtual thrust, clamps cruise speed, and brakes cleanly', () => {
+  it('defaults to 0.5 AU/s, flies under thrust, clamps cruise speed, and brakes cleanly', () => {
     const ship = new SpaceshipController();
+    expect(ship.getCruiseSpeedAuPerSec()).toBe(0.5);
     ship.enterFromOrbitCamera({ x: 0, y: 0, z: 0 }, 10, 0, 0.2);
+    expect(ship.getCruiseSpeedAuPerSec()).toBe(0.5);
     ship.setCruiseSpeedAuPerSec(999);
     expect(ship.getCruiseSpeedAuPerSec()).toBe(5.0);
 

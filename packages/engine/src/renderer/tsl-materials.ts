@@ -16,8 +16,10 @@ import {
   sin,
   smoothstep,
   sub,
+  texture,
   uniform,
   uv,
+  vec2,
   vec3,
 } from 'three/tsl';
 import {
@@ -33,6 +35,7 @@ import {
   type Material,
 } from 'three/webgpu';
 import { BodyKind } from '../domain/enums.js';
+import type { PlanetTextureSet } from './planet-textures.js';
 
 export type FloatUniformNode = ReturnType<typeof uniform<'float'>>;
 
@@ -57,6 +60,7 @@ export function createBodyMaterial(
   timeUniform: FloatUniformNode,
   tempUniform: FloatUniformNode,
   properTimeRateUniform?: FloatUniformNode,
+  textures?: PlanetTextureSet,
 ): Material {
   const nDotV = clamp(abs(dot(normalView, positionViewDirection)), float(0.0), float(1.0));
   const fresnel = pow(sub(float(1.0), nDotV), float(2.6));
@@ -117,10 +121,20 @@ export function createBodyMaterial(
       const spotMask = smoothstep(float(0.18), float(0.38), gran);
       const limbDark = pow(max(nDotV, float(0.02)), float(0.55));
       const photosphere = mix(spotColor, mix(baseColor, hotColor, gran), spotMask);
-      mat.colorNode = add(
-        mul(photosphere, add(float(0.32), mul(limbDark, float(0.88)))),
-        mul(rimColor, mul(fresnel, float(1.65))),
-      );
+      if (kind === BodyKind.Sun && textures?.sun !== undefined) {
+        const texUv = uv();
+        const shiftedUv = vec2(add(texUv.x, mul(timeUniform, float(0.004))), texUv.y);
+        const sunTex = texture(textures.sun, shiftedUv).rgb;
+        mat.colorNode = add(
+          mul(sunTex, add(float(0.45), mul(limbDark, float(0.85)))),
+          mul(rimColor, mul(fresnel, float(1.45))),
+        );
+      } else {
+        mat.colorNode = add(
+          mul(photosphere, add(float(0.32), mul(limbDark, float(0.88)))),
+          mul(rimColor, mul(fresnel, float(1.65))),
+        );
+      }
       return mat;
     }
 
@@ -129,7 +143,36 @@ export function createBodyMaterial(
       mat.roughness = 0.56;
       mat.metalness = 0.1;
 
-      // Multi-frequency continents + mountain/desert biome variation.
+      // Live radiative climate shift from Stefan-Boltzmann temperature uniform.
+      const freezeFactor = sub(float(1.0), smoothstep(float(235.0), float(268.0), tempUniform));
+      const boilFactor = smoothstep(float(355.0), float(430.0), tempUniform);
+
+      if (textures?.earth !== undefined) {
+        const earthRgb = texture(textures.earth, uv()).rgb;
+        const baseClimate = mix(
+          mix(earthRgb, rgb('#dceeff'), mul(freezeFactor, float(0.8))),
+          rgb('#a63916'),
+          mul(boilFactor, float(0.75)),
+        );
+        if (textures.earthClouds !== undefined) {
+          const cloudUv = vec2(add(uv().x, mul(timeUniform, float(0.008))), uv().y);
+          const cloudAmt = texture(textures.earthClouds, cloudUv).r;
+          mat.colorNode = mix(
+            baseClimate,
+            rgb('#f7fbff'),
+            mul(cloudAmt, mul(sub(float(1.0), boilFactor), float(0.78))),
+          );
+        } else {
+          mat.colorNode = baseClimate;
+        }
+        mat.emissiveNode = add(
+          mul(rgb('#4ca8ff'), mul(fresnel, mul(sub(float(1.0), boilFactor), float(1.1)))),
+          mul(rgb('#ff551a'), mul(boilFactor, float(0.85))),
+        );
+        return mat;
+      }
+
+      // Procedural fallback when textures are unavailable (e.g., headless tests).
       const c1 = sin(add(mul(p.x, float(4.8)), float(0.5)));
       const c2 = cos(add(mul(p.y, float(3.9)), mul(p.z, float(4.7))));
       const c3 = mul(sin(add(mul(p.x, float(11.3)), mul(p.y, float(9.7)))), float(0.38));
@@ -142,7 +185,6 @@ export function createBodyMaterial(
       const desertMask = mul(aridNoise, smoothstep(float(0.18), float(0.45), abs(c3)));
       const polar = smoothstep(float(0.74), float(0.92), abs(p.z));
 
-      // Drifting animated cloud layer.
       const cloudT = mul(timeUniform, float(0.14));
       const cloudBase = add(
         sin(add(mul(p.x, float(7.5)), cloudT)),
@@ -150,10 +192,6 @@ export function createBodyMaterial(
       );
       const cloudFine = mul(sin(add(mul(p.x, float(15.0)), mul(cloudT, float(-1.6)))), float(0.5));
       const clouds = smoothstep(float(0.45), float(1.15), add(cloudBase, cloudFine));
-
-      // Live radiative climate shift from Stefan-Boltzmann temperature uniform.
-      const freezeFactor = sub(float(1.0), smoothstep(float(235.0), float(268.0), tempUniform));
-      const boilFactor = smoothstep(float(355.0), float(430.0), tempUniform);
 
       const deepOcean = rgb('#0c2f66');
       const shelfOcean = rgb('#1d7da8');
@@ -192,6 +230,17 @@ export function createBodyMaterial(
       mat.roughness = kind === BodyKind.Jupiter ? 0.74 : 0.8;
       mat.metalness = 0.02;
 
+      if (kind === BodyKind.Jupiter && textures?.jupiter !== undefined) {
+        mat.colorNode = texture(textures.jupiter, uv()).rgb;
+        mat.emissiveNode = mul(rgb('#c8a27a'), mul(fresnel, float(0.18)));
+        return mat;
+      }
+      if (kind === BodyKind.Saturn && textures?.saturn !== undefined) {
+        mat.colorNode = texture(textures.saturn, uv()).rgb;
+        mat.emissiveNode = mul(rgb('#e6d3a3'), mul(fresnel, float(0.16)));
+        return mat;
+      }
+
       const bandFreq = kind === BodyKind.Jupiter ? float(15.5) : float(20.0);
       const eddy = mul(
         add(
@@ -207,7 +256,6 @@ export function createBodyMaterial(
       if (kind === BodyKind.Jupiter) {
         const belt = mix(rgb('#b56c3b'), rgb('#e8d5bb'), bands);
         const detail = mix(belt, rgb('#7a4326'), mul(fineBands, float(0.28)));
-        // Great Red Spot anticyclonic oval.
         const sdx = sub(p.x, float(0.55));
         const sdz = mul(sub(p.z, float(-0.32)), float(2.2));
         const spotDist = pow(add(mul(sdx, sdx), mul(sdz, sdz)), float(0.5));
@@ -225,8 +273,16 @@ export function createBodyMaterial(
     case BodyKind.Moon:
     case BodyKind.Mercury: {
       const mat = new MeshStandardNodeMaterial();
-      mat.roughness = 0.96;
+      mat.roughness = kind === BodyKind.Moon ? 0.95 : 0.94;
       mat.metalness = 0.0;
+      if (kind === BodyKind.Moon && textures?.moon !== undefined) {
+        mat.colorNode = texture(textures.moon, uv()).rgb;
+        return mat;
+      }
+      if (kind === BodyKind.Mercury && textures?.mercury !== undefined) {
+        mat.colorNode = texture(textures.mercury, uv()).rgb;
+        return mat;
+      }
       const maria = smoothstep(
         float(-0.2),
         float(0.35),

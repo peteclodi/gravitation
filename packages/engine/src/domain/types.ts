@@ -164,14 +164,28 @@ export interface RecentEventBanner {
   readonly timestampMs: number;
 }
 
+export interface SpaceshipRadarContact {
+  readonly id: number;
+  readonly shortName: string;
+  readonly accentHex: string;
+  readonly relRight: number;
+  readonly relForward: number;
+  readonly distAu: number;
+}
+
 export interface SpaceshipTelemetry {
   readonly active: boolean;
   readonly speedKmS: number;
+  readonly speedAuPerSec: number;
   readonly cruiseSpeedAuPerSec: number;
+  readonly yawDeg: number;
+  readonly pitchDeg: number;
+  readonly localTimeDilation: number;
   readonly nearestBodyName: string | null;
   readonly nearestDistanceKm: number | null;
   readonly collisionShieldActive: boolean;
   readonly shieldedBodyName: string | null;
+  readonly radarContacts: readonly SpaceshipRadarContact[];
 }
 
 export interface PersistedPerformanceSettings {

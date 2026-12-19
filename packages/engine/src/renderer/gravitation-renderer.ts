@@ -39,6 +39,11 @@ import {
 } from '../domain/types.js';
 import { TIER_BUDGETS } from '../gpu/gpu-profiler.js';
 import { GpuParticleCompute } from './gpu-particle-compute.js';
+import {
+  disposePlanetTextureSet,
+  loadPlanetTextureSet,
+  type PlanetTextureSet,
+} from './planet-textures.js';
 import { SpectacleEffects } from './spectacle-effects.js';
 import {
   createBodyMaterial,
@@ -104,6 +109,7 @@ export class GravitationRenderer implements RendererPort {
   private gpuParticles: GpuParticleCompute | null = null;
   private particleComputeMode: ParticleComputeMode = ParticleComputeMode.CpuWasmSimd;
   private spectacles: SpectacleEffects | null = null;
+  private planetTextures: PlanetTextureSet = {};
   private lastTimeSeconds = 0;
 
   private previewLine: Line;
@@ -135,6 +141,8 @@ export class GravitationRenderer implements RendererPort {
           : 16;
     this.sharedSphereGeo.dispose();
     this.sharedSphereGeo = new SphereGeometry(1, widthSeg, heightSeg);
+    // Align equirectangular North/South poles with +Z/-Z so spin rotates around true polar axis.
+    this.sharedSphereGeo.rotateX(Math.PI / 2);
 
     // Move cone apex to origin so twin pulsar beams radiate cleanly outward from poles.
     this.sharedBeamGeo.translate(0, 0.5, 0);
@@ -184,6 +192,8 @@ export class GravitationRenderer implements RendererPort {
 
     this.starfield = createStarfield(this.profile.budget.starfieldCount, 240);
     this.scene.add(this.starfield);
+    const baseUrl = typeof document !== 'undefined' ? document.baseURI : 'http://localhost/';
+    this.planetTextures = loadPlanetTextureSet(baseUrl, this.profile.tier);
     this.initParticleBatch(this.profile.budget.maxParticles);
     this.spectacles = new SpectacleEffects((mesh) => this.scene.add(mesh));
 
@@ -411,7 +421,13 @@ export class GravitationRenderer implements RendererPort {
     const tempUniform = createFloatUniform(5778);
     const properTimeRateUniform = createFloatUniform(1.0);
     const lensingBoostUniform = createFloatUniform(1.0);
-    const material = createBodyMaterial(kind, this.timeUniform, tempUniform, properTimeRateUniform);
+    const material = createBodyMaterial(
+      kind,
+      this.timeUniform,
+      tempUniform,
+      properTimeRateUniform,
+      this.planetTextures,
+    );
     const group = new Group();
     const sphere = new Mesh(this.sharedSphereGeo, material);
     group.add(sphere);
@@ -842,6 +858,8 @@ export class GravitationRenderer implements RendererPort {
     this.gpuParticles = null;
     this.spectacles?.dispose();
     this.spectacles = null;
+    disposePlanetTextureSet(this.planetTextures);
+    this.planetTextures = {};
     this.starfield?.geometry.dispose();
     void this.renderer?.dispose();
     if (

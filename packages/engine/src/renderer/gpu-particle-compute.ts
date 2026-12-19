@@ -2,6 +2,7 @@ import {
   add,
   clamp,
   compute,
+  cos,
   float,
   Fn,
   If,
@@ -11,6 +12,7 @@ import {
   mix,
   mul,
   pow,
+  sin,
   sqrt,
   storage,
   sub,
@@ -28,11 +30,13 @@ import {
   Vector3,
   type WebGPURenderer,
 } from 'three/webgpu';
+import { BodyKind } from '../domain/enums.js';
 import { BODY_BUFFER_STRIDE, type Vec3Data } from '../domain/types.js';
 
 const G_AU_MSUN_DAY = 2.959_122_082_855_911e-4;
 const MAX_GPU_BODIES = 64;
 const WORKGROUP_SIZE = 128;
+const SATURN_AXIAL_TILT_RAD = 0.466;
 
 function nextRng(state: { value: number }): number {
   let x = state.value | 0;
@@ -238,16 +242,20 @@ export class GpuParticleCompute {
   private readonly maxParticles: number;
   private readonly posTempData: Float32Array;
   private readonly velActiveData: Float32Array;
+  private readonly ringMetaData: Float32Array;
   private readonly bodyPosMassData = new Float32Array(MAX_GPU_BODIES * 4);
   private readonly bodySoftData = new Float32Array(MAX_GPU_BODIES * 4);
 
   private readonly posTempAttr: StorageBufferAttribute;
   private readonly velActiveAttr: StorageBufferAttribute;
+  private readonly ringMetaAttr: StorageBufferAttribute;
   private readonly bodyPosMassAttr: StorageBufferAttribute;
   private readonly bodySoftAttr: StorageBufferAttribute;
 
   private readonly dtUniform = uniform(0, 'float');
   private readonly bodyCountUniform = uniform(0, 'int');
+  private readonly saturnBodyIdxUniform = uniform(-1, 'int');
+  private readonly ringTiltUniform = uniform(SATURN_AXIAL_TILT_RAD, 'float');
   private readonly coolFactorUniform = uniform(1, 'float');
   private readonly focusOriginUniform = uniform(new Vector3(0, 0, 0), 'vec3');
   private readonly cameraScaleUniform = uniform(0.05, 'float');
@@ -264,29 +272,56 @@ export class GpuParticleCompute {
     this.maxParticles = Math.max(1, Math.floor(maxParticles));
     this.posTempData = new Float32Array(this.maxParticles * 4);
     this.velActiveData = new Float32Array(this.maxParticles * 4);
+    this.ringMetaData = new Float32Array(this.maxParticles * 4);
 
     this.posTempAttr = new StorageBufferAttribute(this.posTempData, 4);
     this.velActiveAttr = new StorageBufferAttribute(this.velActiveData, 4);
+    this.ringMetaAttr = new StorageBufferAttribute(this.ringMetaData, 4);
     this.bodyPosMassAttr = new StorageBufferAttribute(this.bodyPosMassData, 4);
     this.bodySoftAttr = new StorageBufferAttribute(this.bodySoftData, 4);
 
     const posStorage = storage(this.posTempAttr, 'vec4', this.maxParticles);
     const velStorage = storage(this.velActiveAttr, 'vec4', this.maxParticles);
+    const ringMetaStorage = storage(this.ringMetaAttr, 'vec4', this.maxParticles);
     const bodiesPosMass = storage(this.bodyPosMassAttr, 'vec4', MAX_GPU_BODIES).toReadOnly();
     const bodiesSoft = storage(this.bodySoftAttr, 'vec4', MAX_GPU_BODIES).toReadOnly();
 
     const gConst = float(G_AU_MSUN_DAY);
     const dtNode = this.dtUniform;
     const bodyCountNode = this.bodyCountUniform;
+    const saturnIdxNode = this.saturnBodyIdxUniform;
+    const ringTiltNode = this.ringTiltUniform;
     const coolNode = this.coolFactorUniform;
 
-    // Symplectic semi-implicit Euler N-body particle kernel on the GPU.
+    // Dual-mode GPU kernel:
+    // - vel.w > 1.5: Saturn-bound tilted ring particle (unconditionally stable analytic orbit)
+    // - 0.5 < vel.w <= 1.5: free N-body debris / Roche stream / merger ejecta.
     const kernel = Fn(() => {
       const idx = instanceIndex;
       const pv = velStorage.element(idx);
       const isActive = pv.w;
 
-      If(isActive.greaterThan(float(0.5)), () => {
+      If(isActive.greaterThan(float(1.5)), () => {
+        If(saturnIdxNode.greaterThanEqual(0), () => {
+          const rm = ringMetaStorage.element(idx);
+          const nextTheta = rm.y.add(rm.w.mul(dtNode));
+          const r = rm.x;
+          const zLoc = rm.z;
+          const cosT = cos(nextTheta);
+          const sinT = sin(nextTheta);
+          const cosTilt = cos(ringTiltNode);
+          const sinTilt = sin(ringTiltNode);
+          const lx = r.mul(cosT);
+          const ly = r.mul(sinT);
+          const host = bodiesPosMass.element(saturnIdxNode).xyz;
+          const rx = host.x.add(lx);
+          const ry = host.y.add(ly.mul(cosTilt).sub(zLoc.mul(sinTilt)));
+          const rz = host.z.add(ly.mul(sinTilt).add(zLoc.mul(cosTilt)));
+          const tempKeep = posStorage.element(idx).w;
+          ringMetaStorage.element(idx).assign(vec4(r, nextTheta, zLoc, rm.w));
+          posStorage.element(idx).assign(vec4(rx, ry, rz, tempKeep));
+        });
+      }).ElseIf(isActive.greaterThan(float(0.5)), () => {
         const pt = posStorage.element(idx);
         const pos = pt.xyz.toVar();
         const vel = pv.xyz.toVar();
@@ -329,9 +364,10 @@ export class GpuParticleCompute {
     const velRead = velStorage.element(instanceIndex);
     const temp = clamp(ptRead.w, float(0), float(1));
 
+    const activeMask = clamp(velRead.w, float(0), float(1));
     mat.positionNode = ptRead.xyz.sub(this.focusOriginUniform);
     mat.scaleNode = mul(
-      velRead.w,
+      activeMask,
       mul(this.cameraScaleUniform, mix(float(1.0), float(1.85), temp)),
     );
 
@@ -354,7 +390,7 @@ export class GpuParticleCompute {
     );
 
     mat.colorNode = mul(finalColor, mul(disc, mix(float(0.85), float(1.6), temp)));
-    mat.opacityNode = mul(disc, mul(velRead.w, mix(float(0.58), float(0.95), temp)));
+    mat.opacityNode = mul(disc, mul(activeMask, mix(float(0.58), float(0.95), temp)));
 
     this.material = mat;
     this.sprite = new Sprite(mat);
@@ -369,10 +405,12 @@ export class GpuParticleCompute {
   public clear(): void {
     this.posTempData.fill(0);
     this.velActiveData.fill(0);
+    this.ringMetaData.fill(0);
     this.writeCursor = 0;
     this.activeCount = 0;
     this.posTempAttr.needsUpdate = true;
     this.velActiveAttr.needsUpdate = true;
+    this.ringMetaAttr.needsUpdate = true;
   }
 
   private bumpSeed(): number {
@@ -382,24 +420,63 @@ export class GpuParticleCompute {
 
   public spawnSaturnRing(centerPos: Vec3Data, centerVel: Vec3Data, parentMass: number): void {
     const saturnRadiusAu = 60_268 / 149_597_870.7;
+    const innerR = saturnRadiusAu * 1.4;
+    const outerR = saturnRadiusAu * 2.45;
+    const cassiniLo = saturnRadiusAu * 1.95;
+    const cassiniHi = saturnRadiusAu * 2.04;
     const count = Math.min(12_000, this.maxParticles);
-    this.writeCursor = fillRingParticleChunk(
-      this.posTempData,
-      this.velActiveData,
-      this.writeCursor,
-      this.maxParticles,
-      centerPos,
-      centerVel,
-      parentMass,
-      saturnRadiusAu * 1.38,
-      saturnRadiusAu * 2.48,
-      count,
-      0.16,
-      this.bumpSeed(),
-    );
+    const rng = { value: this.bumpSeed() };
+    const mu = G_AU_MSUN_DAY * parentMass;
+    const cosTilt = Math.cos(SATURN_AXIAL_TILT_RAD);
+    const sinTilt = Math.sin(SATURN_AXIAL_TILT_RAD);
+    const twoPi = Math.PI * 2;
+    let cursor = this.writeCursor % this.maxParticles;
+
+    for (let i = 0; i < count; i += 1) {
+      let r = innerR;
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        const u = nextRng(rng);
+        const candidate = Math.sqrt(innerR * innerR + u * (outerR * outerR - innerR * innerR));
+        if (candidate < cassiniLo || candidate > cassiniHi || nextRng(rng) < 0.1) {
+          r = candidate;
+          break;
+        }
+        r = candidate;
+      }
+      const theta = nextRng(rng) * twoPi;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+      const zLoc = (nextRng(rng) - 0.5) * innerR * 0.008;
+      const omega = Math.sqrt(mu / (r * r * r));
+      const lx = r * cosT;
+      const ly = r * sinT;
+      const base = cursor * 4;
+
+      this.posTempData[base] = centerPos.x + lx;
+      this.posTempData[base + 1] = centerPos.y + (ly * cosTilt - zLoc * sinTilt);
+      this.posTempData[base + 2] = centerPos.z + (ly * sinTilt + zLoc * cosTilt);
+      this.posTempData[base + 3] =
+        r < cassiniLo && r > saturnRadiusAu * 1.55
+          ? 0.11 + nextRng(rng) * 0.05
+          : 0.18 + nextRng(rng) * 0.06;
+
+      this.velActiveData[base] = centerVel.x - r * omega * sinT;
+      this.velActiveData[base + 1] = centerVel.y + r * omega * cosT * cosTilt;
+      this.velActiveData[base + 2] = centerVel.z + r * omega * cosT * sinTilt;
+      this.velActiveData[base + 3] = 2.0; // Host-bound Saturn ring marker
+
+      this.ringMetaData[base] = r;
+      this.ringMetaData[base + 1] = theta;
+      this.ringMetaData[base + 2] = zLoc;
+      this.ringMetaData[base + 3] = omega;
+      cursor = (cursor + 1) % this.maxParticles;
+    }
+
+    this.writeCursor = cursor;
     this.activeCount = Math.min(this.maxParticles, this.activeCount + count);
     this.posTempAttr.needsUpdate = true;
     this.velActiveAttr.needsUpdate = true;
+    this.ringMetaAttr.needsUpdate = true;
   }
 
   public spawnTidalStream(
@@ -473,24 +550,30 @@ export class GpuParticleCompute {
       Math.floor(bodiesBuffer.length / BODY_BUFFER_STRIDE),
     );
     let bodyOutCount = 0;
+    let saturnOutIdx = -1;
     for (let i = 0; i < totalBodies; i += 1) {
       const base = i * BODY_BUFFER_STRIDE;
       const mass = bodiesBuffer[base + 7] ?? 0;
       if (mass <= 0) {
         continue;
       }
+      const kind = Math.round(bodiesBuffer[base + 11] ?? 13) as BodyKind;
+      if (kind === BodyKind.Saturn && saturnOutIdx < 0) {
+        saturnOutIdx = bodyOutCount;
+      }
       const dst = bodyOutCount * 4;
       this.bodyPosMassData[dst] = focusOriginAu.x + (bodiesBuffer[base] ?? 0);
       this.bodyPosMassData[dst + 1] = focusOriginAu.y + (bodiesBuffer[base + 1] ?? 0);
       this.bodyPosMassData[dst + 2] = focusOriginAu.z + (bodiesBuffer[base + 2] ?? 0);
       this.bodyPosMassData[dst + 3] = mass;
-      this.bodySoftData[dst] = Math.max(1e-6, (bodiesBuffer[base + 3] ?? 1e-5) * 0.5);
+      this.bodySoftData[dst] = Math.max(1e-7, (bodiesBuffer[base + 3] ?? 1e-5) * 0.05);
       bodyOutCount += 1;
     }
 
     this.bodyPosMassAttr.needsUpdate = true;
     this.bodySoftAttr.needsUpdate = true;
     this.bodyCountUniform.value = bodyOutCount;
+    this.saturnBodyIdxUniform.value = saturnOutIdx;
     this.focusOriginUniform.value.set(focusOriginAu.x, focusOriginAu.y, focusOriginAu.z);
     this.cameraScaleUniform.value = Math.max(1.5e-5, cameraDistanceAu * 0.0045);
 

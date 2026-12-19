@@ -239,13 +239,22 @@ impl Xorshift64 {
     }
 }
 
-/// Fast massless test-particle cloud integrated with symplectic kick-drift-kick Verlet
-/// against all massive bodies (used for Saturn's rings, Roche disruption debris, and ejecta).
+const SATURN_AXIAL_TILT_RAD: f64 = 0.466; // 26.7 degrees
+
+/// Fast massless test-particle cloud supporting both:
+/// 1) Unconditionally stable host-bound planetary rings (Saturn's rings with Cassini gap & 26.7° tilt)
+/// 2) Symplectic kick-drift-kick Verlet free particles (Roche streams & merger ejecta).
 #[derive(Debug)]
 struct TestParticleCloud {
     pos: Vec<f64>,
     vel: Vec<f64>,
     temp_norm: Vec<f32>,
+    host_id: Vec<u64>,
+    ring_r: Vec<f64>,
+    ring_theta: Vec<f64>,
+    ring_z: Vec<f64>,
+    ring_omega: Vec<f64>,
+    ring_tilt: Vec<f64>,
     render_f32: Vec<f32>,
     max_particles: usize,
     acc_scratch: Vec<f64>,
@@ -257,6 +266,12 @@ impl TestParticleCloud {
             pos: Vec::new(),
             vel: Vec::new(),
             temp_norm: Vec::new(),
+            host_id: Vec::new(),
+            ring_r: Vec::new(),
+            ring_theta: Vec::new(),
+            ring_z: Vec::new(),
+            ring_omega: Vec::new(),
+            ring_tilt: Vec::new(),
             render_f32: Vec::new(),
             max_particles,
             acc_scratch: Vec::new(),
@@ -271,6 +286,12 @@ impl TestParticleCloud {
         self.pos.clear();
         self.vel.clear();
         self.temp_norm.clear();
+        self.host_id.clear();
+        self.ring_r.clear();
+        self.ring_theta.clear();
+        self.ring_z.clear();
+        self.ring_omega.clear();
+        self.ring_tilt.clear();
         self.render_f32.clear();
     }
 
@@ -280,18 +301,37 @@ impl TestParticleCloud {
             self.pos.truncate(max_particles * 3);
             self.vel.truncate(max_particles * 3);
             self.temp_norm.truncate(max_particles);
+            self.host_id.truncate(max_particles);
+            self.ring_r.truncate(max_particles);
+            self.ring_theta.truncate(max_particles);
+            self.ring_z.truncate(max_particles);
+            self.ring_omega.truncate(max_particles);
+            self.ring_tilt.truncate(max_particles);
             self.render_f32.truncate(max_particles * PARTICLE_STRIDE);
         }
     }
 
+    fn push_free_meta(&mut self) {
+        self.host_id.push(0);
+        self.ring_r.push(0.0);
+        self.ring_theta.push(0.0);
+        self.ring_z.push(0.0);
+        self.ring_omega.push(0.0);
+        self.ring_tilt.push(0.0);
+    }
+
+    /// Spawn unconditionally stable host-bound planetary ring particles with axial tilt
+    /// and a realistic Cassini Division gap. Releases cleanly as free debris if host is destroyed.
     #[allow(clippy::too_many_arguments)]
-    fn spawn_ring(
+    fn spawn_bound_ring(
         &mut self,
+        host_id: u64,
         center_pos: Vec3,
         center_vel: Vec3,
         parent_mass: f64,
         inner_r: f64,
         outer_r: f64,
+        tilt_rad: f64,
         count: usize,
         temp: f32,
         seed: u64,
@@ -304,25 +344,62 @@ impl TestParticleCloud {
         let mut rng = Xorshift64::new(seed);
         let mu = G * parent_mass;
         let two_pi = 2.0 * std::f64::consts::PI;
+        let (sin_tilt, cos_tilt) = tilt_rad.sin_cos();
+        let cassini_lo = SATURN_RADIUS_AU * 1.95;
+        let cassini_hi = SATURN_RADIUS_AU * 2.04;
 
         for _ in 0..to_spawn {
-            let u = rng.next_f64();
-            // Area-uniform radius in annulus.
-            let r = (inner_r * inner_r + u * (outer_r * outer_r - inner_r * inner_r)).sqrt();
+            let mut r = inner_r;
+            for _ in 0..6 {
+                let u = rng.next_f64();
+                let candidate =
+                    (inner_r * inner_r + u * (outer_r * outer_r - inner_r * inner_r)).sqrt();
+                if candidate < cassini_lo || candidate > cassini_hi || rng.next_f64() < 0.1 {
+                    r = candidate;
+                    break;
+                }
+                r = candidate;
+            }
             let theta = rng.next_f64() * two_pi;
             let (sin_t, cos_t) = theta.sin_cos();
-            let z_jitter = (rng.next_f64() - 0.5) * inner_r * 0.01;
-            let v_circ = (mu / r).sqrt();
+            let z_jitter = (rng.next_f64() - 0.5) * inner_r * 0.008;
+            let omega = (mu / (r * r * r)).sqrt();
+            let v_circ = r * omega;
 
-            self.pos.push(center_pos.x + r * cos_t);
-            self.pos.push(center_pos.y + r * sin_t);
-            self.pos.push(center_pos.z + z_jitter);
+            let lx = r * cos_t;
+            let ly = r * sin_t;
+            let lz = z_jitter;
+            let rx = lx;
+            let ry = ly * cos_tilt - lz * sin_tilt;
+            let rz = ly * sin_tilt + lz * cos_tilt;
 
-            self.vel.push(center_vel.x - v_circ * sin_t);
-            self.vel.push(center_vel.y + v_circ * cos_t);
-            self.vel.push(center_vel.z);
+            let lvx = -v_circ * sin_t;
+            let lvy = v_circ * cos_t;
 
-            self.temp_norm.push(temp);
+            self.pos.push(center_pos.x + rx);
+            self.pos.push(center_pos.y + ry);
+            self.pos.push(center_pos.z + rz);
+
+            self.vel.push(center_vel.x + lvx);
+            self.vel.push(center_vel.y + lvy * cos_tilt);
+            self.vel.push(center_vel.z + lvy * sin_tilt);
+
+            // Subtle icy radial albedo variation (B-ring brighter than C/A rings).
+            let band_tint = if r < cassini_lo && r > SATURN_RADIUS_AU * 1.55 {
+                0.08
+            } else {
+                0.22
+            };
+            self.temp_norm.push(
+                (temp * 0.5 + band_tint * 0.5 + rng.next_f64() as f32 * 0.06).clamp(0.05, 0.35),
+            );
+
+            self.host_id.push(host_id);
+            self.ring_r.push(r);
+            self.ring_theta.push(theta);
+            self.ring_z.push(z_jitter);
+            self.ring_omega.push(omega);
+            self.ring_tilt.push(tilt_rad);
         }
         self.render_f32.resize(self.len() * PARTICLE_STRIDE, 0.0);
     }
@@ -360,6 +437,7 @@ impl TestParticleCloud {
 
             self.temp_norm
                 .push((temp * (0.7 + 0.3 * rng.next_f64() as f32)).clamp(0.0, 1.0));
+            self.push_free_meta();
         }
         self.render_f32.resize(self.len() * PARTICLE_STRIDE, 0.0);
     }
@@ -446,6 +524,7 @@ impl TestParticleCloud {
 
             let temp = (0.35 + 0.37 * rng.next_f64() as f32).clamp(0.35, 0.72);
             self.temp_norm.push(temp);
+            self.push_free_meta();
         }
         self.render_f32.resize(self.len() * PARTICLE_STRIDE, 0.0);
     }
@@ -454,6 +533,9 @@ impl TestParticleCloud {
         let count = self.len();
         self.acc_scratch.resize(count * 3, 0.0);
         for i in 0..count {
+            if self.host_id[i] != 0 {
+                continue;
+            }
             let px = self.pos[i * 3];
             let py = self.pos[i * 3 + 1];
             let pz = self.pos[i * 3 + 2];
@@ -468,8 +550,8 @@ impl TestParticleCloud {
                 let dx = px - b.position.x;
                 let dy = py - b.position.y;
                 let dz = pz - b.position.z;
-                // Gentle softening at half body radius keeps debris particles numerically clean.
-                let soft = 0.5 * b.radius.max(1e-8);
+                // Gentle softening at 5% of body radius keeps close debris streams physical.
+                let soft = 0.05 * b.radius.max(1e-8);
                 let r2 = dx * dx + dy * dy + dz * dz + soft * soft;
                 let inv_r3 = 1.0 / (r2 * r2.sqrt());
                 let factor = -G * b.mass * inv_r3;
@@ -489,27 +571,84 @@ impl TestParticleCloud {
             return;
         }
 
-        // Substep if target dt is large compared to innermost ring periods.
-        let substeps = 2_usize;
-        let dt = dt_days / substeps as f64;
-        let half_dt = 0.5 * dt;
-
-        for _ in 0..substeps {
-            self.compute_accel(bodies);
-            for i in 0..(count * 3) {
-                self.vel[i] += self.acc_scratch[i] * half_dt;
-                self.pos[i] += self.vel[i] * dt;
+        // 1. Advance unconditionally stable host-bound planetary rings analytically.
+        let two_pi = 2.0 * std::f64::consts::PI;
+        let mut has_free = false;
+        for i in 0..count {
+            let hid = self.host_id[i];
+            if hid == 0 {
+                has_free = true;
+                continue;
             }
-            self.compute_accel(bodies);
-            for i in 0..(count * 3) {
-                self.vel[i] += self.acc_scratch[i] * half_dt;
+            if let Some(host) = bodies.iter().find(|b| b.id == hid) {
+                let r = self.ring_r[i];
+                let omega = self.ring_omega[i];
+                let theta = (self.ring_theta[i] + omega * dt_days).rem_euclid(two_pi);
+                self.ring_theta[i] = theta;
+                let (sin_t, cos_t) = theta.sin_cos();
+                let (sin_tilt, cos_tilt) = self.ring_tilt[i].sin_cos();
+                let lx = r * cos_t;
+                let ly = r * sin_t;
+                let lz = self.ring_z[i];
+                let v_circ = r * omega;
+                let lvx = -v_circ * sin_t;
+                let lvy = v_circ * cos_t;
+
+                let b3 = i * 3;
+                self.pos[b3] = host.position.x + lx;
+                self.pos[b3 + 1] = host.position.y + (ly * cos_tilt - lz * sin_tilt);
+                self.pos[b3 + 2] = host.position.z + (ly * sin_tilt + lz * cos_tilt);
+
+                self.vel[b3] = host.velocity.x + lvx;
+                self.vel[b3 + 1] = host.velocity.y + lvy * cos_tilt;
+                self.vel[b3 + 2] = host.velocity.z + lvy * sin_tilt;
+            } else {
+                // Host destroyed or merged: release ring particle as free N-body debris.
+                self.host_id[i] = 0;
+                has_free = true;
             }
         }
 
-        // Smooth radiative cooling toward icy ambient temperature (0.16).
+        // 2. Symplectic kick-drift-kick Verlet with adaptive substepping for free debris.
+        if has_free {
+            let mut substeps = 2_usize;
+            while (dt_days.abs() / substeps as f64) > 0.015 && substeps < 24 {
+                substeps += 1;
+            }
+            let dt = dt_days / substeps as f64;
+            let half_dt = 0.5 * dt;
+
+            for _ in 0..substeps {
+                self.compute_accel(bodies);
+                for i in 0..count {
+                    if self.host_id[i] != 0 {
+                        continue;
+                    }
+                    let b3 = i * 3;
+                    self.vel[b3] += self.acc_scratch[b3] * half_dt;
+                    self.vel[b3 + 1] += self.acc_scratch[b3 + 1] * half_dt;
+                    self.vel[b3 + 2] += self.acc_scratch[b3 + 2] * half_dt;
+                    self.pos[b3] += self.vel[b3] * dt;
+                    self.pos[b3 + 1] += self.vel[b3 + 1] * dt;
+                    self.pos[b3 + 2] += self.vel[b3 + 2] * dt;
+                }
+                self.compute_accel(bodies);
+                for i in 0..count {
+                    if self.host_id[i] != 0 {
+                        continue;
+                    }
+                    let b3 = i * 3;
+                    self.vel[b3] += self.acc_scratch[b3] * half_dt;
+                    self.vel[b3 + 1] += self.acc_scratch[b3 + 1] * half_dt;
+                    self.vel[b3 + 2] += self.acc_scratch[b3 + 2] * half_dt;
+                }
+            }
+        }
+
+        // Smooth radiative cooling toward icy ambient temperature (0.16) for free debris only.
         let cool = (-dt_days.abs() * 0.035).exp() as f32;
-        for temp in &mut self.temp_norm {
-            if *temp > 0.16 {
+        for (i, temp) in self.temp_norm.iter_mut().enumerate() {
+            if self.host_id[i] == 0 && *temp > 0.16 {
                 *temp = 0.16 + (*temp - 0.16) * cool;
             }
         }
@@ -620,14 +759,16 @@ impl WasmSimulation {
                 .bodies()
                 .iter()
                 .find(|b| b.kind == BodyKind::Saturn)
-                .map(|b| (b.position, b.velocity, b.mass));
-            if let Some((pos, vel, mass)) = saturn {
-                self.particles.spawn_ring(
+                .map(|b| (b.id, b.position, b.velocity, b.mass));
+            if let Some((id, pos, vel, mass)) = saturn {
+                self.particles.spawn_bound_ring(
+                    id,
                     pos,
                     vel,
                     mass,
                     SATURN_RADIUS_AU * 1.4,
-                    SATURN_RADIUS_AU * 2.4,
+                    SATURN_RADIUS_AU * 2.45,
+                    SATURN_AXIAL_TILT_RAD,
                     1_200,
                     0.15,
                     0x5A70_9001,
@@ -752,6 +893,23 @@ impl WasmSimulation {
             Vec3::new(x, y, z),
             Vec3::new(vx, vy, vz),
         );
+        if decode_body_kind(kind_code) == BodyKind::Saturn {
+            if let Some(sat) = self.sim.bodies().iter().find(|b| b.id == id) {
+                self.event_seed = self.event_seed.wrapping_add(1337);
+                self.particles.spawn_bound_ring(
+                    sat.id,
+                    sat.position,
+                    sat.velocity,
+                    sat.mass,
+                    SATURN_RADIUS_AU * 1.4,
+                    SATURN_RADIUS_AU * 2.45,
+                    SATURN_AXIAL_TILT_RAD,
+                    800,
+                    0.15,
+                    self.event_seed,
+                );
+            }
+        }
         u32::try_from(id).unwrap_or(u32::MAX)
     }
 
@@ -774,12 +932,14 @@ impl WasmSimulation {
         if decode_body_kind(kind_code) == BodyKind::Saturn {
             if let Some(sat) = self.sim.bodies().iter().find(|b| b.id == id) {
                 self.event_seed = self.event_seed.wrapping_add(1337);
-                self.particles.spawn_ring(
+                self.particles.spawn_bound_ring(
+                    sat.id,
                     sat.position,
                     sat.velocity,
                     sat.mass,
                     SATURN_RADIUS_AU * 1.4,
-                    SATURN_RADIUS_AU * 2.4,
+                    SATURN_RADIUS_AU * 2.45,
+                    SATURN_AXIAL_TILT_RAD,
                     800,
                     0.15,
                     self.event_seed,
@@ -1332,5 +1492,35 @@ mod tests {
             "expected circular speed {expected_v}, got {vy}"
         );
         assert!(ws.render_f32.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn saturn_rings_remain_bound_at_high_time_warp() {
+        let mut ws = WasmSimulation::new(1); // OurSolarSystem
+        assert_eq!(ws.particle_count(), 1_200);
+        for _ in 0..60 {
+            ws.step(6.0); // 360 days total at 1 yr/s warp steps
+        }
+        let saturn = ws
+            .sim
+            .bodies()
+            .iter()
+            .find(|b| b.kind == BodyKind::Saturn)
+            .expect("Saturn must exist in OurSolarSystem");
+        let min_r = SATURN_RADIUS_AU * 1.35;
+        let max_r = SATURN_RADIUS_AU * 2.55;
+        for i in 0..ws.particles.len() {
+            let b3 = i * 3;
+            let p = Vec3::new(
+                ws.particles.pos[b3],
+                ws.particles.pos[b3 + 1],
+                ws.particles.pos[b3 + 2],
+            );
+            let dist = p.distance(saturn.position);
+            assert!(
+                (min_r..=max_r).contains(&dist),
+                "Saturn ring particle {i} escaped to {dist} AU (expected [{min_r}, {max_r}])"
+            );
+        }
     }
 }

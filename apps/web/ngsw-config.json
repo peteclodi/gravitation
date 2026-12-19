@@ -16,6 +16,14 @@
       "resources": {
         "files": ["/wasm/*.wasm", "/icons/**"]
       }
+    },
+    {
+      "name": "planetary-textures",
+      "installMode": "lazy",
+      "updateMode": "prefetch",
+      "resources": {
+        "files": ["/textures/*.jpg"]
+      }
     }
   ]
 }

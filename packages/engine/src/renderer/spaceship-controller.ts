@@ -1,6 +1,9 @@
-import type { SpaceshipTelemetry, Vec3Data } from '../domain/types.js';
+import type { SpaceshipRadarContact, SpaceshipTelemetry, Vec3Data } from '../domain/types.js';
 
 const AU_KM = 149_597_870.7;
+const G_AU_MSUN_DAY = 2.959_122_082_855_911e-4;
+const C_AU_PER_DAY = 173.144_632_684_669_3;
+const DEFAULT_CRUISE_AU_S = 0.5;
 const MIN_CRUISE_AU_S = 1e-4;
 const MAX_CRUISE_AU_S = 5.0;
 const MIN_PITCH_RAD = -1.48;
@@ -9,6 +12,9 @@ const MAX_PITCH_RAD = 1.48;
 export interface SpaceshipObstacle {
   readonly id: number;
   readonly name: string;
+  readonly shortName?: string;
+  readonly accentHex?: string;
+  readonly massSolar?: number;
   readonly position: Vec3Data;
   readonly safeRadiusAu: number;
 }
@@ -104,7 +110,7 @@ export class SpaceshipController {
   private velocity: Vec3Data = { x: 0, y: 0, z: 0 };
   private yawRad = 0;
   private pitchRad = -0.35;
-  private cruiseSpeedAuPerSec = 0.02;
+  private cruiseSpeedAuPerSec = DEFAULT_CRUISE_AU_S;
   private active = false;
 
   private readonly keys = new Set<string>();
@@ -173,10 +179,6 @@ export class SpaceshipController {
     this.position = { x: camX, y: camY, z: camZ };
     this.velocity = { x: 0, y: 0, z: 0 };
     this.facePoint(focusOriginAu);
-    this.cruiseSpeedAuPerSec = Math.min(
-      MAX_CRUISE_AU_S,
-      Math.max(MIN_CRUISE_AU_S, distanceAu * 0.25),
-    );
     this.active = true;
   }
 
@@ -310,15 +312,22 @@ export class SpaceshipController {
   };
 
   public step(dtSec: number, obstacles: readonly SpaceshipObstacle[]): SpaceshipTelemetry {
+    const yawDeg = ((((this.yawRad * 180) / Math.PI) % 360) + 360) % 360;
+    const pitchDeg = (this.pitchRad * 180) / Math.PI;
     if (!this.active) {
       return {
         active: false,
         speedKmS: 0,
+        speedAuPerSec: 0,
         cruiseSpeedAuPerSec: this.cruiseSpeedAuPerSec,
+        yawDeg,
+        pitchDeg,
+        localTimeDilation: 1,
         nearestBodyName: null,
         nearestDistanceKm: null,
         collisionShieldActive: false,
         shieldedBodyName: null,
+        radarContacts: [],
       };
     }
 
@@ -367,15 +376,44 @@ export class SpaceshipController {
     this.velocity = resolved.velocity;
 
     const speedAuS = Math.hypot(this.velocity.x, this.velocity.y, this.velocity.z);
+    // Build horizontal radar contacts + local Schwarzschild gravitational time dilation.
+    const c2 = C_AU_PER_DAY * C_AU_PER_DAY;
+    let gravPotSum = 0;
+    const rawContacts: SpaceshipRadarContact[] = [];
+    for (const obs of obstacles) {
+      const dx = obs.position.x - this.position.x;
+      const dy = obs.position.y - this.position.y;
+      const dz = obs.position.z - this.position.z;
+      const distAu = Math.hypot(dx, dy, dz);
+      if (obs.massSolar !== undefined && obs.massSolar > 0 && distAu > 1e-9) {
+        gravPotSum += (2 * G_AU_MSUN_DAY * obs.massSolar) / (c2 * distAu);
+      }
+      rawContacts.push({
+        id: obs.id,
+        shortName: obs.shortName ?? obs.name,
+        accentHex: obs.accentHex ?? '#56f0ff',
+        relRight: dx * rightX + dy * rightY,
+        relForward: dx * Math.sin(this.yawRad) + dy * Math.cos(this.yawRad),
+        distAu,
+      });
+    }
+    rawContacts.sort((a, b) => a.distAu - b.distAu);
+    const localTimeDilation = Math.sqrt(Math.max(0.01, 1 - gravPotSum));
+
     return {
       active: true,
       speedKmS: speedAuS * AU_KM,
+      speedAuPerSec: speedAuS,
       cruiseSpeedAuPerSec: this.cruiseSpeedAuPerSec,
+      yawDeg,
+      pitchDeg,
+      localTimeDilation,
       nearestBodyName: resolved.nearestBodyName,
       nearestDistanceKm:
         resolved.nearestDistanceAu !== null ? resolved.nearestDistanceAu * AU_KM : null,
       collisionShieldActive: resolved.collisionShieldActive,
       shieldedBodyName: resolved.shieldedBodyName,
+      radarContacts: rawContacts.slice(0, 12),
     };
   }
 }

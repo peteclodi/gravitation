@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { CatalogTab } from '@gravitation/engine';
+import { CatalogTab, FlightMode } from '@gravitation/engine';
 import { GravitationStore } from '../state/gravitation.store';
 
 @Component({
@@ -7,77 +7,79 @@ import { GravitationStore } from '../state/gravitation.store';
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="dock-wrap">
-      @if (store.armedEntry(); as armed) {
-        <div class="hud-panel placement-banner" role="status" aria-live="polite">
-          <span class="dot" [style.background]="armed.accentHex"></span>
-          <strong>Placing {{ armed.name }}</strong>
-          <span class="fact">{{ armed.factCard }}</span>
-          @if (store.previewPill(); as pill) {
-            <span
-              class="preview-pill mono"
-              [style.border-color]="pill.colorHex"
-              [style.color]="pill.colorHex"
-            >
-              {{ pill.label }}
-              @if (pill.snapped) {
-                · Snapped
-              }
-              @if (pill.detail) {
-                · {{ pill.detail }}
-              }
-            </span>
-          }
-          <button type="button" class="hud-btn" (click)="store.armPlacement(null)">Cancel</button>
-        </div>
-      }
+    @if (store.telemetry()?.flightMode !== flightEnum.Spaceship) {
+      <div class="dock-wrap">
+        @if (store.armedEntry(); as armed) {
+          <div class="hud-panel placement-banner" role="status" aria-live="polite">
+            <span class="dot" [style.background]="armed.accentHex"></span>
+            <strong>Placing {{ armed.name }}</strong>
+            <span class="fact">{{ armed.factCard }}</span>
+            @if (store.previewPill(); as pill) {
+              <span
+                class="preview-pill mono"
+                [style.border-color]="pill.colorHex"
+                [style.color]="pill.colorHex"
+              >
+                {{ pill.label }}
+                @if (pill.snapped) {
+                  · Snapped
+                }
+                @if (pill.detail) {
+                  · {{ pill.detail }}
+                }
+              </span>
+            }
+            <button type="button" class="hud-btn" (click)="store.armPlacement(null)">Cancel</button>
+          </div>
+        }
 
-      <nav class="hud-panel dock" aria-label="Celestial objects dock">
-        <div class="tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            class="hud-btn tab-btn"
-            [class.active]="store.activeTab() === tabEnum.StarsAndWorlds"
-            [attr.aria-selected]="store.activeTab() === tabEnum.StarsAndWorlds"
-            (click)="store.setActiveTab(tabEnum.StarsAndWorlds)"
-          >
-            Stars &amp; Worlds
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="hud-btn tab-btn"
-            [class.active]="store.activeTab() === tabEnum.CompactAndRelativistic"
-            [attr.aria-selected]="store.activeTab() === tabEnum.CompactAndRelativistic"
-            (click)="store.setActiveTab(tabEnum.CompactAndRelativistic)"
-          >
-            Compact &amp; Relativistic
-          </button>
-        </div>
-
-        <div class="items">
-          @for (entry of store.tabEntries(); track entry.kind) {
+        <nav class="hud-panel dock" aria-label="Celestial objects dock">
+          <div class="tabs" role="tablist">
             <button
               type="button"
-              class="hud-btn body-chip"
-              [class.active]="store.telemetry()?.pendingPlaceKind === entry.kind"
-              [attr.title]="entry.factCard"
-              (click)="store.armPlacement(entry.kind)"
+              role="tab"
+              class="hud-btn tab-btn"
+              [class.active]="store.activeTab() === tabEnum.StarsAndWorlds"
+              [attr.aria-selected]="store.activeTab() === tabEnum.StarsAndWorlds"
+              (click)="store.setActiveTab(tabEnum.StarsAndWorlds)"
             >
-              <span class="dot" [style.background]="entry.accentHex"></span>
-              <span class="chip-text">
-                <span class="chip-name">{{ entry.name }}</span>
-                <span class="chip-mass mono">{{ entry.massLabel }}</span>
-              </span>
-              @if (entry.shortcutKey) {
-                <span class="kbd mono">{{ entry.shortcutKey }}</span>
-              }
+              Stars &amp; Worlds
             </button>
-          }
-        </div>
-      </nav>
-    </div>
+            <button
+              type="button"
+              role="tab"
+              class="hud-btn tab-btn"
+              [class.active]="store.activeTab() === tabEnum.CompactAndRelativistic"
+              [attr.aria-selected]="store.activeTab() === tabEnum.CompactAndRelativistic"
+              (click)="store.setActiveTab(tabEnum.CompactAndRelativistic)"
+            >
+              Compact &amp; Relativistic
+            </button>
+          </div>
+
+          <div class="items">
+            @for (entry of store.tabEntries(); track entry.kind) {
+              <button
+                type="button"
+                class="hud-btn body-chip"
+                [class.active]="store.telemetry()?.pendingPlaceKind === entry.kind"
+                [attr.title]="entry.factCard"
+                (click)="store.armPlacement(entry.kind)"
+              >
+                <span class="dot" [style.background]="entry.accentHex"></span>
+                <span class="chip-text">
+                  <span class="chip-name">{{ entry.name }}</span>
+                  <span class="chip-mass mono">{{ entry.massLabel }}</span>
+                </span>
+                @if (entry.shortcutKey) {
+                  <span class="kbd mono">{{ entry.shortcutKey }}</span>
+                }
+              </button>
+            }
+          </div>
+        </nav>
+      </div>
+    }
   `,
   styles: [
     `
@@ -199,4 +201,5 @@ import { GravitationStore } from '../state/gravitation.store';
 export class CelestialDockComponent {
   protected readonly store = inject(GravitationStore);
   protected readonly tabEnum = CatalogTab;
+  protected readonly flightEnum = FlightMode;
 }

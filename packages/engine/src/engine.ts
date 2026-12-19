@@ -93,11 +93,16 @@ export class GravitationEngine {
   private lastSpaceshipTelemetry: SpaceshipTelemetry = {
     active: false,
     speedKmS: 0,
-    cruiseSpeedAuPerSec: 0.02,
+    speedAuPerSec: 0,
+    cruiseSpeedAuPerSec: 0.5,
+    yawDeg: 0,
+    pitchDeg: 0,
+    localTimeDilation: 1,
     nearestBodyName: null,
     nearestDistanceKm: null,
     collisionShieldActive: false,
     shieldedBodyName: null,
+    radarContacts: [],
   };
   private zoomTargetDistanceAu: number | null = null;
   private performanceAutoAdjusted = false;
@@ -140,7 +145,7 @@ export class GravitationEngine {
   private dragWasPaused = false;
 
   private overlays: OverlaySettings = {
-    showSpacetimeGrid: true,
+    showSpacetimeGrid: false,
     showLensing: true,
     showTrails: true,
     showVectors: false,
@@ -169,7 +174,7 @@ export class GravitationEngine {
       this.overlays = {
         ...this.overlays,
         showLensing: persisted.enableLensing,
-        showSpacetimeGrid: persisted.enableSpacetimeGrid,
+        showSpacetimeGrid: this.overlays.showSpacetimeGrid && persisted.enableSpacetimeGrid,
       };
     }
 
@@ -296,7 +301,7 @@ export class GravitationEngine {
     this.overlays = {
       ...this.overlays,
       showLensing: settings.enableLensing,
-      showSpacetimeGrid: settings.enableSpacetimeGrid,
+      showSpacetimeGrid: this.overlays.showSpacetimeGrid && settings.enableSpacetimeGrid,
     };
     this.performanceAutoAdjusted = settings.autoAdjusted;
     this.performanceGuardReason = settings.autoAdjusted ? settings.lastReason : null;
@@ -730,9 +735,13 @@ export class GravitationEngine {
           Math.max(0.01, this.camera.getState().distanceAu),
         );
         const safeRadiusAu = Math.max(physR * 2.2, visualR * 1.45, 5e-4);
+        const entry = getCatalogEntry(kind);
         obstacles.push({
           id: worldIds[i] ?? i,
-          name: getCatalogEntry(kind).name,
+          name: entry.name,
+          shortName: entry.shortName,
+          accentHex: entry.accentHex,
+          massSolar: worldBodies[base + 7] ?? 0,
           position: {
             x: worldBodies[base] ?? 0,
             y: worldBodies[base + 1] ?? 0,
