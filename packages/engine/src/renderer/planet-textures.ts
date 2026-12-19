@@ -32,7 +32,10 @@ function configureTexture(tex: Texture, anisotropy: number): Texture {
   tex.wrapS = RepeatWrapping;
   tex.wrapT = ClampToEdgeWrapping;
   tex.anisotropy = anisotropy;
-  tex.needsUpdate = true;
+  // Do NOT set tex.needsUpdate = true here: TextureLoader returns a Texture with
+  // image === null and version === 0 while the fetch is in flight, and sets
+  // texture.needsUpdate = true in its onLoad callback once texture.image is populated.
+  // Bumping version while image is null crashes WebGPURenderer's Textures.updateTexture().
   return tex;
 }
 

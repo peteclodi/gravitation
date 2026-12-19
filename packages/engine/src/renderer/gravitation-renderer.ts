@@ -187,7 +187,16 @@ export class GravitationRenderer implements RendererPort {
         budget: TIER_BUDGETS[this.profile.tier],
         reason: 'WebGPU initialization failed; fell back to fresh WebGL2 canvas.',
       };
-      await this.createRendererOnFreshCanvas(container, true);
+      const fallbackOk = await this.createRendererOnFreshCanvas(container, true);
+      if (!fallbackOk) {
+        throw new Error('Unable to initialize WebGPU or WebGL2 graphics context on this device.');
+      }
+    } else if (!initialized) {
+      throw new Error('Unable to initialize WebGPU or WebGL2 graphics context on this device.');
+    }
+
+    if (this.renderer === null) {
+      throw new Error('Unable to initialize WebGPU or WebGL2 graphics context on this device.');
     }
 
     this.starfield = createStarfield(this.profile.budget.starfieldCount, 240);
@@ -295,7 +304,8 @@ export class GravitationRenderer implements RendererPort {
       this.profile = { ...this.profile, backend: actualBackend };
 
       return true;
-    } catch {
+    } catch (err: unknown) {
+      console.warn('GravitationRenderer initialization attempt failed:', err);
       if (canvas.parentElement === container) {
         container.removeChild(canvas);
       }
