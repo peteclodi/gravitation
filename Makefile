@@ -13,7 +13,7 @@ build-desktop:
 	cargo build -p gravitation-desktop --release
 
 build-android-so:
-	cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o apps/android-native/android/app/src/main/jniLibs build --release -p gravitation-android
+	cargo ndk -P 26 -t arm64-v8a -t armeabi-v7a -t x86_64 -o apps/android-native/android/app/src/main/jniLibs build --release -p gravitation-android
 
 lint:
 	cargo clippy --workspace --all-targets -- -D warnings

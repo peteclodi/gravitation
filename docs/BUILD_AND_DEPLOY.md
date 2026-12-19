@@ -49,7 +49,7 @@ Build locally (requires JDK 21, Android SDK/NDK, and `cargo-ndk`):
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install cargo-ndk
-cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 \
+cargo ndk -P 26 -t arm64-v8a -t armeabi-v7a -t x86_64 \
   -o apps/android-native/android/app/src/main/jniLibs \
   build --release -p gravitation-android
 cd apps/android-native/android && ./gradlew assembleDebug
