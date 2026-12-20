@@ -23,6 +23,28 @@ const MAX_DISTANCE_AU = 180.0;
 const MIN_PITCH_RAD = 0.05;
 const MAX_PITCH_RAD = Math.PI * 0.495;
 
+export interface CameraClipPlanes {
+  readonly near: number;
+  readonly far: number;
+}
+
+/**
+ * Computes adaptive perspective near/far clip planes so the camera-centered
+ * skybox (180..320 AU) never clips and mobile depth precision stays clean.
+ */
+export function computeCameraClipPlanes(
+  cameraDistanceAu: number,
+  isSpaceship: boolean,
+): CameraClipPlanes {
+  if (isSpaceship) {
+    return { near: 1e-4, far: 2000 };
+  }
+  const safeDist = Math.max(MIN_DISTANCE_AU, cameraDistanceAu);
+  const near = Math.max(1e-5, Math.min(0.25, safeDist * 1e-3));
+  const far = Math.max(1000, safeDist * 20);
+  return { near, far };
+}
+
 /**
  * Unified Mouse & Multi-Touch camera controller built on browser Pointer Events.
  * - Mouse: wheel logarithmic zoom, right/middle drag orbit, Shift+right drag pan, left drag passed to placement.

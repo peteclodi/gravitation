@@ -43,6 +43,7 @@ import {
   type Vec3Data,
 } from '../domain/types.js';
 import { TIER_BUDGETS } from '../gpu/gpu-profiler.js';
+import { computeCameraClipPlanes } from './camera-controller.js';
 import { GpuParticleCompute } from './gpu-particle-compute.js';
 import {
   disposePlanetTextureSet,
@@ -102,7 +103,7 @@ export class GravitationRenderer implements RendererPort {
   private canvas: HTMLCanvasElement | null = null;
   private renderer: WebGPURenderer | null = null;
   private scene = new Scene();
-  private camera = new PerspectiveCamera(46, 16 / 9, 1e-4, 500);
+  private camera = new PerspectiveCamera(46, 16 / 9, 0.01, 1000);
   private timeUniform: FloatUniformNode = createFloatUniform(0);
 
   private sharedSphereGeo = new SphereGeometry(1, 32, 24);
@@ -234,9 +235,10 @@ export class GravitationRenderer implements RendererPort {
 
     this.nebulaBackdrop = new Mesh(new SphereGeometry(320, 32, 20), createNebulaBackdropMaterial());
     this.nebulaBackdrop.frustumCulled = false;
-    this.nebulaBackdrop.renderOrder = -10;
+    this.nebulaBackdrop.renderOrder = -100;
     this.scene.add(this.nebulaBackdrop);
     this.starfield = createStarfield(this.profile.budget.starfieldCount, 240);
+    this.starfield.renderOrder = -90;
     this.scene.add(this.starfield);
     const baseUrl = typeof document !== 'undefined' ? document.baseURI : 'http://localhost/';
     this.planetTextures = loadPlanetTextureSet(baseUrl, this.profile.tier);
@@ -826,6 +828,18 @@ export class GravitationRenderer implements RendererPort {
       this.camera.lookAt(0, 0, 0);
     }
 
+    const clip = computeCameraClipPlanes(input.cameraDistanceAu, input.spaceshipCamera !== null);
+    if (
+      Math.abs(clip.near - this.camera.near) / Math.max(1e-7, this.camera.near) > 0.02 ||
+      Math.abs(clip.far - this.camera.far) / Math.max(1, this.camera.far) > 0.02
+    ) {
+      this.camera.near = clip.near;
+      this.camera.far = clip.far;
+      this.camera.updateProjectionMatrix();
+    }
+    this.nebulaBackdrop?.position.copy(this.camera.position);
+    this.starfield?.position.copy(this.camera.position);
+
     // Sync active bodies.
     const bodyCount = Math.floor(input.bodiesBuffer.length / BODY_BUFFER_STRIDE);
     const aliveIds = new Set<number>();
@@ -1114,7 +1128,11 @@ export class GravitationRenderer implements RendererPort {
     this.spectacles = null;
     disposePlanetTextureSet(this.planetTextures);
     this.planetTextures = {};
-    this.starfield?.geometry.dispose();
+    if (this.starfield !== null) {
+      this.starfield.geometry.dispose();
+      (this.starfield.material as Material).dispose();
+      this.starfield = null;
+    }
     if (this.nebulaBackdrop !== null) {
       this.nebulaBackdrop.geometry.dispose();
       (this.nebulaBackdrop.material as Material).dispose();

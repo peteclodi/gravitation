@@ -812,7 +812,7 @@ export function createStarfield(starCount: number, radiusAu: number): Points {
     positions[i * 3 + 2] = y * sinT + z * cosT;
 
     const tint = nextRand();
-    const brightness = 0.45 + 0.55 * nextRand();
+    const brightness = (0.45 + 0.55 * nextRand()) * 0.9;
     if (tint < 0.25) {
       colors[i * 3] = 0.72 * brightness;
       colors[i * 3 + 1] = 0.86 * brightness;
@@ -836,8 +836,8 @@ export function createStarfield(starCount: number, radiusAu: number): Points {
     size: 1.6,
     sizeAttenuation: false,
     vertexColors: true,
-    transparent: true,
-    opacity: 0.9,
+    transparent: false,
+    depthTest: false,
     depthWrite: false,
   });
 
@@ -892,6 +892,7 @@ export function createHabitableZoneMaterial(): MeshBasicNodeMaterial {
 export function createNebulaBackdropMaterial(): MeshBasicNodeMaterial {
   const mat = new MeshBasicNodeMaterial();
   mat.side = BackSide;
+  mat.depthTest = false;
   mat.depthWrite = false;
 
   const dir = positionLocal;

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CameraState } from '../domain/types.js';
-import { CameraController } from './camera-controller.js';
+import { CameraController, computeCameraClipPlanes } from './camera-controller.js';
 
 type Listener = (event: unknown) => void;
 
@@ -227,5 +227,26 @@ describe('CameraController (mouse & multi-touch gestures)', () => {
     expect(invertedPitch).toBeGreaterThan(startPitch);
 
     controller.dispose();
+  });
+
+  it('computes adaptive clip planes that never clip the camera-centered skybox or lose precision', () => {
+    const cases: Array<{ distanceAu: number; isSpaceship: boolean }> = [
+      { distanceAu: 1e-4, isSpaceship: false },
+      { distanceAu: 0.0067, isSpaceship: false },
+      { distanceAu: 22, isSpaceship: false },
+      { distanceAu: 180, isSpaceship: false },
+      { distanceAu: 22, isSpaceship: true },
+    ];
+
+    for (const { distanceAu, isSpaceship } of cases) {
+      const clip = computeCameraClipPlanes(distanceAu, isSpaceship);
+      expect(clip.near).toBeGreaterThan(0);
+      expect(clip.near).toBeLessThan(180);
+      expect(clip.far).toBeGreaterThan(320);
+    }
+
+    const zoomedOut = computeCameraClipPlanes(180, false);
+    expect(zoomedOut.far).toBeGreaterThanOrEqual(3600);
+    expect(zoomedOut.far / zoomedOut.near).toBeLessThanOrEqual(25_000);
   });
 });
