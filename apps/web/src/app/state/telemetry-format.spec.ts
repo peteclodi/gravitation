@@ -10,8 +10,8 @@ import {
 } from './telemetry-format.js';
 
 describe('telemetry-format helpers', () => {
-  it('lists all 7 built-in scenarios', () => {
-    expect(SCENARIO_OPTIONS).toHaveLength(7);
+  it('lists all 8 built-in scenarios', () => {
+    expect(SCENARIO_OPTIONS).toHaveLength(8);
   });
 
   it('converts AU/day to realistic Earth orbital speed (~29.78 km/s)', () => {

@@ -29,6 +29,7 @@ pub const PARTICLE_COMPUTE_WGSL: &str = include_str!("shaders/particle_compute.w
 pub const SPACETIME_GRID_WGSL: &str = include_str!("shaders/spacetime_grid.wgsl");
 pub const LINES_WGSL: &str = include_str!("shaders/lines.wgsl");
 pub const SPECTACLE_WGSL: &str = include_str!("shaders/spectacle.wgsl");
+pub const RING_DISK_WGSL: &str = include_str!("shaders/ring_disk.wgsl");
 pub const BLOOM_WGSL: &str = include_str!("shaders/bloom.wgsl");
 pub const LENSING_TONEMAP_WGSL: &str = include_str!("shaders/lensing_tonemap.wgsl");
 
@@ -38,6 +39,23 @@ const MAX_TRAIL_POINTS: usize = 160;
 const BLOOM_MIPS: usize = 4;
 const SPECTACLE_POOL_SIZE: usize = 24;
 const MAX_SPECTACLE_INSTANCES: usize = 192;
+const MAX_RING_DISKS: usize = 16;
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct RingFrameUniforms {
+    view_proj: [[f32; 4]; 4],
+    eye_rel: [f32; 4],
+    star_pos_lum: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct RingDiskInstance {
+    center_rad: [f32; 4],
+    axis_u_ratio: [f32; 4],
+    axis_v_kind: [f32; 4],
+}
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -399,6 +417,11 @@ pub struct GravitationRenderer {
     spectacle_slots: Vec<SpectacleSlot>,
     spectacle_cursor: usize,
     spectacle_scratch: Vec<SpectacleInstance>,
+    ring_disk_uniform_buf: wgpu::Buffer,
+    ring_disk_instance_buf: wgpu::Buffer,
+    ring_disk_bg: wgpu::BindGroup,
+    ring_disk_pipeline: wgpu::RenderPipeline,
+    ring_disk_scratch: Vec<RingDiskInstance>,
     last_time_sec: f32,
 
     bloom_bgl: wgpu::BindGroupLayout,
@@ -662,7 +685,7 @@ impl GravitationRenderer {
             });
             let compute_particles_buf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("compute_particles_buf"),
-                size: (particle_capacity.min(16_384) * std::mem::size_of::<GpuParticle>()) as u64,
+                size: (particle_capacity.min(32_768) * std::mem::size_of::<GpuParticle>()) as u64,
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -851,6 +874,41 @@ impl GravitationRenderer {
             quality.msaa_samples,
         );
 
+        let ring_disk_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ring_disk_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(RING_DISK_WGSL.into()),
+        });
+        let ring_disk_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ring_disk_uniform_buf"),
+            size: std::mem::size_of::<RingFrameUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let ring_disk_instance_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ring_disk_instance_buf"),
+            size: (MAX_RING_DISKS * std::mem::size_of::<RingDiskInstance>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let ring_disk_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ring_disk_bgl"),
+            entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+        });
+        let ring_disk_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ring_disk_bg"),
+            layout: &ring_disk_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: ring_disk_uniform_buf.as_entire_binding(),
+            }],
+        });
+        let ring_disk_pipeline = create_ring_disk_pipeline(
+            device,
+            &ring_disk_shader,
+            &ring_disk_bgl,
+            quality.msaa_samples,
+        );
+
         // --- Dual-Kawase HDR Bloom ---
         let bloom_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("bloom_wgsl"),
@@ -979,6 +1037,11 @@ impl GravitationRenderer {
             spectacle_slots: vec![SpectacleSlot::default(); SPECTACLE_POOL_SIZE],
             spectacle_cursor: 0,
             spectacle_scratch: Vec::with_capacity(MAX_SPECTACLE_INSTANCES),
+            ring_disk_uniform_buf,
+            ring_disk_instance_buf,
+            ring_disk_bg,
+            ring_disk_pipeline,
+            ring_disk_scratch: Vec::with_capacity(MAX_RING_DISKS),
             last_time_sec: 0.0,
             bloom_bgl,
             bloom_down_pipeline,
@@ -1136,6 +1199,21 @@ impl GravitationRenderer {
                 device,
                 &spectacle_shader,
                 &spectacle_bgl,
+                self.quality.msaa_samples,
+            );
+
+            let ring_disk_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("ring_disk_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(RING_DISK_WGSL.into()),
+            });
+            let ring_disk_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("ring_disk_bgl"),
+                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+            });
+            self.ring_disk_pipeline = create_ring_disk_pipeline(
+                device,
+                &ring_disk_shader,
+                &ring_disk_bgl,
                 self.quality.msaa_samples,
             );
         }
@@ -1640,16 +1718,105 @@ impl GravitationRenderer {
             }
         }
 
-        // 5b. Populate Kerr Black Hole disks, relativistic jets, deep indigo coronas, and fireballs.
+        // 5b. Populate analytical Saturn & Uranus ring disks (Cassini/Encke/Uranus bands).
+        self.ring_disk_scratch.clear();
+        if self.quality.show_saturn_rings {
+            for b in bodies {
+                if self.ring_disk_scratch.len() >= MAX_RING_DISKS {
+                    break;
+                }
+                let (outer_ratio, ring_kind) = match b.kind {
+                    BodyKind::Saturn => (2.40_f32, 0.0_f32),
+                    BodyKind::Uranus => (2.10_f32, 1.0_f32),
+                    _ => continue,
+                };
+                let rel_d = b.position - origin;
+                let disp_r =
+                    compute_exhibit_radius_au(b.kind, b.radius, camera.reference_distance_au)
+                        as f32;
+                let half_ext = disp_r * outer_ratio;
+                let precession = (b.precession_rate_rad_per_day * runtime.time_days())
+                    .rem_euclid(std::f64::consts::TAU) as f32;
+                let q = glam::Quat::from_rotation_z(precession)
+                    * glam::Quat::from_rotation_x(b.axial_tilt_rad as f32);
+                let u_vec = q * GlVec3::X * half_ext;
+                let v_vec = q * GlVec3::Y * half_ext;
+                self.ring_disk_scratch.push(RingDiskInstance {
+                    center_rad: [rel_d.x as f32, rel_d.y as f32, rel_d.z as f32, disp_r],
+                    axis_u_ratio: [u_vec.x, u_vec.y, u_vec.z, outer_ratio],
+                    axis_v_kind: [v_vec.x, v_vec.y, v_vec.z, ring_kind],
+                });
+            }
+            if !self.ring_disk_scratch.is_empty() {
+                queue.write_buffer(
+                    &self.ring_disk_uniform_buf,
+                    0,
+                    bytemuck::bytes_of(&RingFrameUniforms {
+                        view_proj: view_proj_arr,
+                        eye_rel: [
+                            camera.eye_rel.x,
+                            camera.eye_rel.y,
+                            camera.eye_rel.z,
+                            sim_time_sec,
+                        ],
+                        star_pos_lum: [
+                            stars[0].pos_lum[0],
+                            stars[0].pos_lum[1],
+                            stars[0].pos_lum[2],
+                            1.0,
+                        ],
+                    }),
+                );
+                queue.write_buffer(
+                    &self.ring_disk_instance_buf,
+                    0,
+                    bytemuck::cast_slice(&self.ring_disk_scratch),
+                );
+            }
+        }
+
+        // 5c. Populate Kerr Black Hole ray-marched disks, jets, solar coronas, and fireballs.
         let dt_sec = (sim_time_sec - self.last_time_sec).clamp(0.0, 0.1);
         self.last_time_sec = sim_time_sec;
         self.spectacle_scratch.clear();
         let bh_rot = glam::Quat::from_euler(glam::EulerRot::XYZ, 0.46, 0.28, 0.0);
         let bh_u_dir = bh_rot * GlVec3::X;
-        let bh_v_dir = bh_rot * GlVec3::Y;
         let bh_jet_dir = (bh_rot * GlVec3::Z).normalize();
 
         for b in bodies {
+            // Mode 5: Volumetric solar corona & prominence loops around stars.
+            if matches!(
+                b.kind,
+                BodyKind::Sun | BodyKind::BlueGiant | BodyKind::RedDwarf
+            ) && self.spectacle_scratch.len() < MAX_SPECTACLE_INSTANCES
+            {
+                let rel_d = b.position - origin;
+                let disp_r =
+                    compute_exhibit_radius_au(b.kind, b.radius, camera.reference_distance_au)
+                        as f32;
+                let corona_half = disp_r * 3.15;
+                let tint = match b.kind {
+                    BodyKind::BlueGiant => [0.38, 0.72, 1.0, 0.85],
+                    BodyKind::RedDwarf => [1.0, 0.36, 0.18, 0.75],
+                    _ => [1.0, 0.62, 0.22, 0.90],
+                };
+                self.spectacle_scratch.push(SpectacleInstance {
+                    center_mode: [rel_d.x as f32, rel_d.y as f32, rel_d.z as f32, 5.0],
+                    axis_u_p0: [
+                        camera.right.x * corona_half,
+                        camera.right.y * corona_half,
+                        camera.right.z * corona_half,
+                        0.0,
+                    ],
+                    axis_v_p1: [
+                        camera.up.x * corona_half,
+                        camera.up.y * corona_half,
+                        camera.up.z * corona_half,
+                        0.0,
+                    ],
+                    color_boost: tint,
+                });
+            }
             if self.quality.show_habitable_zone
                 && b.luminosity_solar > 1e-4
                 && self.spectacle_scratch.len() < MAX_SPECTACLE_INSTANCES
@@ -1735,21 +1902,21 @@ impl GravitationRenderer {
                 color_boost: [1.0, 1.0, 1.0, intensity],
             });
 
-            // Mode 0: World-space tilted Kerr accretion disk.
-            let disk_half = r_scaled * 6.75;
+            // Mode 0: Camera-facing ray-marched Kerr Black Hole (warped over/under arches + Doppler).
+            let disk_half = r_scaled * 7.5;
             self.spectacle_scratch.push(SpectacleInstance {
                 center_mode: [center[0], center[1], center[2], 0.0],
                 axis_u_p0: [
-                    bh_u_dir.x * disk_half,
-                    bh_u_dir.y * disk_half,
-                    bh_u_dir.z * disk_half,
-                    0.0,
+                    camera.right.x * disk_half,
+                    camera.right.y * disk_half,
+                    camera.right.z * disk_half,
+                    disk_half,
                 ],
                 axis_v_p1: [
-                    bh_v_dir.x * disk_half,
-                    bh_v_dir.y * disk_half,
-                    bh_v_dir.z * disk_half,
-                    0.0,
+                    camera.up.x * disk_half,
+                    camera.up.y * disk_half,
+                    camera.up.z * disk_half,
+                    display_r * 1.15,
                 ],
                 color_boost: [1.0, 1.0, 1.0, intensity],
             });
@@ -1908,7 +2075,15 @@ impl GravitationRenderer {
                 }
             }
 
-            // Kerr Black Hole accretion disks, twin electric-cyan jets, coronas, & collision fireballs.
+            // Analytical translucent planetary rings (Saturn Cassini/Encke + Uranus vertical bands).
+            if !self.ring_disk_scratch.is_empty() {
+                rpass.set_pipeline(&self.ring_disk_pipeline);
+                rpass.set_bind_group(0, &self.ring_disk_bg, &[]);
+                rpass.set_vertex_buffer(0, self.ring_disk_instance_buf.slice(..));
+                rpass.draw(0..6, 0..self.ring_disk_scratch.len() as u32);
+            }
+
+            // Kerr Black Hole ray-marched disks, twin cyan jets, solar coronas, & collision fireballs.
             if !self.spectacle_scratch.is_empty() {
                 rpass.set_pipeline(&self.spectacle_pipeline);
                 rpass.set_bind_group(0, &self.spectacle_bg, &[]);
@@ -2521,6 +2696,77 @@ fn create_spectacle_pipeline(
                     },
                     alpha: wgpu::BlendComponent::OVER,
                 }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState {
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: msaa_samples,
+            ..Default::default()
+        },
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn create_ring_disk_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    bgl: &wgpu::BindGroupLayout,
+    msaa_samples: u32,
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("ring_disk_pl"),
+        bind_group_layouts: &[Some(bgl)],
+        immediate_size: 0,
+    });
+    let inst_layout = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<RingDiskInstance>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &[
+            wgpu::VertexAttribute {
+                offset: 0,
+                shader_location: 0,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 16,
+                shader_location: 1,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 32,
+                shader_location: 2,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+        ],
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("ring_disk_pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(inst_layout)],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: HDR_FORMAT,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),

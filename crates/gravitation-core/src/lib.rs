@@ -3,9 +3,11 @@
 //! Designed to run natively on desktop and compiled to WebAssembly SIMD for browsers,
 //! Chromebooks, iPads, and Android/Fire HD tablets with zero external dependencies.
 
+pub mod barnes_hut;
 pub mod body;
 pub mod config;
 pub mod diagnostics;
+pub mod ephemeris;
 pub mod forces;
 pub mod ias15;
 pub mod orbit;
@@ -15,11 +17,15 @@ pub mod simulation;
 pub mod units;
 pub mod vec3;
 
+pub use barnes_hut::BarnesHutTree;
 pub use body::{Body, BodyKind};
 pub use config::{PhysicsConfig, RelativityMode};
 pub use diagnostics::{
     compute_diagnostics, gravitational_potential_at, quadrupole_strain_components,
     SystemDiagnostics,
+};
+pub use ephemeris::{
+    build_solar_system_at_julian_date, unix_secs_to_julian_date, J2000_JD, UNIX_EPOCH_JD,
 };
 pub use forces::{compute_accelerations, ForceWorkspace};
 pub use ias15::Ias15State;

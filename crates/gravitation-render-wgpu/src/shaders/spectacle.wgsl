@@ -12,6 +12,8 @@ struct VsOut {
     @location(2) p0: f32,
     @location(3) p1: f32,
     @location(4) color_boost: vec4<f32>,
+    @location(5) world_pos: vec3<f32>,
+    @location(6) center_pos: vec3<f32>,
 };
 
 @vertex
@@ -31,7 +33,17 @@ fn vs_main(
         vec2<f32>(-1.0, 1.0),
     );
     let corner = corners[vid];
-    let world = center_mode.xyz + axis_u_p0.xyz * corner.x + axis_v_p1.xyz * corner.y;
+    var world = center_mode.xyz + axis_u_p0.xyz * corner.x + axis_v_p1.xyz * corner.y;
+
+    // For Mode 0 (ray-marched Kerr BH), shift the billboard slightly toward the camera so
+    // the front equatorial accretion disk crosses cleanly in front of the opaque shadow sphere.
+    if (center_mode.w < 0.5 && axis_v_p1.w > 0.0) {
+        let to_eye = frame.eye_rel_time.xyz - center_mode.xyz;
+        let dist = length(to_eye);
+        if (dist > axis_v_p1.w * 1.6) {
+            world += (to_eye / dist) * axis_v_p1.w;
+        }
+    }
 
     var out: VsOut;
     out.clip_pos = frame.view_proj * vec4<f32>(world, 1.0);
@@ -40,6 +52,8 @@ fn vs_main(
     out.p0 = axis_u_p0.w;
     out.p1 = axis_v_p1.w;
     out.color_boost = color_boost;
+    out.world_pos = world;
+    out.center_pos = center_mode.xyz;
     return out;
 }
 
@@ -49,41 +63,112 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let boost = in.color_boost.w;
     let p = in.local_uv;
 
-    // Mode 0: Kerr Black Hole Swirling Accretion Disk (Keplerian shear + Doppler beaming)
+    // Mode 0: Interstellar-grade Ray-Marched Kerr Black Hole (bounded 28-step geodesic warp!)
+    // Shows warped upper & lower accretion disk arches, photon ring, Doppler beaming, & shadow.
     if (in.mode < 0.5) {
-        let r = length(p);
-        if (r > 1.0 || r < 0.12) {
+        let r_quad = length(p);
+        if (r_quad > 1.0) {
             discard;
         }
-        let theta = atan2(p.y, p.x);
-        let inner = smoothstep(0.14, 0.24, r);
-        let outer = pow(clamp(1.0 - r, 0.0, 1.0), 1.35);
-        let envelope = inner * outer;
+        let disk_half = max(in.p0, 1e-4);
+        let rs = disk_half * 0.145;
+        let ro = frame.eye_rel_time.xyz - in.center_pos;
+        let rd = normalize(in.world_pos - frame.eye_rel_time.xyz);
 
-        let omega = 2.2 / pow(max(r, 0.16), 1.1);
-        let twist = 3.2 / (r + 0.18);
-        let phi = theta + twist - time * omega;
+        // Advance ray start onto bounding sphere around the black hole for fast, precise marching.
+        let r_bound = disk_half * 1.15;
+        let b_proj = dot(ro, rd);
+        let c_quad = dot(ro, ro) - r_bound * r_bound;
+        var t_start = 0.0;
+        if (c_quad > 0.0) {
+            let disc = b_proj * b_proj - c_quad;
+            if (disc < 0.0) {
+                discard;
+            }
+            t_start = max(-b_proj - sqrt(disc), 0.0);
+        }
 
-        let w1 = sin(phi * 3.0 + r * 10.0);
-        let w2 = cos(phi * 7.0 - r * 20.0);
-        let w3 = sin(phi * 11.0 + r * 28.0 - time * 2.4);
-        let filament = clamp(0.68 + (w1 * 0.45 + w2 * 0.35 + w3 * 0.28) * 0.62, 0.25, 1.35);
+        // Fixed tilted accretion disk normal (matches relativistic jet axis).
+        let disk_n = normalize(vec3<f32>(0.275, -0.44, 0.855));
+        let disk_u = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), disk_n));
+        let disk_v = normalize(cross(disk_n, disk_u));
 
-        // Relativistic Doppler beaming brightens the approaching (+u) limb.
-        let doppler = clamp(0.88 + (p.x / max(r, 0.12)) * 0.52, 0.38, 1.55);
-        let heat = clamp((1.0 - smoothstep(0.16, 0.78, r)) * 0.88 + filament * 0.38, 0.0, 1.0);
+        var pos = ro + rd * t_start;
+        var dir = rd;
+        var accum_rgb = vec3<f32>(0.0);
+        var accum_a = 0.0;
+        var hit_horizon = false;
+        let step_len = (r_bound * 2.0) / 28.0;
+        let inner_r = rs * 1.65;
+        let outer_r = disk_half * 0.96;
 
-        let c_crimson = vec3<f32>(0.56, 0.07, 0.02);
-        let c_orange = vec3<f32>(1.0, 0.35, 0.05);
-        let c_gold = vec3<f32>(1.0, 0.67, 0.18);
-        let c_white = vec3<f32>(1.0, 0.97, 0.90);
-        let base_c = mix(c_crimson, c_orange, smoothstep(0.05, 0.42, heat));
-        let mid_c = mix(base_c, c_gold, smoothstep(0.38, 0.72, heat));
-        let disk_c = mix(mid_c, c_white, smoothstep(0.72, 0.98, heat));
+        for (var i = 0; i < 28; i = i + 1) {
+            let r2 = max(dot(pos, pos), 1e-8);
+            let r = sqrt(r2);
+            if (r < rs * 1.02) {
+                hit_horizon = true;
+                break;
+            }
+            // Curved-spacetime gravitational ray deflection toward the singularity.
+            let bend = (1.5 * rs * rs) / (r2 * r);
+            dir = normalize(dir - pos * (bend * step_len * 3.8));
+            let next_pos = pos + dir * step_len;
 
-        let strength = envelope * filament * doppler * boost;
-        let alpha = clamp(strength * 1.05, 0.0, 0.96);
-        return vec4<f32>(disk_c * strength * 1.95, alpha);
+            // Check equatorial disk plane crossing for glowing plasma arches.
+            let h0 = dot(pos, disk_n);
+            let h1 = dot(next_pos, disk_n);
+            if (h0 * h1 <= 0.0) {
+                let frac = abs(h0) / max(abs(h0 - h1), 1e-6);
+                let hit_p = mix(pos, next_pos, frac);
+                let rad = length(hit_p);
+                if (rad >= inner_r && rad <= outer_r) {
+                    let norm_r = (rad - inner_r) / max(outer_r - inner_r, 1e-5);
+                    let px = dot(hit_p, disk_u);
+                    let py = dot(hit_p, disk_v);
+                    let theta = atan2(py, px);
+                    let omega = 2.4 / pow(max(norm_r + 0.14, 0.14), 1.08);
+                    let phi = theta + 4.2 / (norm_r + 0.22) - time * omega;
+
+                    let w1 = sin(phi * 3.0 + norm_r * 14.0);
+                    let w2 = cos(phi * 7.0 - norm_r * 24.0);
+                    let fil = clamp(0.68 + (w1 * 0.45 + w2 * 0.35) * 0.62, 0.22, 1.4);
+
+                    // Relativistic Doppler beaming: approaching side burns hotter & brighter.
+                    let tangent = normalize(disk_u * (-sin(theta)) + disk_v * cos(theta));
+                    let doppler = clamp(1.0 + dot(tangent, -rd) * 0.56, 0.42, 1.65);
+
+                    let env = smoothstep(0.0, 0.08, norm_r) * pow(clamp(1.0 - norm_r, 0.0, 1.0), 1.35);
+                    let heat = clamp((1.0 - norm_r) * 0.9 + fil * 0.35, 0.0, 1.0);
+                    let c_red = vec3<f32>(0.68, 0.08, 0.02);
+                    let c_org = vec3<f32>(1.0, 0.36, 0.05);
+                    let c_gld = vec3<f32>(1.0, 0.72, 0.22);
+                    let c_wht = vec3<f32>(1.0, 0.98, 0.92);
+                    var dc = mix(c_red, c_org, smoothstep(0.0, 0.38, heat));
+                    dc = mix(dc, c_gld, smoothstep(0.35, 0.70, heat));
+                    dc = mix(dc, c_wht, smoothstep(0.70, 0.98, heat));
+
+                    let emit = env * fil * doppler * boost * 1.45;
+                    accum_rgb += dc * emit * (1.0 - accum_a * 0.62);
+                    accum_a = clamp(accum_a + env * fil * 0.95, 0.0, 0.98);
+                }
+            }
+
+            // Razor-sharp photon-ring graze accumulation near 1.5 r_s.
+            let ring_graze = exp(-pow((r - rs * 1.48) / (rs * 0.19), 2.0));
+            accum_rgb += vec3<f32>(1.35, 0.90, 0.48) * ring_graze * 0.12 * boost * (1.0 - accum_a * 0.3);
+
+            pos = next_pos;
+        }
+
+        // Pitch-black shadow fill if ray falls inside the event horizon.
+        if (hit_horizon) {
+            accum_a = max(accum_a, 0.98);
+        }
+        let quad_fade = 1.0 - smoothstep(0.84, 1.0, r_quad);
+        if (accum_a * quad_fade < 0.01) {
+            discard;
+        }
+        return vec4<f32>(accum_rgb * quad_fade, accum_a * quad_fade);
     }
 
     // Mode 1: Twin Electric-Cyan Relativistic Polar Jets (p.x = across width, p.y = along axis [-1, 1])
@@ -120,6 +205,25 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let c_indigo = vec3<f32>(0.05, 0.16, 0.66) * outer_indigo;
         let out_c = (c_ring + c_blue + c_indigo) * boost * 1.35;
         let alpha = clamp((ring + inner_blue + outer_indigo) * boost, 0.0, 0.95);
+        return vec4<f32>(out_c, alpha);
+    }
+
+    // Mode 5: Volumetric Solar Corona & Prominence Loops halo around stars
+    if (in.mode >= 4.5) {
+        let r = length(p);
+        if (r > 1.0 || r < 0.24) {
+            discard;
+        }
+        let ang = atan2(p.y, p.x);
+        let streamers = 0.72
+            + 0.28 * sin(ang * 8.0 + time * 0.24)
+            + 0.18 * cos(ang * 13.0 - time * 0.36);
+        let inner = smoothstep(0.24, 0.34, r);
+        let falloff = pow(clamp(1.0 - (r - 0.30) / 0.70, 0.0, 1.0), 2.8);
+        let prom = pow(clamp(1.0 - abs(r - 0.35) * 14.0, 0.0, 1.0), 2.0)
+            * smoothstep(0.35, 0.9, sin(ang * 5.0 + time * 0.42));
+        let out_c = in.color_boost.rgb * (inner * falloff * streamers * 0.72 + prom * 0.95) * boost;
+        let alpha = clamp(inner * falloff * 0.45 + prom * 0.42, 0.0, 0.72);
         return vec4<f32>(out_c, alpha);
     }
 

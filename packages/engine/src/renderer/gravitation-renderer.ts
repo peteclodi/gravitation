@@ -61,6 +61,7 @@ import {
   createLensHaloMaterial,
   createMagnetarBeamMaterial,
   createNebulaBackdropMaterial,
+  createPlanetaryRingMaterial,
   createPulsarBeamMaterial,
   createSpacetimeFabricMaterial,
   createStarfield,
@@ -83,6 +84,7 @@ interface BodyVisual {
   readonly bhRig: Group | null;
   readonly bhIntensityUniform: FloatUniformNode | null;
   readonly habitableRing: Mesh | null;
+  readonly planetaryRing: Mesh | null;
   readonly starLight: PointLight | null;
   readonly trailLine: Line;
   readonly trailRingPositions: Float32Array;
@@ -115,6 +117,8 @@ export class GravitationRenderer implements RendererPort {
   private sharedDiskGeo = new PlaneGeometry(1, 1);
   private sharedJetGeo = new CylinderGeometry(0.08, 0.22, 1.0, 16, 1, true);
   private sharedSelectionGeo = new RingGeometry(1.18, 1.32, 48);
+  private sharedSaturnRingGeo = new RingGeometry(1.16, 2.4, 96);
+  private sharedUranusRingGeo = new RingGeometry(1.54, 2.08, 96);
   private selectionRing: Mesh;
 
   private starfield: Points | null = null;
@@ -564,6 +568,15 @@ export class GravitationRenderer implements RendererPort {
       group.add(bhRig);
     }
 
+    let planetaryRing: Mesh | null = null;
+    if (kind === BodyKind.Saturn || kind === BodyKind.Uranus) {
+      const ringGeo =
+        kind === BodyKind.Saturn ? this.sharedSaturnRingGeo : this.sharedUranusRingGeo;
+      planetaryRing = new Mesh(ringGeo, createPlanetaryRingMaterial(kind));
+      planetaryRing.renderOrder = 2;
+      group.add(planetaryRing);
+    }
+
     let habitableRing: Mesh | null = null;
     let starLight: PointLight | null = null;
     if (kind === BodyKind.BlueGiant || kind === BodyKind.Sun || kind === BodyKind.RedDwarf) {
@@ -612,6 +625,7 @@ export class GravitationRenderer implements RendererPort {
       bhRig,
       bhIntensityUniform,
       habitableRing,
+      planetaryRing,
       starLight,
       trailLine,
       trailRingPositions,
@@ -636,6 +650,9 @@ export class GravitationRenderer implements RendererPort {
     }
     if (visual.habitableRing !== null) {
       (visual.habitableRing.material as Material).dispose();
+    }
+    if (visual.planetaryRing !== null) {
+      (visual.planetaryRing.material as Material).dispose();
     }
     const extraMaterials = new Set<Material>();
     for (const rig of [visual.pulsarRig, visual.bhRig]) {
@@ -906,6 +923,10 @@ export class GravitationRenderer implements RendererPort {
       this.qTilt.setFromAxisAngle(this.axisX, entry.axialTiltRad);
       this.qSpin.setFromAxisAngle(this.axisZ, visual.visualSpinRad);
       visual.sphere.quaternion.copy(this.qPrecess).multiply(this.qTilt).multiply(this.qSpin);
+      if (visual.planetaryRing !== null) {
+        visual.planetaryRing.scale.setScalar(displayR);
+        visual.planetaryRing.quaternion.copy(this.qPrecess).multiply(this.qTilt);
+      }
       visual.tempUniform.value = tempK;
       visual.properTimeRateUniform.value = properTimeRate;
       visual.lensingBoostUniform.value = lensingBoost;
@@ -1145,6 +1166,8 @@ export class GravitationRenderer implements RendererPort {
     this.sharedDiskGeo.dispose();
     this.sharedJetGeo.dispose();
     this.sharedSelectionGeo.dispose();
+    this.sharedSaturnRingGeo.dispose();
+    this.sharedUranusRingGeo.dispose();
     this.previewGeometry.dispose();
     this.previewMaterial.dispose();
     this.ghostMaterial.dispose();

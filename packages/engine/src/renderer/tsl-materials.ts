@@ -7,7 +7,9 @@ import {
   cos,
   div,
   dot,
+  exp,
   float,
+  length,
   max,
   mix,
   mul,
@@ -33,6 +35,7 @@ import {
   DoubleSide,
   MeshBasicNodeMaterial,
   MeshStandardNodeMaterial,
+  NormalBlending,
   Points,
   PointsMaterial,
   type Material,
@@ -126,16 +129,30 @@ export function createBodyMaterial(
       const photosphere = mix(spotColor, mix(baseColor, hotColor, gran), spotMask);
       if (kind === BodyKind.Sun && textures?.sun !== undefined) {
         const texUv = uv();
-        const shiftedUv = vec2(add(texUv.x, mul(timeUniform, float(0.004))), texUv.y);
+        const shiftedUv = vec2(add(texUv.x, mul(timeUniform, float(0.0028))), texUv.y);
         const sunTex = texture(textures.sun, shiftedUv).rgb;
+        const texLum = dot(sunTex, vec3(0.299, 0.587, 0.114));
+        const heat = clamp(
+          add(
+            mul(texLum, float(0.55)),
+            sub(mul(gran, float(0.62)), mul(sub(float(1.0), spotMask), float(0.35))),
+          ),
+          float(0.05),
+          float(1.0),
+        );
+        const sunRamp = mix(
+          mix(rgb('#781203'), rgb('#e8560a'), smoothstep(float(0.05), float(0.48), heat)),
+          mix(rgb('#ffaa2b'), rgb('#ffdf8a'), smoothstep(float(0.68), float(0.98), heat)),
+          smoothstep(float(0.38), float(0.76), heat),
+        );
         mat.colorNode = add(
-          mul(sunTex, add(float(0.45), mul(limbDark, float(0.85)))),
-          mul(rimColor, mul(fresnel, float(1.45))),
+          mul(sunRamp, add(float(0.38), mul(limbDark, float(0.66)))),
+          mul(rgb('#d93c08'), mul(fresnel, float(0.92))),
         );
       } else {
         mat.colorNode = add(
-          mul(photosphere, add(float(0.32), mul(limbDark, float(0.88)))),
-          mul(rimColor, mul(fresnel, float(1.65))),
+          mul(photosphere, add(float(0.32), mul(limbDark, float(0.84)))),
+          mul(rimColor, mul(fresnel, float(1.45))),
         );
       }
       return mat;
@@ -170,6 +187,11 @@ export function createBodyMaterial(
 
       if (textures?.earth !== undefined) {
         const earthRgb = texture(textures.earth, uv()).rgb;
+        const oceanMask = smoothstep(
+          float(0.02),
+          float(0.14),
+          sub(earthRgb.b, max(mul(earthRgb.r, float(1.08)), mul(earthRgb.g, float(0.92)))),
+        );
         const baseClimate = mix(
           mix(earthRgb, rgb('#dceeff'), mul(freezeFactor, float(0.84))),
           rgb('#2a1410'),
@@ -184,12 +206,22 @@ export function createBodyMaterial(
             rgb('#f7fbff'),
             mul(cloudAmt, mul(sub(float(1.0), boilFactor), float(0.78))),
           );
+          mat.roughnessNode = clamp(
+            mix(float(0.82), float(0.24), mul(oceanMask, sub(float(1.0), cloudAmt))),
+            float(0.2),
+            float(0.95),
+          );
         } else {
           mat.colorNode = baseClimate;
+          mat.roughnessNode = mix(float(0.82), float(0.24), oceanMask);
         }
         const atmoColor = mix(rgb('#4ca8ff'), rgb('#a8e8ff'), freezeFactor);
+        const terminatorGlow = mul(rgb('#ff6a28'), mul(pow(fresnel, float(1.6)), float(0.26)));
         mat.emissiveNode = add(
-          mul(atmoColor, mul(fresnel, mul(sub(float(1.0), boilFactor), float(1.15)))),
+          mul(
+            add(atmoColor, terminatorGlow),
+            mul(fresnel, mul(sub(float(1.0), boilFactor), float(1.18))),
+          ),
           add(lavaEmit, mul(rgb('#ff4d12'), mul(boilFactor, float(0.32)))),
         );
         return mat;
@@ -457,6 +489,95 @@ export function createBodyMaterial(
       return mat;
     }
 
+    case BodyKind.Io: {
+      const mat = new MeshStandardNodeMaterial();
+      mat.roughness = 0.88;
+      mat.metalness = 0.0;
+      const n1 = add(
+        float(0.5),
+        mul(sin(add(mul(p.x, float(6.5)), mul(p.y, float(5.2)))), float(0.35)),
+      );
+      const n2 = add(
+        float(0.5),
+        mul(cos(add(mul(p.z, float(9.5)), mul(p.x, float(8.2)))), float(0.35)),
+      );
+      const sulfur = mix(rgb('#c7a829'), rgb('#f5e056'), n1);
+      const caldera = smoothstep(float(0.74), float(0.88), mul(n1, n2));
+      mat.colorNode = mix(
+        mix(sulfur, rgb('#bd5c1f'), smoothstep(float(0.55), float(0.82), n2)),
+        rgb('#1a120d'),
+        caldera,
+      );
+      mat.emissiveNode = mul(rgb('#ff550d'), mul(caldera, float(0.65)));
+      return mat;
+    }
+
+    case BodyKind.Europa: {
+      const mat = new MeshStandardNodeMaterial();
+      mat.roughness = 0.36;
+      mat.metalness = 0.05;
+      const lineA = abs(sin(add(mul(p.x, float(18.0)), mul(p.y, float(9.0)))));
+      const lineB = abs(cos(add(mul(p.z, float(16.0)), mul(p.x, float(-11.0)))));
+      const crack = clamp(
+        add(smoothstep(float(0.14), float(0.0), lineA), smoothstep(float(0.12), float(0.0), lineB)),
+        float(0.0),
+        float(0.8),
+      );
+      mat.colorNode = mix(rgb('#e8e3da'), rgb('#8a5738'), mul(crack, float(0.62)));
+      return mat;
+    }
+
+    case BodyKind.Ganymede: {
+      const mat = new MeshStandardNodeMaterial();
+      mat.roughness = 0.78;
+      mat.metalness = 0.0;
+      const regio = smoothstep(
+        float(-0.15),
+        float(0.32),
+        add(sin(mul(p.x, float(5.2))), cos(mul(p.z, float(4.6)))),
+      );
+      const grooves = add(
+        float(0.5),
+        mul(sin(add(mul(p.y, float(19.0)), mul(p.x, float(7.0)))), float(0.28)),
+      );
+      mat.colorNode = mix(rgb('#52473d'), mix(rgb('#9e968a'), rgb('#ccc2b3'), grooves), regio);
+      return mat;
+    }
+
+    case BodyKind.Callisto: {
+      const mat = new MeshStandardNodeMaterial();
+      mat.roughness = 0.92;
+      mat.metalness = 0.0;
+      const baseN = add(
+        float(0.5),
+        mul(sin(add(mul(p.x, float(6.0)), mul(p.z, float(5.0)))), float(0.3)),
+      );
+      const rays = smoothstep(
+        float(0.76),
+        float(0.92),
+        abs(sin(add(mul(p.x, float(22.0)), mul(p.y, float(18.0))))),
+      );
+      mat.colorNode = mix(
+        mix(rgb('#38332e'), rgb('#61574d'), baseN),
+        rgb('#d1ccc2'),
+        mul(rays, float(0.72)),
+      );
+      return mat;
+    }
+
+    case BodyKind.Titan: {
+      const mat = new MeshStandardNodeMaterial();
+      mat.roughness = 0.76;
+      mat.metalness = 0.02;
+      const haze = add(
+        float(0.5),
+        mul(sin(add(mul(p.z, float(8.0)), mul(p.x, float(2.5)))), float(0.22)),
+      );
+      mat.colorNode = mix(rgb('#c28033'), rgb('#e6ad57'), haze);
+      mat.emissiveNode = mul(rgb('#f59e38'), mul(fresnel, float(0.78)));
+      return mat;
+    }
+
     case BodyKind.Custom: {
       const mat = new MeshStandardNodeMaterial();
       mat.colorNode = rgb('#d0d8ff');
@@ -639,17 +760,18 @@ export function createBlackHoleDiskMaterial(
     float(1.35),
   );
 
-  // Relativistic Doppler beaming brightens the approaching (+x) limb.
+  // Relativistic Doppler beaming brightens the approaching (+x) limb + lensing arch boost.
   const doppler = clamp(
-    add(float(0.88), mul(div(centered.x, max(r, float(0.12))), float(0.52))),
-    float(0.38),
-    float(1.55),
+    add(float(0.92), mul(div(centered.x, max(r, float(0.12))), float(0.62))),
+    float(0.36),
+    float(1.75),
   );
+  const photonArch = mul(exp(mul(pow(sub(r, float(0.22)), float(2.0)), float(-48.0))), float(0.85));
 
   const heat = clamp(
     add(
-      mul(sub(float(1.0), smoothstep(float(0.16), float(0.78), r)), float(0.88)),
-      mul(filament, float(0.38)),
+      mul(sub(float(1.0), smoothstep(float(0.16), float(0.78), r)), float(0.92)),
+      add(mul(filament, float(0.38)), photonArch),
     ),
     float(0.0),
     float(1.0),
@@ -662,9 +784,93 @@ export function createBlackHoleDiskMaterial(
   const midGold = mix(outerCrimson, rgb('#ffab2e'), smoothstep(float(0.38), float(0.72), heat));
   const diskColor = mix(midGold, rgb('#fff8e6'), smoothstep(float(0.72), float(0.98), heat));
 
-  const brightness = mul(mul(envelope, filament), mul(doppler, intensityUniform));
-  mat.colorNode = mul(diskColor, mul(brightness, float(1.75)));
-  mat.opacityNode = clamp(mul(brightness, float(1.05)), float(0.0), float(0.96));
+  const brightness = mul(
+    add(mul(envelope, filament), mul(photonArch, float(0.55))),
+    mul(doppler, intensityUniform),
+  );
+  mat.colorNode = mul(diskColor, mul(brightness, float(1.85)));
+  mat.opacityNode = clamp(mul(brightness, float(1.08)), float(0.0), float(0.96));
+  return mat;
+}
+
+/**
+ * Analytical translucent planetary ring sheet material for Saturn (Cassini/Encke/F ringlets)
+ * and Uranus (narrow slate-cyan alpha..epsilon bands).
+ * Mesh uses RingGeometry(innerRatio, outerRatio, 96) with UV derived from local XY position.
+ */
+export function createPlanetaryRingMaterial(
+  kind: BodyKind.Saturn | BodyKind.Uranus,
+): MeshBasicNodeMaterial {
+  const mat = new MeshBasicNodeMaterial();
+  mat.transparent = true;
+  mat.depthWrite = false;
+  mat.blending = NormalBlending;
+  mat.side = DoubleSide;
+
+  const r = length(positionLocal.xy);
+
+  if (kind === BodyKind.Saturn) {
+    const fineA = add(float(0.5), mul(sin(mul(r, float(210.0))), float(0.5)));
+    const fineB = add(float(0.5), mul(sin(add(mul(r, float(490.0)), float(1.4))), float(0.5)));
+    const ringlets = clamp(
+      add(float(0.64), add(mul(fineA, float(0.24)), mul(fineB, float(0.12)))),
+      float(0.4),
+      float(1.0),
+    );
+
+    const cBand = mul(
+      smoothstep(float(1.22), float(1.28), r),
+      sub(float(1.0), smoothstep(float(1.49), float(1.53), r)),
+    );
+    const bBand = mul(
+      smoothstep(float(1.52), float(1.55), r),
+      sub(float(1.0), smoothstep(float(1.925), float(1.942), r)),
+    );
+    const aBand = mul(
+      smoothstep(float(2.058), float(2.075), r),
+      sub(float(1.0), smoothstep(float(2.3), float(2.315), r)),
+    );
+    const enckeGap = mul(
+      smoothstep(float(2.218), float(2.225), r),
+      sub(float(1.0), smoothstep(float(2.25), float(2.258), r)),
+    );
+    const fRing = mul(exp(mul(pow(sub(r, float(2.35)), float(2.0)), float(-15000.0))), float(0.28));
+
+    const aMasked = mul(aBand, sub(float(1.0), enckeGap));
+    const alpha = clamp(
+      add(
+        add(mul(cBand, mul(ringlets, float(0.2))), mul(bBand, mul(ringlets, float(0.9)))),
+        add(mul(aMasked, mul(ringlets, float(0.62))), fRing),
+      ),
+      float(0.0),
+      float(0.94),
+    );
+    const colC = rgb('#948a7a');
+    const colB = mix(rgb('#bfa37a'), rgb('#f5ead0'), ringlets);
+    const colA = mix(rgb('#a8a092'), rgb('#dad2c0'), ringlets);
+    const col = mix(
+      mix(colC, colB, smoothstep(float(1.48), float(1.55), r)),
+      colA,
+      smoothstep(float(1.98), float(2.07), r),
+    );
+    mat.colorNode = col;
+    mat.opacityNode = alpha;
+  } else {
+    const b1 = mul(exp(mul(pow(sub(r, float(1.62)), float(2.0)), float(-8000.0))), float(0.32));
+    const b2 = mul(exp(mul(pow(sub(r, float(1.75)), float(2.0)), float(-9000.0))), float(0.26));
+    const b3 = mul(exp(mul(pow(sub(r, float(1.88)), float(2.0)), float(-8000.0))), float(0.34));
+    const eps = mul(exp(mul(pow(sub(r, float(1.98)), float(2.0)), float(-2200.0))), float(0.62));
+    const veil = mul(
+      mul(
+        smoothstep(float(1.55), float(1.62), r),
+        sub(float(1.0), smoothstep(float(1.98), float(2.06), r)),
+      ),
+      float(0.05),
+    );
+    const alpha = clamp(add(add(b1, b2), add(b3, add(eps, veil))), float(0.0), float(0.76));
+    mat.colorNode = mix(rgb('#6b8fa3'), rgb('#b3e0f5'), smoothstep(float(0.15), float(0.6), alpha));
+    mat.opacityNode = alpha;
+  }
   return mat;
 }
 

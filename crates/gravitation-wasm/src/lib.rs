@@ -36,6 +36,10 @@ impl WasmSimulation {
             .load_scenario(decode_scenario_kind(scenario_code));
     }
 
+    pub fn load_solar_system_at_jd(&mut self, jd_utc: f64) {
+        self.inner.load_solar_system_at_julian_date(jd_utc);
+    }
+
     pub fn set_max_particles(&mut self, max_particles: usize) {
         self.inner.set_max_particles(max_particles);
     }
@@ -287,10 +291,10 @@ mod tests {
     #[test]
     fn wasm_abi_buffer_lengths_and_saturn_rings_parity() {
         let mut ws = WasmSimulation::new(1); // OurSolarSystem
-        assert_eq!(ws.body_count(), 10);
+        assert_eq!(ws.body_count(), 15);
         assert_eq!(ws.particle_count(), 2_820);
-        assert_eq!(ws.render_buffer_len(), 10 * BODY_STRIDE);
-        assert_eq!(ws.body_ids_len(), 10);
+        assert_eq!(ws.render_buffer_len(), 15 * BODY_STRIDE);
+        assert_eq!(ws.body_ids_len(), 15);
         assert_eq!(ws.particles_buffer_len(), 2_820 * PARTICLE_STRIDE);
         assert_ne!(ws.render_buffer_ptr(), 0);
         assert_ne!(ws.diagnostics_ptr(), 0);

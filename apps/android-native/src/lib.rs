@@ -47,6 +47,8 @@ mod tests {
     const APP_GRADLE: &str = include_str!("../android/app/build.gradle");
     const MAIN_ACTIVITY_JAVA: &str =
         include_str!("../android/app/src/main/java/app/gravitation/mobile/MainActivity.java");
+    const APK_PROVIDER_JAVA: &str =
+        include_str!("../android/app/src/main/java/app/gravitation/mobile/ApkUpdateProvider.java");
 
     #[test]
     fn settings_path_resolves_inside_internal_data_dir() {
@@ -74,8 +76,17 @@ mod tests {
         for abi in SUPPORTED_ANDROID_ABIS {
             assert!(APP_GRADLE.contains(abi), "missing ABI filter: {abi}");
         }
-        // Guarantee zero Capacitor / Cordova / WebView wrapper dependencies.
-        for haystack in [MANIFEST_XML, APP_GRADLE, MAIN_ACTIVITY_JAVA] {
+        assert!(MANIFEST_XML.contains("android.permission.INTERNET"));
+        assert!(MANIFEST_XML.contains("android.permission.REQUEST_INSTALL_PACKAGES"));
+        assert!(MANIFEST_XML.contains("app.gravitation.mobile.ApkUpdateProvider"));
+        assert!(APK_PROVIDER_JAVA.contains("gravitation-update.apk"));
+        // Guarantee zero Capacitor / Cordova / WebView / AndroidX wrapper dependencies.
+        for haystack in [
+            MANIFEST_XML,
+            APP_GRADLE,
+            MAIN_ACTIVITY_JAVA,
+            APK_PROVIDER_JAVA,
+        ] {
             let lower = haystack.to_ascii_lowercase();
             assert!(
                 !lower.contains("capacitor"),
@@ -83,6 +94,7 @@ mod tests {
             );
             assert!(!lower.contains("cordova"), "unexpected cordova reference");
             assert!(!lower.contains("webkit"), "unexpected webkit reference");
+            assert!(!lower.contains("androidx"), "unexpected androidx reference");
         }
     }
 }

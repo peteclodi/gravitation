@@ -1,8 +1,10 @@
 use crate::units::{
-    km_to_au, schwarzschild_radius_au, C_AU_PER_DAY, DAY_SECONDS, EARTH_MASS_SOLAR,
-    EARTH_RADIUS_AU, JUPITER_MASS_SOLAR, JUPITER_RADIUS_AU, MARS_MASS_SOLAR, MARS_RADIUS_AU,
-    MERCURY_MASS_SOLAR, MERCURY_RADIUS_AU, MOON_MASS_SOLAR, MOON_RADIUS_AU, NEPTUNE_MASS_SOLAR,
-    NEPTUNE_RADIUS_AU, SATURN_MASS_SOLAR, SATURN_RADIUS_AU, SOLAR_RADIUS_AU, URANUS_MASS_SOLAR,
+    km_to_au, schwarzschild_radius_au, CALLISTO_MASS_SOLAR, CALLISTO_RADIUS_AU, C_AU_PER_DAY,
+    DAY_SECONDS, EARTH_MASS_SOLAR, EARTH_RADIUS_AU, EUROPA_MASS_SOLAR, EUROPA_RADIUS_AU,
+    GANYMEDE_MASS_SOLAR, GANYMEDE_RADIUS_AU, IO_MASS_SOLAR, IO_RADIUS_AU, JUPITER_MASS_SOLAR,
+    JUPITER_RADIUS_AU, MARS_MASS_SOLAR, MARS_RADIUS_AU, MERCURY_MASS_SOLAR, MERCURY_RADIUS_AU,
+    MOON_MASS_SOLAR, MOON_RADIUS_AU, NEPTUNE_MASS_SOLAR, NEPTUNE_RADIUS_AU, SATURN_MASS_SOLAR,
+    SATURN_RADIUS_AU, SOLAR_RADIUS_AU, TITAN_MASS_SOLAR, TITAN_RADIUS_AU, URANUS_MASS_SOLAR,
     URANUS_RADIUS_AU, VENUS_MASS_SOLAR, VENUS_RADIUS_AU,
 };
 use crate::vec3::Vec3;
@@ -29,6 +31,11 @@ pub enum BodyKind {
     Mars,
     Uranus,
     Neptune,
+    Io,
+    Europa,
+    Ganymede,
+    Callisto,
+    Titan,
 }
 
 impl BodyKind {
@@ -53,6 +60,11 @@ impl BodyKind {
             Self::Mars => "Mars",
             Self::Uranus => "Uranus",
             Self::Neptune => "Neptune",
+            Self::Io => "Io",
+            Self::Europa => "Europa",
+            Self::Ganymede => "Ganymede",
+            Self::Callisto => "Callisto",
+            Self::Titan => "Titan",
         }
     }
 
@@ -306,6 +318,56 @@ impl Body {
                 body.axial_tilt_rad = 0.494_277; // 28.32 deg
                 body.precession_rate_rad_per_day = -std::f64::consts::TAU / (2_400_000.0 * 365.25);
                 body.is_fluid = true;
+            }
+            BodyKind::Io => {
+                body.mass = IO_MASS_SOLAR;
+                body.radius = IO_RADIUS_AU;
+                body.effective_temp_k = 110.0;
+                body.albedo = 0.63;
+                body.greenhouse_factor = 1.0;
+                body.spin_period_days = 1.769_138;
+                body.axial_tilt_rad = 0.000_87; // ~0.05 deg (tidally locked)
+                body.is_fluid = false;
+            }
+            BodyKind::Europa => {
+                body.mass = EUROPA_MASS_SOLAR;
+                body.radius = EUROPA_RADIUS_AU;
+                body.effective_temp_k = 102.0;
+                body.albedo = 0.67;
+                body.greenhouse_factor = 1.0;
+                body.spin_period_days = 3.551_181;
+                body.axial_tilt_rad = 0.001_75; // ~0.1 deg (tidally locked)
+                body.is_fluid = false;
+            }
+            BodyKind::Ganymede => {
+                body.mass = GANYMEDE_MASS_SOLAR;
+                body.radius = GANYMEDE_RADIUS_AU;
+                body.effective_temp_k = 110.0;
+                body.albedo = 0.43;
+                body.greenhouse_factor = 1.0;
+                body.spin_period_days = 7.154_553;
+                body.axial_tilt_rad = 0.003_49; // ~0.2 deg
+                body.is_fluid = false;
+            }
+            BodyKind::Callisto => {
+                body.mass = CALLISTO_MASS_SOLAR;
+                body.radius = CALLISTO_RADIUS_AU;
+                body.effective_temp_k = 134.0;
+                body.albedo = 0.22;
+                body.greenhouse_factor = 1.0;
+                body.spin_period_days = 16.689_018;
+                body.axial_tilt_rad = 0.003_49; // ~0.2 deg
+                body.is_fluid = false;
+            }
+            BodyKind::Titan => {
+                body.mass = TITAN_MASS_SOLAR;
+                body.radius = TITAN_RADIUS_AU;
+                body.effective_temp_k = 94.0;
+                body.albedo = 0.22;
+                body.greenhouse_factor = 1.18;
+                body.spin_period_days = 15.945;
+                body.axial_tilt_rad = 0.005_24; // ~0.3 deg relative to Saturn equator
+                body.is_fluid = false;
             }
         }
 

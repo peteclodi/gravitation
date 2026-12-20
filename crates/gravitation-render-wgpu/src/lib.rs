@@ -14,7 +14,7 @@ pub use mesh::{
 pub use renderer::{
     supported_msaa_samples, supports_hdr_render_and_filter, GravitationRenderer, BLOOM_WGSL,
     BODY_PBR_WGSL, LENSING_TONEMAP_WGSL, LINES_WGSL, PARTICLES_WGSL, PARTICLE_COMPUTE_WGSL,
-    SKYBOX_WGSL, SPACETIME_GRID_WGSL, SPECTACLE_WGSL,
+    RING_DISK_WGSL, SKYBOX_WGSL, SPACETIME_GRID_WGSL, SPECTACLE_WGSL,
 };
 pub use textures::{
     decode_all_atlas_layers, generate_mipmaps_rgba8, MipLevel, PlanetTextureAtlas, PlanetTextureId,
@@ -44,6 +44,7 @@ mod tests {
             ("spacetime_grid.wgsl", SPACETIME_GRID_WGSL),
             ("lines.wgsl", LINES_WGSL),
             ("spectacle.wgsl", SPECTACLE_WGSL),
+            ("ring_disk.wgsl", RING_DISK_WGSL),
             ("bloom.wgsl", BLOOM_WGSL),
             ("lensing_tonemap.wgsl", LENSING_TONEMAP_WGSL),
         ];

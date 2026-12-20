@@ -36,7 +36,10 @@ impl Simulation {
     }
 
     pub fn from_scenario(kind: ScenarioKind, config: PhysicsConfig) -> Self {
-        let bodies = build_scenario(kind);
+        Self::from_bodies(build_scenario(kind), config)
+    }
+
+    pub fn from_bodies(bodies: Vec<Body>, config: PhysicsConfig) -> Self {
         let max_id = bodies.iter().map(|b| b.id).max().unwrap_or(0);
         let mut sim = Self {
             bodies,

@@ -5,9 +5,9 @@
 
 use gravitation_core::units::{G, SATURN_RADIUS_AU};
 use gravitation_core::{
-    compute_auto_orbit_velocity, gravitational_potential_at, quadrupole_strain_components, Body,
-    BodyKind, OrbitClassification, PhysicsConfig, RelativityMode, ScenarioKind, SimEvent,
-    Simulation, Vec3,
+    build_solar_system_at_julian_date, compute_auto_orbit_velocity, gravitational_potential_at,
+    quadrupole_strain_components, Body, BodyKind, OrbitClassification, PhysicsConfig,
+    RelativityMode, ScenarioKind, SimEvent, Simulation, Vec3,
 };
 
 use crate::catalog::build_spaceship_obstacles;
@@ -184,6 +184,21 @@ impl SimRuntime {
         self.sync_render_buffers(Vec3::ZERO);
     }
 
+    /// Rebuild `OurSolarSystem` at a specific Julian Date using NASA JPL Standish (1992) ephemeris.
+    pub fn load_solar_system_at_julian_date(&mut self, jd_utc: f64) {
+        let bodies = build_solar_system_at_julian_date(jd_utc);
+        self.sim = Simulation::from_bodies(bodies, self.sim.config().clone());
+        self.events_f64.clear();
+        self.recent_events.clear();
+        self.particles.clear();
+        self.gw_history.clear();
+        self.gw_ringdown_amp = 0.0;
+        self.gw_ringdown_time = 0.0;
+        self.record_gw_sample();
+        self.spawn_scenario_decorations(ScenarioKind::OurSolarSystem);
+        self.sync_render_buffers(Vec3::ZERO);
+    }
+
     fn spawn_scenario_decorations(&mut self, kind: ScenarioKind) {
         if kind == ScenarioKind::OurSolarSystem {
             let saturn = self
@@ -221,6 +236,40 @@ impl SimRuntime {
                     URANUS_AXIAL_TILT_RAD,
                     420,
                     0x000A_9777,
+                );
+            }
+        } else if kind == ScenarioKind::CollidingGalaxies {
+            let cores: Vec<(Vec3, Vec3, f64)> = self
+                .sim
+                .bodies()
+                .iter()
+                .take(2)
+                .map(|b| (b.position, b.velocity, b.mass))
+                .collect();
+            if cores.len() == 2 {
+                // Ensure room for dense colliding spiral disks up to particle budget (capped 30k).
+                let per_galaxy = (self.particles.max_particles() / 2).clamp(1_500, 15_000);
+                self.particles.spawn_spiral_galaxy(
+                    cores[0].0,
+                    cores[0].1,
+                    cores[0].2,
+                    9.5,
+                    0.38,
+                    0.18,
+                    per_galaxy,
+                    0.0,
+                    0x6A1A_0001,
+                );
+                self.particles.spawn_spiral_galaxy(
+                    cores[1].0,
+                    cores[1].1,
+                    cores[1].2,
+                    7.8,
+                    -0.52,
+                    0.42,
+                    per_galaxy,
+                    0.55,
+                    0x6A1A_0002,
                 );
             }
         }

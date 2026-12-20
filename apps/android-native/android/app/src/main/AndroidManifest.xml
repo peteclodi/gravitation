@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- Vulkan 1.1 optional (preferred on Fire HD 10 Mali-G52 & Intel Chromebook ARCVM), GLES 3.2 fallback -->
     <uses-feature
         android:name="android.hardware.vulkan.version"
@@ -39,5 +42,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <provider
+            android:name="app.gravitation.mobile.ApkUpdateProvider"
+            android:authorities="app.gravitation.mobile.apkprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

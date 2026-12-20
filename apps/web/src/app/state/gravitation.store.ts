@@ -543,6 +543,10 @@ export class GravitationStore {
     this.engine?.recenterOnCenterOfMass();
   }
 
+  public syncLiveSolarSystemDate(): void {
+    this.engine?.syncLiveSolarSystemDate();
+  }
+
   public setSpacePanActive(active: boolean): boolean {
     return this.engine?.setSpacePanActive(active) ?? false;
   }

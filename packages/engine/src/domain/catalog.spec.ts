@@ -3,8 +3,8 @@ import { BodyKind, VisualScaleMode } from '../domain/enums.js';
 import { CELESTIAL_CATALOG, computeDisplayRadiusAu, getCatalogEntry } from './catalog.js';
 
 describe('CELESTIAL_CATALOG', () => {
-  it('includes all 18 astrophysical preset bodies including all 8 solar system planets', () => {
-    expect(CELESTIAL_CATALOG).toHaveLength(18);
+  it('includes all 23 astrophysical preset bodies including all 8 solar system planets and 5 major moons', () => {
+    expect(CELESTIAL_CATALOG).toHaveLength(23);
     const kinds = new Set(CELESTIAL_CATALOG.map((c) => c.kind));
     expect(kinds.has(BodyKind.BlueGiant)).toBe(true);
     expect(kinds.has(BodyKind.WhiteDwarf)).toBe(true);

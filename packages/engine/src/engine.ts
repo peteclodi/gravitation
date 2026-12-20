@@ -1143,6 +1143,9 @@ export class GravitationEngine {
 
   public loadScenario(scenario: ScenarioKind): void {
     this.scenario = scenario;
+    const maxP = this.renderer.profile.budget.maxParticles;
+    const budget = scenario === ScenarioKind.CollidingGalaxies ? Math.min(30_000, maxP) : maxP;
+    this.sim.setMaxParticles(budget);
     this.sim.loadScenario(scenario);
     this.selectedBodyId = null;
     this.pendingPlaceKind = null;
@@ -1166,7 +1169,9 @@ export class GravitationEngine {
             ? 0.25
             : scenario === ScenarioKind.MassiveVsCompact
               ? 8.0
-              : 22.0;
+              : scenario === ScenarioKind.CollidingGalaxies
+                ? 34.0
+                : 22.0;
     this.camera.setState({ distanceAu: camDistance });
     this.zoomTargetDistanceAu = null;
     if (this.flightMode === FlightMode.Spaceship) {
@@ -1177,6 +1182,30 @@ export class GravitationEngine {
 
   public resetScenario(): void {
     this.loadScenario(this.scenario);
+  }
+
+  public syncLiveSolarSystemDate(): void {
+    const jdUtc = 2_440_587.5 + Date.now() / 86_400_000;
+    this.scenario = ScenarioKind.OurSolarSystem;
+    this.sim.setMaxParticles(this.renderer.profile.budget.maxParticles);
+    this.sim.loadSolarSystemAtJd(jdUtc);
+    this.selectedBodyId = null;
+    this.pendingPlaceKind = null;
+    this.activePreview = null;
+    this.autoOrbitAnchorAu = null;
+    this.hoverPreviewPosAu = null;
+    this.slingshotAnchorAu = null;
+    this.draggingBodyId = null;
+    this.dragActive = false;
+    this.recentEvent = null;
+    this.seedGpuScenarioParticles(ScenarioKind.OurSolarSystem);
+    this.camera.setState({
+      focusOriginAu: { x: 0, y: 0, z: 0 },
+      followedBodyId: null,
+      distanceAu: 22.0,
+    });
+    this.zoomTargetDistanceAu = null;
+    this.emitTelemetry(true);
   }
 
   public setRelativityMode(mode: RelativityMode): void {

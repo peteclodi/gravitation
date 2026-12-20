@@ -1,6 +1,7 @@
 use crate::body::{Body, BodyKind};
+use crate::ephemeris::{build_solar_system_at_julian_date, J2000_JD};
 use crate::roche::update_radiative_temperatures;
-use crate::units::{km_to_au, G};
+use crate::units::G;
 use crate::vec3::Vec3;
 
 /// Built-in educational and showcase astrophysical scenarios.
@@ -13,6 +14,7 @@ pub enum ScenarioKind {
     JupiterGravityAssist,
     EinsteinsRelativityLab,
     RocheTidalShredding,
+    CollidingGalaxies,
 }
 
 /// Shift all bodies so the total system barycenter sits at the origin with zero net momentum.
@@ -52,139 +54,14 @@ fn place_circular_child(parent: &Body, id: u64, kind: BodyKind, r_au: f64, angle
     child
 }
 
-#[allow(clippy::too_many_arguments)]
-fn place_keplerian_child(
-    parent: &Body,
-    id: u64,
-    kind: BodyKind,
-    semi_major_au: f64,
-    eccentricity: f64,
-    inclination_deg: f64,
-    perihelion_angle_rad: f64,
-    ascending_node_rad: f64,
-) -> Body {
-    let mut child = Body::from_preset(id, kind, parent.position, Vec3::ZERO);
-    let r_peri = semi_major_au * (1.0 - eccentricity);
-    let v_peri = (G * (parent.mass + child.mass) * (1.0 + eccentricity) / r_peri).sqrt();
-
-    let (sin_w, cos_w) = perihelion_angle_rad.sin_cos();
-    let (sin_i, cos_i) = inclination_deg.to_radians().sin_cos();
-    let (sin_n, cos_n) = ascending_node_rad.sin_cos();
-
-    let rotate = |x: f64, y: f64| -> Vec3 {
-        let y_inc = y * cos_i;
-        let z_inc = y * sin_i;
-        Vec3::new(x * cos_n - y_inc * sin_n, x * sin_n + y_inc * cos_n, z_inc)
-    };
-
-    let rel_pos = rotate(r_peri * cos_w, r_peri * sin_w);
-    let rel_vel = rotate(-v_peri * sin_w, v_peri * cos_w);
-    child.position = parent.position + rel_pos;
-    child.velocity = parent.velocity + rel_vel;
-    child
-}
-
 /// Construct initial bodies for a built-in scenario preset.
 pub fn build_scenario(kind: ScenarioKind) -> Vec<Body> {
     let mut bodies = match kind {
         ScenarioKind::BlankCosmos => Vec::new(),
 
-        // NASA/JPL J2000 Keplerian elements (semi-major axis AU, eccentricity, inclination deg).
+        // NASA/JPL Standish (1992) J2000 ephemeris: Sun + 8 planets + Moon + 5 major moons.
         ScenarioKind::OurSolarSystem => {
-            let sun = Body::from_preset(1, BodyKind::Sun, Vec3::ZERO, Vec3::ZERO);
-            let mercury = place_keplerian_child(
-                &sun,
-                2,
-                BodyKind::Mercury,
-                0.387_098_93,
-                0.205_630_69,
-                7.004_87,
-                0.4,
-                0.843,
-            );
-            let venus = place_keplerian_child(
-                &sun,
-                3,
-                BodyKind::Venus,
-                0.723_331_99,
-                0.006_773_23,
-                3.394_71,
-                1.7,
-                1.338,
-            );
-            let earth = place_keplerian_child(
-                &sun,
-                4,
-                BodyKind::Earth,
-                1.000_000_11,
-                0.016_710_22,
-                0.0,
-                0.0,
-                0.0,
-            );
-            let moon = place_keplerian_child(
-                &earth,
-                5,
-                BodyKind::Moon,
-                km_to_au(384_400.0),
-                0.054_9,
-                5.145,
-                1.2,
-                2.18,
-            );
-            let mars = place_keplerian_child(
-                &sun,
-                6,
-                BodyKind::Mars,
-                1.523_662_31,
-                0.093_412_33,
-                1.850_61,
-                3.1,
-                0.865,
-            );
-            let jupiter = place_keplerian_child(
-                &sun,
-                7,
-                BodyKind::Jupiter,
-                5.203_363_01,
-                0.048_392_66,
-                1.305_30,
-                2.2,
-                1.755,
-            );
-            let saturn = place_keplerian_child(
-                &sun,
-                8,
-                BodyKind::Saturn,
-                9.537_070_32,
-                0.054_150_60,
-                2.484_46,
-                4.1,
-                1.985,
-            );
-            let uranus = place_keplerian_child(
-                &sun,
-                9,
-                BodyKind::Uranus,
-                19.191_263_93,
-                0.047_167_71,
-                0.769_86,
-                5.2,
-                1.292,
-            );
-            let neptune = place_keplerian_child(
-                &sun,
-                10,
-                BodyKind::Neptune,
-                30.068_963_48,
-                0.008_585_87,
-                1.769_17,
-                0.9,
-                2.299,
-            );
-            vec![
-                sun, mercury, venus, earth, moon, mars, jupiter, saturn, uranus, neptune,
-            ]
+            return build_solar_system_at_julian_date(J2000_JD);
         }
 
         ScenarioKind::MassiveVsCompact => {
@@ -265,6 +142,30 @@ pub fn build_scenario(kind: ScenarioKind) -> Vec<Body> {
             // Slightly elliptical inward plunge toward Jupiter's fluid Roche limit (~0.000837 AU).
             moon.velocity = moon.velocity * 0.72;
             vec![jupiter, moon]
+        }
+
+        ScenarioKind::CollidingGalaxies => {
+            let mut core_a = Body::from_preset(
+                1,
+                BodyKind::BlackHole,
+                Vec3::new(-9.5, -2.2, 0.0),
+                Vec3::ZERO,
+            );
+            core_a.name = "Andromeda Core".to_string();
+            core_a.mass = 250.0;
+            core_a.radius =
+                crate::units::schwarzschild_radius_au(core_a.mass, crate::units::C_AU_PER_DAY);
+            core_a.velocity = Vec3::new(0.011, 0.0032, 0.0);
+
+            let mut core_b =
+                Body::from_preset(2, BodyKind::BlackHole, Vec3::new(9.5, 2.2, 0.8), Vec3::ZERO);
+            core_b.name = "Milky Way Core".to_string();
+            core_b.mass = 180.0;
+            core_b.radius =
+                crate::units::schwarzschild_radius_au(core_b.mass, crate::units::C_AU_PER_DAY);
+            core_b.velocity = Vec3::new(-0.015, -0.0045, -0.001);
+
+            vec![core_a, core_b]
         }
     };
 

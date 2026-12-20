@@ -16,7 +16,7 @@ describe('WasmSimulationAdapter (real compiled Rust WASM binary)', () => {
     const adapter = WasmSimulationAdapter.createFromBytes(bytes, ScenarioKind.OurSolarSystem);
 
     try {
-      expect(adapter.bodyCount()).toBe(10);
+      expect(adapter.bodyCount()).toBe(15);
       expect(adapter.particleCount()).toBe(2_820);
 
       adapter.syncRenderBuffers({ x: 0, y: 0, z: 0 });
@@ -24,8 +24,8 @@ describe('WasmSimulationAdapter (real compiled Rust WASM binary)', () => {
       const ids = adapter.getBodyIdsView();
       const particles = adapter.getParticleBufferView();
 
-      expect(bodies.length).toBe(10 * BODY_BUFFER_STRIDE);
-      expect(ids.length).toBe(10);
+      expect(bodies.length).toBe(15 * BODY_BUFFER_STRIDE);
+      expect(ids.length).toBe(15);
       expect(particles.length).toBe(2_820 * PARTICLE_BUFFER_STRIDE);
 
       adapter.step(1.0);

@@ -22,6 +22,11 @@ pub fn decode_body_kind(code: u8) -> BodyKind {
         16 => BodyKind::Mars,
         17 => BodyKind::Uranus,
         18 => BodyKind::Neptune,
+        19 => BodyKind::Io,
+        20 => BodyKind::Europa,
+        21 => BodyKind::Ganymede,
+        22 => BodyKind::Callisto,
+        23 => BodyKind::Titan,
         _ => BodyKind::Custom,
     }
 }
@@ -47,6 +52,11 @@ pub fn encode_body_kind(kind: BodyKind) -> u8 {
         BodyKind::Mars => 16,
         BodyKind::Uranus => 17,
         BodyKind::Neptune => 18,
+        BodyKind::Io => 19,
+        BodyKind::Europa => 20,
+        BodyKind::Ganymede => 21,
+        BodyKind::Callisto => 22,
+        BodyKind::Titan => 23,
     }
 }
 
@@ -74,6 +84,7 @@ pub fn decode_scenario_kind(code: u8) -> ScenarioKind {
         4 => ScenarioKind::JupiterGravityAssist,
         5 => ScenarioKind::EinsteinsRelativityLab,
         6 => ScenarioKind::RocheTidalShredding,
+        7 => ScenarioKind::CollidingGalaxies,
         _ => ScenarioKind::OurSolarSystem,
     }
 }
@@ -87,6 +98,7 @@ pub fn encode_scenario_kind(kind: ScenarioKind) -> u8 {
         ScenarioKind::JupiterGravityAssist => 4,
         ScenarioKind::EinsteinsRelativityLab => 5,
         ScenarioKind::RocheTidalShredding => 6,
+        ScenarioKind::CollidingGalaxies => 7,
     }
 }
 

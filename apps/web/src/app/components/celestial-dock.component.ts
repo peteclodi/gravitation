@@ -607,6 +607,22 @@ import { GravitationStore } from '../state/gravitation.store';
           width: 24px;
           height: 7px;
         }
+        .thumb-io {
+          background: radial-gradient(circle at 35% 35%, #fff275 0%, #d4a62a 55%, #7a4112 100%);
+        }
+        .thumb-europa {
+          background: radial-gradient(circle at 35% 35%, #f5f0e8 0%, #d4c6b4 60%, #8f6347 100%);
+        }
+        .thumb-ganymede {
+          background: radial-gradient(circle at 35% 35%, #c9bfb0 0%, #8c8276 58%, #4a4038 100%);
+        }
+        .thumb-callisto {
+          background: radial-gradient(circle at 35% 35%, #7d7368 0%, #4d463f 62%, #292420 100%);
+        }
+        .thumb-titan {
+          background: radial-gradient(circle at 35% 35%, #f5c66e 0%, #c98532 62%, #7d4a14 100%);
+          box-shadow: 0 0 6px rgba(245, 168, 66, 0.55);
+        }
         .chip-name {
           font-size: 11px;
         }
@@ -660,6 +676,16 @@ export class CelestialDockComponent {
         return 'thumb-uranus';
       case BodyKind.Neptune:
         return 'thumb-neptune';
+      case BodyKind.Io:
+        return 'thumb-io';
+      case BodyKind.Europa:
+        return 'thumb-europa';
+      case BodyKind.Ganymede:
+        return 'thumb-ganymede';
+      case BodyKind.Callisto:
+        return 'thumb-callisto';
+      case BodyKind.Titan:
+        return 'thumb-titan';
       case BodyKind.Custom:
         return 'thumb-moon';
     }

@@ -21,6 +21,11 @@ export enum BodyKind {
   Mars = 16,
   Uranus = 17,
   Neptune = 18,
+  Io = 19,
+  Europa = 20,
+  Ganymede = 21,
+  Callisto = 22,
+  Titan = 23,
 }
 
 /**
@@ -51,6 +56,7 @@ export enum ScenarioKind {
   JupiterGravityAssist = 4,
   EinsteinsRelativityLab = 5,
   RocheTidalShredding = 6,
+  CollidingGalaxies = 7,
 }
 
 /**

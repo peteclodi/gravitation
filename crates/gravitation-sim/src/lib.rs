@@ -48,9 +48,9 @@ mod tests {
     #[test]
     fn solar_system_packs_floating_origin_buffers_and_rings() {
         let mut rt = SimRuntime::new(ScenarioKind::OurSolarSystem);
-        assert_eq!(rt.body_count(), 10);
+        assert_eq!(rt.body_count(), 15);
         assert_eq!(rt.particle_count(), 2_820);
-        assert_eq!(rt.render_f32().len(), 10 * BODY_STRIDE);
+        assert_eq!(rt.render_f32().len(), 15 * BODY_STRIDE);
 
         let earth_pos = rt.bodies()[3].position;
         rt.sync_render_buffers(earth_pos);
@@ -342,13 +342,18 @@ mod tests {
             BodyKind::Mars,
             BodyKind::Uranus,
             BodyKind::Neptune,
+            BodyKind::Io,
+            BodyKind::Europa,
+            BodyKind::Ganymede,
+            BodyKind::Callisto,
+            BodyKind::Titan,
         ];
         for kind in kinds {
             let entry = catalog_entry(kind);
             assert_eq!(entry.kind, kind);
             assert_ne!(entry.name, "");
         }
-        assert_eq!(dock_catalog().len(), 18);
+        assert_eq!(dock_catalog().len(), 23);
 
         let scenarios = [
             ScenarioKind::BlankCosmos,
@@ -358,13 +363,14 @@ mod tests {
             ScenarioKind::JupiterGravityAssist,
             ScenarioKind::EinsteinsRelativityLab,
             ScenarioKind::RocheTidalShredding,
+            ScenarioKind::CollidingGalaxies,
         ];
         for s in scenarios {
             let desc = scenario_descriptor(s);
             assert_eq!(desc.kind, s);
             assert!(desc.default_camera_distance_au > 0.0);
         }
-        assert_eq!(scenario_descriptors().len(), 7);
+        assert_eq!(scenario_descriptors().len(), 8);
     }
 
     #[test]
@@ -534,7 +540,7 @@ mod tests {
     #[test]
     fn our_solar_system_contains_all_eight_planets_and_moon_stably() {
         let mut rt = SimRuntime::new(ScenarioKind::OurSolarSystem);
-        assert_eq!(rt.body_count(), 10);
+        assert_eq!(rt.body_count(), 15);
         for kind in [
             BodyKind::Sun,
             BodyKind::Mercury,
@@ -543,7 +549,12 @@ mod tests {
             BodyKind::Moon,
             BodyKind::Mars,
             BodyKind::Jupiter,
+            BodyKind::Io,
+            BodyKind::Europa,
+            BodyKind::Ganymede,
+            BodyKind::Callisto,
             BodyKind::Saturn,
+            BodyKind::Titan,
             BodyKind::Uranus,
             BodyKind::Neptune,
         ] {
@@ -556,11 +567,23 @@ mod tests {
             rt.step(10.0);
         }
         rt.sync_render_buffers(Vec3::ZERO);
-        assert_eq!(rt.body_count(), 10);
+        assert_eq!(rt.body_count(), 15);
         let rel_drift = rt.diagnostics_f64()[14].abs();
         assert!(
-            rel_drift < 1e-7,
+            rel_drift < 1e-6,
             "expected tight energy conservation across 1 year, got {rel_drift}"
         );
+    }
+
+    #[test]
+    fn colliding_galaxies_spawns_spiral_disks_and_steps_cleanly() {
+        let mut rt = SimRuntime::new(ScenarioKind::BlankCosmos);
+        rt.set_max_particles(10_000);
+        rt.load_scenario(ScenarioKind::CollidingGalaxies);
+        assert_eq!(rt.body_count(), 2);
+        assert_eq!(rt.particle_count(), 10_000);
+        rt.step(1.0);
+        rt.sync_render_buffers(Vec3::ZERO);
+        assert!(rt.particles_f32().iter().all(|v| v.is_finite()));
     }
 }

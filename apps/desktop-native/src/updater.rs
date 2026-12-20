@@ -143,6 +143,9 @@ pub struct UpdateManager {
     receiver: Option<Receiver<UpdaterEvent>>,
     pending_toast: Option<String>,
     exit_requested: bool,
+    android_ipc_dir: Option<std::path::PathBuf>,
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    last_android_status_seq: u64,
 }
 
 impl std::fmt::Debug for UpdateManager {
@@ -152,6 +155,7 @@ impl std::fmt::Debug for UpdateManager {
             .field("phase", &self.phase)
             .field("available", &self.available)
             .field("exit_requested", &self.exit_requested)
+            .field("android_ipc_dir", &self.android_ipc_dir)
             .finish_non_exhaustive()
     }
 }
@@ -171,7 +175,14 @@ impl UpdateManager {
             receiver: None,
             pending_toast: None,
             exit_requested: false,
+            android_ipc_dir: None,
+            last_android_status_seq: 0,
         }
+    }
+
+    /// Configure the private app-internal directory used for Android Java IPC updates.
+    pub fn set_android_ipc_dir(&mut self, dir: Option<std::path::PathBuf>) {
+        self.android_ipc_dir = dir;
     }
 
     pub fn local_identity(&self) -> &BuildIdentity {
@@ -203,7 +214,18 @@ impl UpdateManager {
 
         #[cfg(target_os = "android")]
         {
-            self.phase = UpdatePhase::UpToDate;
+            if let Some(ref dir) = self.android_ipc_dir {
+                match write_android_update_command(dir, "check", &self.local) {
+                    Ok(()) => {
+                        self.phase = UpdatePhase::Checking;
+                    }
+                    Err(err) => {
+                        self.phase = UpdatePhase::Error(err);
+                    }
+                }
+            } else {
+                self.phase = UpdatePhase::Error("Android update directory unavailable".to_owned());
+            }
         }
 
         #[cfg(not(target_os = "android"))]
@@ -221,50 +243,104 @@ impl UpdateManager {
         }
     }
 
-    /// Download, verify SHA-256, and apply the available update (or open downloads on non-Windows).
+    /// Download, verify SHA-256, and apply the available update (Windows, Chromebook Linux `.deb`, or Android APK).
     pub fn install_available_update_async(&mut self) {
-        let Some(update) = self.available.clone() else {
-            return;
-        };
-        if matches!(
-            self.phase,
-            UpdatePhase::Downloading { .. } | UpdatePhase::Installing { .. }
-        ) {
-            return;
-        }
-
-        #[cfg(windows)]
+        #[cfg(target_os = "android")]
         {
-            let (tx, rx) = mpsc::channel();
-            self.receiver = Some(rx);
-            self.phase = UpdatePhase::Downloading {
-                version: update.version.clone(),
-                progress: 0.0,
+            if matches!(
+                self.phase,
+                UpdatePhase::Downloading { .. } | UpdatePhase::Installing { .. }
+            ) {
+                return;
+            }
+            let version = match &self.phase {
+                UpdatePhase::Available { version, .. } => version.clone(),
+                _ => return,
             };
-
-            let _ = std::thread::Builder::new()
-                .name("gravitation-update-install".to_owned())
-                .spawn(move || {
-                    if let Err(err) = download_and_apply_windows(&update, &tx) {
-                        let _ = tx.send(UpdaterEvent::Failed(err));
+            if let Some(ref dir) = self.android_ipc_dir {
+                match write_android_update_command(dir, "install", &self.local) {
+                    Ok(()) => {
+                        self.phase = UpdatePhase::Downloading {
+                            version,
+                            progress: 0.0,
+                        };
                     }
-                });
+                    Err(err) => {
+                        self.phase = UpdatePhase::Error(err);
+                    }
+                }
+            }
+            return;
         }
 
-        #[cfg(all(not(windows), not(target_os = "android")))]
+        #[cfg(not(target_os = "android"))]
         {
-            self.pending_toast = Some(format!(
-                "Open {WEB_DOWNLOADS_PAGE_URL} to install v{}",
-                update.version
-            ));
-            let _ = std::process::Command::new("xdg-open")
-                .arg(WEB_DOWNLOADS_PAGE_URL)
-                .spawn();
+            let Some(update) = self.available.clone() else {
+                return;
+            };
+            if matches!(
+                self.phase,
+                UpdatePhase::Downloading { .. } | UpdatePhase::Installing { .. }
+            ) {
+                return;
+            }
+
+            #[cfg(windows)]
+            {
+                let (tx, rx) = mpsc::channel();
+                self.receiver = Some(rx);
+                self.phase = UpdatePhase::Downloading {
+                    version: update.version.clone(),
+                    progress: 0.0,
+                };
+
+                let _ = std::thread::Builder::new()
+                    .name("gravitation-update-install".to_owned())
+                    .spawn(move || {
+                        if let Err(err) = download_and_apply_windows(&update, &tx) {
+                            let _ = tx.send(UpdaterEvent::Failed(err));
+                        }
+                    });
+            }
+
+            #[cfg(all(not(windows), not(target_os = "android")))]
+            {
+                let (tx, rx) = mpsc::channel();
+                self.receiver = Some(rx);
+                self.phase = UpdatePhase::Downloading {
+                    version: update.version.clone(),
+                    progress: 0.0,
+                };
+
+                let _ = std::thread::Builder::new()
+                    .name("gravitation-linux-deb-download".to_owned())
+                    .spawn(move || {
+                        if let Err(err) = download_and_verify_linux_deb(&update, &tx) {
+                            let _ = tx.send(UpdaterEvent::Failed(err));
+                            let _ = std::process::Command::new("xdg-open")
+                                .arg(WEB_DOWNLOADS_PAGE_URL)
+                                .spawn();
+                        }
+                    });
+            }
         }
     }
 
     /// Drain pending background updater messages without blocking the render thread.
     pub fn poll(&mut self) {
+        #[cfg(target_os = "android")]
+        if let Some(ref dir) = self.android_ipc_dir {
+            if let Some((seq, phase, toast)) =
+                poll_android_update_status(dir, self.last_android_status_seq)
+            {
+                self.last_android_status_seq = seq;
+                self.phase = phase;
+                if let Some(msg) = toast {
+                    self.pending_toast = Some(msg);
+                }
+            }
+        }
+
         let Some(ref rx) = self.receiver else {
             return;
         };
@@ -281,7 +357,7 @@ impl UpdateManager {
                         version: update.version.clone(),
                         short_sha: update.short_sha.clone(),
                         size_label: update.size_label(),
-                        can_auto_install: cfg!(windows),
+                        can_auto_install: true,
                     };
                     self.pending_toast = Some(format!(
                         "Update v{} ({}) available",
@@ -383,7 +459,7 @@ pub fn is_safe_artifact_filename(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     std::path::Path::new(&lower)
         .extension()
-        .is_some_and(|ext| matches!(ext.to_str(), Some("msi" | "exe" | "deb")))
+        .is_some_and(|ext| matches!(ext.to_str(), Some("msi" | "exe" | "deb" | "apk")))
 }
 
 /// Enforce the hardcoded HTTPS download URL prefix allow-list.
@@ -438,21 +514,34 @@ pub fn is_newer_release(local: &BuildIdentity, remote: &CloudManifest) -> bool {
     false
 }
 
-/// Choose and strictly validate the best Windows installer artifact from `manifest`.
-pub fn select_update_artifact(
+/// Target platform family used to pick the matching installer artifact ID.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum UpdateTargetPlatform {
+    Windows,
+    LinuxChromebook,
+    AndroidFire,
+}
+
+/// Choose and strictly validate the best installer artifact for `platform` from `manifest`.
+pub fn select_platform_update_artifact(
     manifest: &CloudManifest,
     install_kind: WindowsInstallKind,
+    platform: UpdateTargetPlatform,
 ) -> Option<AvailableUpdate> {
     if manifest.schema_version != 1 {
         return None;
     }
 
-    let preferred_ids = match install_kind {
-        WindowsInstallKind::PerUserMsi => ["windows-msi", "windows-exe"],
-        WindowsInstallKind::PortableExe => ["windows-exe", "windows-msi"],
+    let preferred_ids: &[&str] = match platform {
+        UpdateTargetPlatform::Windows => match install_kind {
+            WindowsInstallKind::PerUserMsi => &["windows-msi", "windows-exe"],
+            WindowsInstallKind::PortableExe => &["windows-exe", "windows-msi"],
+        },
+        UpdateTargetPlatform::LinuxChromebook => &["chromebook-linux-deb"],
+        UpdateTargetPlatform::AndroidFire => &["fire-android-apk"],
     };
 
-    for wanted_id in preferred_ids {
+    for &wanted_id in preferred_ids {
         if let Some(artifact) = manifest.artifacts.iter().find(|a| a.id == wanted_id) {
             if !is_safe_artifact_filename(&artifact.filename)
                 || !is_safe_download_url(&artifact.url)
@@ -477,6 +566,104 @@ pub fn select_update_artifact(
     }
 
     None
+}
+
+/// Choose and strictly validate the best Windows installer artifact from `manifest`.
+pub fn select_update_artifact(
+    manifest: &CloudManifest,
+    install_kind: WindowsInstallKind,
+) -> Option<AvailableUpdate> {
+    select_platform_update_artifact(manifest, install_kind, UpdateTargetPlatform::Windows)
+}
+
+/// Status JSON written atomically by Android's `MainActivity.java` updater.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AndroidUpdateStatus {
+    pub seq: u64,
+    pub phase: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub short_sha: String,
+    #[serde(default)]
+    pub size_label: String,
+    #[serde(default)]
+    pub progress: f32,
+    #[serde(default)]
+    pub message: String,
+}
+
+/// Write a command (`check` or `install`) for Android's `MainActivity.java` updater poller.
+pub fn write_android_update_command(
+    ipc_dir: &Path,
+    cmd: &str,
+    local: &BuildIdentity,
+) -> Result<(), String> {
+    std::fs::create_dir_all(ipc_dir).map_err(|err| format!("failed to ensure ipc dir: {err}"))?;
+    let payload = format!(
+        "{cmd}|{}|{}|{}",
+        local.app_version.trim(),
+        local.commit_sha.trim(),
+        local.run_id.trim()
+    );
+    let tmp_path = ipc_dir.join("update_cmd.txt.tmp");
+    let final_path = ipc_dir.join("update_cmd.txt");
+    std::fs::write(&tmp_path, payload)
+        .map_err(|err| format!("failed to write update command: {err}"))?;
+    std::fs::rename(&tmp_path, &final_path)
+        .map_err(|err| format!("failed to publish update command: {err}"))?;
+    Ok(())
+}
+
+/// Parse an Android `update_status.json` payload into a HUD [`UpdatePhase`] and optional toast.
+pub fn parse_android_update_status(
+    json: &str,
+    last_seq: u64,
+) -> Option<(u64, UpdatePhase, Option<String>)> {
+    let status: AndroidUpdateStatus = serde_json::from_str(json).ok()?;
+    if status.seq <= last_seq {
+        return None;
+    }
+    let toast = if status.message.trim().is_empty() {
+        None
+    } else {
+        Some(status.message.trim().to_owned())
+    };
+    let phase = match status.phase.as_str() {
+        "checking" => UpdatePhase::Checking,
+        "upToDate" => UpdatePhase::UpToDate,
+        "available" => UpdatePhase::Available {
+            version: status.version,
+            short_sha: status.short_sha,
+            size_label: status.size_label,
+            can_auto_install: true,
+        },
+        "downloading" => UpdatePhase::Downloading {
+            version: status.version,
+            progress: status.progress.clamp(0.0, 1.0),
+        },
+        "installing" => UpdatePhase::Installing {
+            version: status.version,
+        },
+        "error" => UpdatePhase::Error(
+            toast
+                .clone()
+                .unwrap_or_else(|| "Android update failed".to_owned()),
+        ),
+        _ => UpdatePhase::Idle,
+    };
+    Some((status.seq, phase, toast))
+}
+
+#[allow(dead_code)]
+fn poll_android_update_status(
+    ipc_dir: &Path,
+    last_seq: u64,
+) -> Option<(u64, UpdatePhase, Option<String>)> {
+    let path = ipc_dir.join("update_status.json");
+    let raw = std::fs::read_to_string(path).ok()?;
+    parse_android_update_status(&raw, last_seq)
 }
 
 /// Compute lowercase hex SHA-256 digest for a file on disk.
@@ -554,13 +741,117 @@ fn run_update_check(local: &BuildIdentity, tx: &Sender<UpdaterEvent>) {
         detect_windows_install_kind(&p)
     });
 
-    if let Some(update) = select_update_artifact(&manifest, install_kind) {
+    let platform = if cfg!(windows) {
+        UpdateTargetPlatform::Windows
+    } else if cfg!(target_os = "android") {
+        UpdateTargetPlatform::AndroidFire
+    } else {
+        UpdateTargetPlatform::LinuxChromebook
+    };
+    if let Some(update) = select_platform_update_artifact(&manifest, install_kind, platform) {
         let _ = tx.send(UpdaterEvent::UpdateFound(update));
     } else {
         let _ = tx.send(UpdaterEvent::Failed(
             "no valid update package found in manifest".to_owned(),
         ));
     }
+}
+
+#[cfg(all(not(windows), not(target_os = "android")))]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn download_and_verify_linux_deb(
+    update: &AvailableUpdate,
+    tx: &Sender<UpdaterEvent>,
+) -> Result<(), String> {
+    use std::io::Write;
+
+    if !is_safe_download_url(&update.url)
+        || !is_safe_artifact_filename(&update.filename)
+        || !is_valid_sha256_hex(&update.sha256)
+        || update.size_bytes == 0
+        || update.size_bytes > MAX_UPDATE_BYTES
+    {
+        return Err("update metadata failed security validation".to_owned());
+    }
+
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| "HOME environment variable unavailable".to_owned())?;
+    let downloads_dir = home.join("Downloads");
+    std::fs::create_dir_all(&downloads_dir)
+        .map_err(|err| format!("failed to access ~/Downloads: {err}"))?;
+    let canonical_dir = std::fs::canonicalize(&downloads_dir).unwrap_or(downloads_dir);
+    let tmp_path = canonical_dir.join(format!(".{}.tmp", update.filename));
+    let final_path = canonical_dir.join(&update.filename);
+    if !tmp_path.starts_with(&canonical_dir) || !final_path.starts_with(&canonical_dir) {
+        return Err("refusing to write outside ~/Downloads".to_owned());
+    }
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(60))
+        .build();
+    let response = agent
+        .get(&update.url)
+        .call()
+        .map_err(|err| format!("download failed: {err}"))?;
+    let mut reader = response.into_reader();
+    let mut out_file =
+        File::create(&tmp_path).map_err(|err| format!("failed to create temp file: {err}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0_u8; 64 * 1024].into_boxed_slice();
+    let mut downloaded: u64 = 0;
+    let mut last_pct_reported: u32 = 0;
+
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|err| format!("download stream error: {err}"))?;
+        if n == 0 {
+            break;
+        }
+        downloaded = downloaded.saturating_add(n as u64);
+        if downloaded > MAX_UPDATE_BYTES {
+            drop(out_file);
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err("downloaded update exceeded maximum allowed size".to_owned());
+        }
+        hasher.update(&buf[..n]);
+        out_file
+            .write_all(&buf[..n])
+            .map_err(|err| format!("failed to write update: {err}"))?;
+        let progress = (downloaded as f32 / update.size_bytes.max(1) as f32).clamp(0.0, 1.0);
+        let pct = (progress * 100.0) as u32;
+        if pct >= last_pct_reported.saturating_add(2) || pct == 100 {
+            last_pct_reported = pct;
+            let _ = tx.send(UpdaterEvent::Downloading {
+                version: update.version.clone(),
+                progress,
+            });
+        }
+    }
+    out_file
+        .flush()
+        .map_err(|err| format!("failed to flush update: {err}"))?;
+    drop(out_file);
+
+    let computed_sha = format!("{:x}", hasher.finalize());
+    if !computed_sha.eq_ignore_ascii_case(&update.sha256) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err("SHA-256 verification failed — deleted downloaded file".to_owned());
+    }
+
+    std::fs::rename(&tmp_path, &final_path)
+        .map_err(|err| format!("failed to save .deb in ~/Downloads: {err}"))?;
+    let _ = tx.send(UpdaterEvent::Toast(format!(
+        "Saved verified v{} to ~/Downloads/{} — double-click in Files to install",
+        update.version, update.filename
+    )));
+    let _ = tx.send(UpdaterEvent::UpToDate);
+    let _ = std::process::Command::new("xdg-open")
+        .arg(&canonical_dir)
+        .spawn();
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -857,5 +1148,84 @@ mod tests {
         assert_eq!(actual, expected);
         assert!(is_valid_sha256_hex(&actual));
         assert_ne!(actual, VALID_SHA);
+    }
+
+    #[test]
+    fn platform_selection_supports_chromebook_deb_and_android_apk() {
+        let mut manifest = sample_manifest("2.0.30", "ddddddd4444444", Some("200"));
+        manifest.artifacts.push(CloudArtifact {
+            id: "chromebook-linux-deb".to_owned(),
+            filename: "gravitation_2.0.0_amd64.deb".to_owned(),
+            url: format!("{ALLOWED_DOWNLOAD_PREFIX}latest/gravitation_2.0.0_amd64.deb"),
+            size_bytes: 16_000_000,
+            sha256: VALID_SHA.to_owned(),
+        });
+        manifest.artifacts.push(CloudArtifact {
+            id: "fire-android-apk".to_owned(),
+            filename: "gravitation-fire-hd10-chromebook-native.apk".to_owned(),
+            url: format!(
+                "{ALLOWED_DOWNLOAD_PREFIX}latest/gravitation-fire-hd10-chromebook-native.apk"
+            ),
+            size_bytes: 18_000_000,
+            sha256: VALID_SHA.to_owned(),
+        });
+
+        let deb = select_platform_update_artifact(
+            &manifest,
+            WindowsInstallKind::PortableExe,
+            UpdateTargetPlatform::LinuxChromebook,
+        )
+        .expect("chromebook deb");
+        assert_eq!(deb.artifact_id, "chromebook-linux-deb");
+
+        let apk = select_platform_update_artifact(
+            &manifest,
+            WindowsInstallKind::PortableExe,
+            UpdateTargetPlatform::AndroidFire,
+        )
+        .expect("android apk");
+        assert_eq!(apk.artifact_id, "fire-android-apk");
+    }
+
+    #[test]
+    fn android_file_ipc_writes_commands_and_parses_all_phases() {
+        let dir = std::env::temp_dir().join(format!(
+            "gravitation_android_ipc_test_{}",
+            std::process::id()
+        ));
+        let local = BuildIdentity {
+            app_version: "2.0.24".to_owned(),
+            commit_sha: "6f736f8".to_owned(),
+            run_id: "50656758596".to_owned(),
+        };
+        write_android_update_command(&dir, "check", &local).expect("write check cmd");
+        let raw = std::fs::read_to_string(dir.join("update_cmd.txt")).expect("read cmd");
+        assert_eq!(raw, "check|2.0.24|6f736f8|50656758596");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let avail = parse_android_update_status(
+            r#"{"seq":2,"phase":"available","version":"2.0.30","shortSha":"abc1234","sizeLabel":"18.2 MB","message":"Update v2.0.30 ready"}"#,
+            1,
+        )
+        .expect("parse available");
+        assert_eq!(avail.0, 2);
+        assert!(matches!(
+            avail.1,
+            UpdatePhase::Available {
+                can_auto_install: true,
+                ..
+            }
+        ));
+        assert_eq!(avail.2.as_deref(), Some("Update v2.0.30 ready"));
+        assert!(
+            parse_android_update_status(r#"{"seq":2,"phase":"upToDate"}"#, 2).is_none(),
+            "stale seq must be ignored"
+        );
+        let dl = parse_android_update_status(
+            r#"{"seq":3,"phase":"downloading","version":"2.0.30","progress":0.45}"#,
+            2,
+        )
+        .expect("parse downloading");
+        assert!(matches!(dl.1, UpdatePhase::Downloading { .. }));
     }
 }

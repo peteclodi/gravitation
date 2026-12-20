@@ -10,14 +10,24 @@ import { GravitationStore } from '../state/gravitation.store';
       <aside class="hud-panel roster" aria-label="Active celestial objects">
         <div class="roster-head">
           <span class="title">Objects ({{ items.length }})</span>
-          <button
-            type="button"
-            class="hud-btn collapse-btn"
-            aria-label="Close objects list"
-            (click)="store.closeRoster()"
-          >
-            ✕
-          </button>
+          <div class="head-actions">
+            <button
+              type="button"
+              class="hud-btn jpl-btn"
+              title="Sync Solar System planets & major moons to today's real NASA JPL ephemeris"
+              (click)="store.syncLiveSolarSystemDate()"
+            >
+              Today (JPL)
+            </button>
+            <button
+              type="button"
+              class="hud-btn collapse-btn"
+              aria-label="Close objects list"
+              (click)="store.closeRoster()"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
         @if (items.length === 0) {
@@ -73,7 +83,20 @@ import { GravitationStore } from '../state/gravitation.store';
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 8px;
+        gap: 6px;
+      }
+
+      .head-actions {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .jpl-btn {
+        min-height: 22px;
+        padding: 0 6px;
+        font-size: 10px;
+        color: var(--accent-cyan);
       }
 
       .title {

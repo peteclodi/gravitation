@@ -12,7 +12,7 @@ use gravitation_hud::{
 };
 use gravitation_render_wgpu::{CameraRenderView, OrbitCamera, RenderQualitySettings};
 use gravitation_sim::gravitation_core::units::km_to_au;
-use gravitation_sim::gravitation_core::{BodyKind, SimEvent, Vec3 as SimVec3};
+use gravitation_sim::gravitation_core::{BodyKind, ScenarioKind, SimEvent, Vec3 as SimVec3};
 use gravitation_sim::{
     dock_catalog, scenario_descriptor, ChallengeTracker, SimRuntime, SpaceshipInput,
     SpaceshipTelemetry, AUTO_ZOOM_STANDOFF_KM,
@@ -133,7 +133,13 @@ impl AppSession {
         let last_ship_telemetry =
             idle_ship_telemetry(runtime.spaceship().cruise_speed_au_per_sec());
 
-        let updater = UpdateManager::new();
+        let mut updater = UpdateManager::new();
+        updater.set_android_ipc_dir(
+            settings_path
+                .as_deref()
+                .and_then(std::path::Path::parent)
+                .map(std::path::Path::to_path_buf),
+        );
         hud.state
             .update
             .current_version
@@ -441,6 +447,12 @@ impl AppSession {
         match action {
             HudAction::LoadScenario(kind) => {
                 let desc = scenario_descriptor(kind);
+                let budget = if kind == ScenarioKind::CollidingGalaxies {
+                    self.quality.max_particles.min(30_000)
+                } else {
+                    8_000
+                };
+                self.runtime.set_max_particles(budget);
                 self.runtime.load_scenario(kind);
                 self.runtime
                     .set_relativity_mode(desc.default_relativity_mode);
@@ -642,6 +654,32 @@ impl AppSession {
                 self.hud
                     .state
                     .push_toast("Recentered on center of mass", 2.0);
+            }
+            HudAction::SyncLiveSolarSystemDate => {
+                let unix_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0.0, |d| d.as_secs_f64());
+                let jd_utc = gravitation_sim::gravitation_core::unix_secs_to_julian_date(unix_secs);
+                let desc = scenario_descriptor(ScenarioKind::OurSolarSystem);
+                self.runtime.set_max_particles(8_000);
+                self.runtime.load_solar_system_at_julian_date(jd_utc);
+                self.runtime
+                    .set_relativity_mode(desc.default_relativity_mode);
+                self.runtime.set_speed_of_light_scale(desc.default_c_scale);
+                self.hud.state.active_scenario = ScenarioKind::OurSolarSystem;
+                self.hud.state.days_per_second = desc.default_time_warp_days_per_sec;
+                self.orbit_camera.focus_origin_au = SimVec3::ZERO;
+                self.orbit_camera.followed_body_id = None;
+                self.orbit_camera.distance_au = desc.default_camera_distance_au;
+                self.orbit_camera.zoom_target_au = None;
+                self.hud.state.selected_body_id = None;
+                self.hud.state.followed_body_id = None;
+                self.pending_visual_events.clear();
+                self.cleared_all_trails = true;
+                self.hud.state.push_toast(
+                    format!("Synced Solar System to live JPL ephemeris (JD {jd_utc:.1})"),
+                    3.2,
+                );
             }
             HudAction::CheckForUpdates => {
                 self.updater.check_for_updates_async();

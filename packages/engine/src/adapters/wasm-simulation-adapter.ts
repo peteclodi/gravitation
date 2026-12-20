@@ -105,6 +105,10 @@ export class WasmSimulationAdapter implements SimulationPort {
     this.sim.load_scenario(scenario);
   }
 
+  public loadSolarSystemAtJd(jdUtc: number): void {
+    this.sim.load_solar_system_at_jd(jdUtc);
+  }
+
   public step(dtDays: number): void {
     this.sim.step(dtDays);
   }

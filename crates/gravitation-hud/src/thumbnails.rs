@@ -184,6 +184,51 @@ fn shade_body_pixel(kind: BodyKind, nx: f32, ny: f32, layers: &[Vec<u8>]) -> [f3
             Some([0.36, 0.62, 1.0]),
             [0.28, 0.49, 0.98],
         ),
+        BodyKind::Io => shade_procedural_moon(
+            nx,
+            ny,
+            0.68,
+            [0.95, 0.85, 0.28],
+            [0.72, 0.36, 0.12],
+            None,
+            true,
+        ),
+        BodyKind::Europa => shade_procedural_moon(
+            nx,
+            ny,
+            0.68,
+            [0.93, 0.91, 0.86],
+            [0.56, 0.35, 0.22],
+            None,
+            false,
+        ),
+        BodyKind::Ganymede => shade_procedural_moon(
+            nx,
+            ny,
+            0.70,
+            [0.74, 0.70, 0.64],
+            [0.34, 0.30, 0.26],
+            None,
+            false,
+        ),
+        BodyKind::Callisto => shade_procedural_moon(
+            nx,
+            ny,
+            0.68,
+            [0.42, 0.38, 0.34],
+            [0.22, 0.20, 0.18],
+            None,
+            false,
+        ),
+        BodyKind::Titan => shade_procedural_moon(
+            nx,
+            ny,
+            0.70,
+            [0.90, 0.66, 0.30],
+            [0.70, 0.44, 0.16],
+            Some([0.96, 0.66, 0.24]),
+            false,
+        ),
         BodyKind::Custom => shade_textured_planet(
             nx,
             ny,
@@ -615,6 +660,56 @@ fn shade_textured_planet(
                 mask,
             ],
         );
+    }
+    out
+}
+
+fn shade_procedural_moon(
+    nx: f32,
+    ny: f32,
+    sr: f32,
+    base_col: [f32; 3],
+    accent_col: [f32; 3],
+    atmo_rim: Option<[f32; 3]>,
+    volcanic: bool,
+) -> [f32; 4] {
+    let r = nx.hypot(ny);
+    let mut out = [0.0_f32; 4];
+    if let Some(rim_col) = atmo_rim {
+        let halo = (1.0 - ((r - sr) / 0.18).clamp(0.0, 1.0)).powf(2.4) * 0.44;
+        out = [
+            rim_col[0] * halo,
+            rim_col[1] * halo,
+            rim_col[2] * halo,
+            halo,
+        ];
+    }
+    let mask = smoothstep(sr + 0.03, sr - 0.03, r);
+    if mask > 0.0 {
+        let sx = (nx / sr).clamp(-1.0, 1.0);
+        let sy = (ny / sr).clamp(-1.0, 1.0);
+        let sz = (1.0 - sx * sx - sy * sy).max(0.0).sqrt();
+        let pat = 0.5
+            + 0.30 * (sx * 9.0 + sy * 6.0 + sz * 4.0).sin()
+            + 0.20 * (sy * 14.0 - sx * 11.0).cos();
+        let t = pat.clamp(0.0, 1.0);
+        let light = sun_diffuse(sx, sy, sz);
+        let (mut cr, mut cg, mut cb) = (
+            lerp(accent_col[0], base_col[0], t) * light,
+            lerp(accent_col[1], base_col[1], t) * light,
+            lerp(accent_col[2], base_col[2], t) * light,
+        );
+        if volcanic && pat > 0.86 {
+            cr = (cr + 0.45).min(1.0);
+            cg = (cg + 0.12).min(1.0);
+        }
+        if let Some(rim_col) = atmo_rim {
+            let f = (1.0 - sz).powf(2.6) * 0.55;
+            cr = (cr + rim_col[0] * f).min(1.0);
+            cg = (cg + rim_col[1] * f).min(1.0);
+            cb = (cb + rim_col[2] * f).min(1.0);
+        }
+        out = blend_over(out, [cr, cg, cb, mask]);
     }
     out
 }

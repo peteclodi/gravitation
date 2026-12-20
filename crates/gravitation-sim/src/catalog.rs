@@ -45,7 +45,7 @@ pub struct ScenarioDescriptor {
     pub default_c_scale: f64,
 }
 
-const CATALOG_ENTRIES: [BodyCatalogEntry; 19] = [
+const CATALOG_ENTRIES: [BodyCatalogEntry; 24] = [
     BodyCatalogEntry {
         kind: BodyKind::BlueGiant,
         name: "Blue Giant",
@@ -339,6 +339,88 @@ const CATALOG_ENTRIES: [BodyCatalogEntry; 19] = [
         dock_primary: false,
     },
     BodyCatalogEntry {
+        kind: BodyKind::Io,
+        name: "Io",
+        short_name: "Io",
+        category: BodyCategory::Moon,
+        mass_label: "0.015 M⊕",
+        radius_label: "1,822 km",
+        fact_card: "Most volcanically active body in the Solar System, flexed by Jupiter's tides.",
+        accent_rgb: [0.96, 0.84, 0.28],
+        texture_key: None,
+        has_clouds: false,
+        has_rings: false,
+        emissive_strength: 0.0,
+        exhibit_radius_au: 0.019,
+        dock_primary: false,
+    },
+    BodyCatalogEntry {
+        kind: BodyKind::Europa,
+        name: "Europa",
+        short_name: "Europa",
+        category: BodyCategory::Moon,
+        mass_label: "0.008 M⊕",
+        radius_label: "1,561 km",
+        fact_card: "Cracked water-ice crust hiding a vast salty subsurface ocean.",
+        accent_rgb: [0.84, 0.80, 0.72],
+        texture_key: None,
+        has_clouds: false,
+        has_rings: false,
+        emissive_strength: 0.0,
+        exhibit_radius_au: 0.017,
+        dock_primary: false,
+    },
+    BodyCatalogEntry {
+        kind: BodyKind::Ganymede,
+        name: "Ganymede",
+        short_name: "Ganymede",
+        category: BodyCategory::Moon,
+        mass_label: "0.025 M⊕",
+        radius_label: "2,634 km",
+        fact_card:
+            "Largest moon in the Solar System — bigger than Mercury, with its own magnetosphere.",
+        accent_rgb: [0.68, 0.63, 0.57],
+        texture_key: None,
+        has_clouds: false,
+        has_rings: false,
+        emissive_strength: 0.0,
+        exhibit_radius_au: 0.021,
+        dock_primary: false,
+    },
+    BodyCatalogEntry {
+        kind: BodyKind::Callisto,
+        name: "Callisto",
+        short_name: "Callisto",
+        category: BodyCategory::Moon,
+        mass_label: "0.018 M⊕",
+        radius_label: "2,410 km",
+        fact_card:
+            "Ancient, heavily cratered icy world outside Jupiter's fiercest radiation belts.",
+        accent_rgb: [0.54, 0.50, 0.45],
+        texture_key: None,
+        has_clouds: false,
+        has_rings: false,
+        emissive_strength: 0.0,
+        exhibit_radius_au: 0.020,
+        dock_primary: false,
+    },
+    BodyCatalogEntry {
+        kind: BodyKind::Titan,
+        name: "Titan",
+        short_name: "Titan",
+        category: BodyCategory::Moon,
+        mass_label: "0.0225 M⊕",
+        radius_label: "2,575 km",
+        fact_card: "Saturn's hazy orange moon with thick nitrogen air and liquid methane lakes.",
+        accent_rgb: [0.88, 0.64, 0.30],
+        texture_key: None,
+        has_clouds: false,
+        has_rings: false,
+        emissive_strength: 0.0,
+        exhibit_radius_au: 0.021,
+        dock_primary: false,
+    },
+    BodyCatalogEntry {
         kind: BodyKind::Custom,
         name: "Custom Body",
         short_name: "Custom",
@@ -356,11 +438,11 @@ const CATALOG_ENTRIES: [BodyCatalogEntry; 19] = [
     },
 ];
 
-const SCENARIO_DESCRIPTORS: [ScenarioDescriptor; 7] = [
+const SCENARIO_DESCRIPTORS: [ScenarioDescriptor; 8] = [
     ScenarioDescriptor {
         kind: ScenarioKind::OurSolarSystem,
         title: "Our Solar System",
-        tagline: "All 8 planets (Mercury through Neptune), Earth's Moon & Saturn's rings.",
+        tagline: "All 8 planets, Earth's Moon, 4 Galilean moons, Titan & analytical rings.",
         default_camera_distance_au: 22.0,
         default_time_warp_days_per_sec: 12.0,
         default_relativity_mode: RelativityMode::PostNewtonianFull,
@@ -412,6 +494,15 @@ const SCENARIO_DESCRIPTORS: [ScenarioDescriptor; 7] = [
         default_c_scale: 1.0,
     },
     ScenarioDescriptor {
+        kind: ScenarioKind::CollidingGalaxies,
+        title: "Colliding Galaxies",
+        tagline: "Two merging spiral galaxies & 10,000+ stars driven by Barnes-Hut gravity.",
+        default_camera_distance_au: 34.0,
+        default_time_warp_days_per_sec: 30.0,
+        default_relativity_mode: RelativityMode::PostNewtonian1PN,
+        default_c_scale: 1.0,
+    },
+    ScenarioDescriptor {
         kind: ScenarioKind::BlankCosmos,
         title: "Blank Cosmos",
         tagline: "Empty space — spawn your own gravitational sandbox.",
@@ -427,15 +518,15 @@ pub fn catalog_entry(kind: BodyKind) -> &'static BodyCatalogEntry {
     CATALOG_ENTRIES
         .iter()
         .find(|entry| entry.kind == kind)
-        .unwrap_or(&CATALOG_ENTRIES[18])
+        .unwrap_or(&CATALOG_ENTRIES[23])
 }
 
 /// All spawnable catalog entries (excludes `Custom`).
 pub fn dock_catalog() -> &'static [BodyCatalogEntry] {
-    &CATALOG_ENTRIES[..18]
+    &CATALOG_ENTRIES[..23]
 }
 
-/// All 7 built-in scenario descriptors.
+/// All 8 built-in scenario descriptors.
 pub fn scenario_descriptors() -> &'static [ScenarioDescriptor] {
     &SCENARIO_DESCRIPTORS
 }

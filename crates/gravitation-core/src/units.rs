@@ -59,6 +59,21 @@ pub const URANUS_MASS_SOLAR: f64 = 4.366_244e-5;
 /// Neptune mass in solar masses.
 pub const NEPTUNE_MASS_SOLAR: f64 = 5.151_389e-5;
 
+/// Io mass in solar masses (8.9319e22 kg).
+pub const IO_MASS_SOLAR: f64 = 4.491_8e-8;
+
+/// Europa mass in solar masses (4.7998e22 kg).
+pub const EUROPA_MASS_SOLAR: f64 = 2.413_8e-8;
+
+/// Ganymede mass in solar masses (1.4819e23 kg).
+pub const GANYMEDE_MASS_SOLAR: f64 = 7.452_5e-8;
+
+/// Callisto mass in solar masses (1.0759e23 kg).
+pub const CALLISTO_MASS_SOLAR: f64 = 5.410_7e-8;
+
+/// Titan mass in solar masses (1.3452e23 kg).
+pub const TITAN_MASS_SOLAR: f64 = 6.765_0e-8;
+
 /// Solar nominal radius in AU (695,700 km).
 pub const SOLAR_RADIUS_AU: f64 = 695_700_000.0 / AU_METERS;
 
@@ -88,6 +103,21 @@ pub const URANUS_RADIUS_AU: f64 = 25_362_000.0 / AU_METERS;
 
 /// Neptune mean radius in AU (24,622 km).
 pub const NEPTUNE_RADIUS_AU: f64 = 24_622_000.0 / AU_METERS;
+
+/// Io mean radius in AU (1,821.6 km).
+pub const IO_RADIUS_AU: f64 = 1_821_600.0 / AU_METERS;
+
+/// Europa mean radius in AU (1,560.8 km).
+pub const EUROPA_RADIUS_AU: f64 = 1_560_800.0 / AU_METERS;
+
+/// Ganymede mean radius in AU (2,634.1 km).
+pub const GANYMEDE_RADIUS_AU: f64 = 2_634_100.0 / AU_METERS;
+
+/// Callisto mean radius in AU (2,410.3 km).
+pub const CALLISTO_RADIUS_AU: f64 = 2_410_300.0 / AU_METERS;
+
+/// Titan mean radius in AU (2,574.7 km).
+pub const TITAN_RADIUS_AU: f64 = 2_574_700.0 / AU_METERS;
 
 /// Stefan-Boltzmann constant in SI (`W * m^(-2) * K^(-4)`).
 pub const STEFAN_BOLTZMANN_SI: f64 = 5.670_374_419e-8;

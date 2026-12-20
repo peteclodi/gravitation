@@ -12,6 +12,7 @@ export const SCENARIO_OPTIONS: readonly ScenarioOption[] = [
   { kind: ScenarioKind.JupiterGravityAssist, label: 'Jupiter Gravity Assist' },
   { kind: ScenarioKind.EinsteinsRelativityLab, label: "Einstein's Relativity Lab" },
   { kind: ScenarioKind.RocheTidalShredding, label: 'Roche Tidal Shredding' },
+  { kind: ScenarioKind.CollidingGalaxies, label: 'Colliding Galaxies' },
   { kind: ScenarioKind.BlankCosmos, label: 'Blank Cosmos' },
 ];
 

@@ -15,6 +15,7 @@ import {
  */
 export interface SimulationPort {
   loadScenario(scenario: ScenarioKind): void;
+  loadSolarSystemAtJd(jdUtc: number): void;
   step(dtDays: number): void;
   addPresetBody(kind: BodyKind, position: Vec3Data, velocity: Vec3Data): number;
   addBodyAutoOrbit(

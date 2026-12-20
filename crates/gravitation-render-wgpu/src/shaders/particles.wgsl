@@ -30,8 +30,8 @@ fn vs_main(
     );
     let corner = corners[vid];
     let temp = clamp(inst_pos_temp.w, 0.0, 1.0);
-    // Crisp, fine icy particles for planetary rings so Cassini/Encke gaps stay razor-sharp.
-    let size = params.cam_right.w * mix(0.32, 1.85, smoothstep(0.05, 0.45, temp));
+    // Delicate icy sparkle particles sit inside analytical ring_disk.wgsl sheets without confetti.
+    let size = params.cam_right.w * mix(0.22, 1.65, smoothstep(0.05, 0.45, temp));
     let world = inst_pos_temp.xyz
         + params.cam_right.xyz * (corner.x * size)
         + params.cam_up.xyz * (corner.y * size);
@@ -87,6 +87,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let falloff = exp(-r2 * 4.2);
     let shadow = select(1.0, saturn_eclipse_shadow(in.world_pos), in.temp_norm < 0.36);
     let color = blackbody_ramp(in.temp_norm) * shadow;
-    let alpha = falloff * mix(0.55, 0.92, in.temp_norm);
+    let alpha = falloff * mix(0.28, 0.88, in.temp_norm);
     return vec4<f32>(color * alpha, alpha);
 }

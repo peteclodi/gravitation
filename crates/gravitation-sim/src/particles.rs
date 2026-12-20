@@ -448,6 +448,91 @@ impl TestParticleCloud {
         self.render_f32.resize(self.len() * PARTICLE_STRIDE, 0.0);
     }
 
+    /// Spawn a spiral galaxy disk around a supermassive core with logarithmic spiral arms.
+    /// Stars use `temp_norm` in `[0.04, 0.96]` so the shader tints arms blue-white and cores golden-amber.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_spiral_galaxy(
+        &mut self,
+        center_pos: Vec3,
+        center_vel: Vec3,
+        core_mass: f64,
+        disk_radius_au: f64,
+        tilt_x_rad: f64,
+        tilt_y_rad: f64,
+        count: usize,
+        warm_bias: f32,
+        seed: u64,
+    ) {
+        if core_mass <= 0.0 || disk_radius_au <= 0.0 {
+            return;
+        }
+        let room = self.max_particles.saturating_sub(self.len());
+        let to_spawn = count.min(room);
+        if to_spawn == 0 {
+            return;
+        }
+        let mut rng = Xorshift64::new(seed);
+        let mu = G * core_mass;
+        let two_pi = 2.0 * std::f64::consts::PI;
+        let (sx, cx) = tilt_x_rad.sin_cos();
+        let (sy, cy) = tilt_y_rad.sin_cos();
+
+        for i in 0..to_spawn {
+            // Two dominant spiral arms with radial exponential profile.
+            let u = rng.next_f64();
+            let r_norm = u.powf(0.68);
+            let r = disk_radius_au * (0.07 + 0.93 * r_norm);
+            let arm = if (i & 1) == 0 {
+                0.0
+            } else {
+                std::f64::consts::PI
+            };
+            let swirl = r_norm * 4.4;
+            let scatter = (rng.next_f64() - 0.5) * (0.45 + 0.55 * r_norm);
+            let theta = (arm + swirl + scatter).rem_euclid(two_pi);
+            let z_local = (rng.next_f64() - 0.5) * disk_radius_au * (0.04 + 0.08 * (1.0 - r_norm));
+
+            let (sin_t, cos_t) = theta.sin_cos();
+            let lx = r * cos_t;
+            let ly = r * sin_t;
+
+            // Rotate by tilt_x then tilt_y for dramatic 3D collision plane.
+            let ry1 = ly * cx - z_local * sx;
+            let rz1 = ly * sx + z_local * cx;
+            let rx = lx * cy + rz1 * sy;
+            let rz = -lx * sy + rz1 * cy;
+
+            // Slightly softened circular speed keeps arms cohesive while allowing tidal tails.
+            let soft_r = (r * r + (disk_radius_au * 0.08).powi(2)).sqrt();
+            let v_circ = (mu / soft_r).sqrt();
+            let lvx = -v_circ * sin_t;
+            let lvy = v_circ * cos_t;
+            let rvy1 = lvy * cx;
+            let rvz1 = lvy * sx;
+            let rvx = lvx * cy + rvz1 * sy;
+            let rvz = -lvx * sy + rvz1 * cy;
+
+            self.pos.push(center_pos.x + rx);
+            self.pos.push(center_pos.y + ry1);
+            self.pos.push(center_pos.z + rz);
+
+            self.vel.push(center_vel.x + rvx);
+            self.vel.push(center_vel.y + rvy1);
+            self.vel.push(center_vel.z + rvz);
+
+            // Golden-amber core (~0.55..0.85) transitioning to blue-white O/B spiral arms (~0.04..0.14)
+            let temp = if r_norm < 0.25 {
+                (0.55 + warm_bias * 0.22 + rng.next_f64() as f32 * 0.14).clamp(0.45, 0.92)
+            } else {
+                (0.04 + r_norm as f32 * 0.08 + warm_bias * 0.18 + rng.next_f64() as f32 * 0.05)
+                    .clamp(0.03, 0.42)
+            };
+            self.temp_norm.push(temp);
+            self.push_free_meta();
+        }
+        self.render_f32.resize(self.len() * PARTICLE_STRIDE, 0.0);
+    }
+
     fn compute_accel(&mut self, bodies: &[Body]) {
         let count = self.len();
         self.acc_scratch.resize(count * 3, 0.0);
@@ -569,10 +654,14 @@ impl TestParticleCloud {
         }
 
         // Smooth radiative cooling toward icy ambient temperature (0.16) for free debris only.
-        let cool = (-dt_days.abs() * 0.035).exp() as f32;
-        for (i, temp) in self.temp_norm.iter_mut().enumerate() {
-            if self.host_id[i] == 0 && *temp > 0.16 {
-                *temp = 0.16 + (*temp - 0.16) * cool;
+        // Skip cooling for galaxy-star clouds (> 1200 free particles without host binding).
+        let free_count = self.host_id.iter().filter(|id| **id == 0).count();
+        if free_count <= 2_500 {
+            let cool = (-dt_days.abs() * 0.035).exp() as f32;
+            for (i, temp) in self.temp_norm.iter_mut().enumerate() {
+                if self.host_id[i] == 0 && *temp > 0.16 {
+                    *temp = 0.16 + (*temp - 0.16) * cool;
+                }
             }
         }
     }

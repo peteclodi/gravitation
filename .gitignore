@@ -29,6 +29,8 @@ ui-debug.log
 .env
 .env.local
 .env.*.local
+*.jks
+*.keystore
 
 # OS & editor
 .DS_Store

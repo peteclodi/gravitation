@@ -458,11 +458,11 @@ mod tests {
     }
 
     #[test]
-    fn thumbnails_generate_non_empty_distinct_rgba_for_all_18_dock_bodies() {
+    fn thumbnails_generate_non_empty_distinct_rgba_for_all_23_dock_bodies() {
         let layers = gravitation_render_wgpu::decode_all_atlas_layers(128, 64)
             .expect("decode embedded NASA layers");
         let entries = gravitation_sim::dock_catalog();
-        assert_eq!(entries.len(), 18);
+        assert_eq!(entries.len(), 23);
 
         let mut earth_hash = Vec::new();
         let mut saturn_hash = Vec::new();

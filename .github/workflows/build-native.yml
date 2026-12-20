@@ -312,14 +312,39 @@ jobs:
         run: cargo install cargo-ndk --locked
 
       - name: Cross-compile native Rust libraries (arm64-v8a, armeabi-v7a, x86_64)
-        run: cargo ndk -P 26 -t arm64-v8a -t armeabi-v7a -t x86_64 -o apps/android-native/android/app/src/main/jniLibs build --release -p gravitation-android
+        env:
+          GRAVITATION_APP_VERSION: "2.0.${{ github.run_number }}"
+          GRAVITATION_BUILD_SHA: "${{ github.sha }}"
+          GRAVITATION_RUN_ID: "${{ github.run_id }}"
+        run: |
+          export GRAVITATION_BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          cargo ndk -P 26 -t arm64-v8a -t armeabi-v7a -t x86_64 -o apps/android-native/android/app/src/main/jniLibs build --release -p gravitation-android
 
       - name: Assemble zero-WebView multi-ABI Android APK
         working-directory: apps/android-native/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          GRAVITATION_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          GRAVITATION_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          GRAVITATION_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../../../gravitation-fire-hd10-chromebook-native.apk
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${GRAVITATION_KEYSTORE_PASSWORD:-}" ] && [ -n "${GRAVITATION_KEY_ALIAS:-}" ] && [ -n "${GRAVITATION_KEY_PASSWORD:-}" ]; then
+            echo "Signing persistent release APK (enables seamless 1-tap sideload upgrades)"
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/release.jks"
+            chmod 600 "${RUNNER_TEMP}/release.jks"
+            export GRAVITATION_KEYSTORE_PATH="${RUNNER_TEMP}/release.jks"
+            ./gradlew assembleRelease -PgravitationVersionCode="${GITHUB_RUN_NUMBER}" -PgravitationVersionName="2.0.${GITHUB_RUN_NUMBER}"
+            cp app/build/outputs/apk/release/app-release.apk ../../../gravitation-fire-hd10-chromebook-native.apk
+          else
+            echo "::notice::ANDROID_KEYSTORE_* secrets not configured yet — assembling debug-signed APK"
+            ./gradlew assembleDebug -PgravitationVersionCode="${GITHUB_RUN_NUMBER}" -PgravitationVersionName="2.0.${GITHUB_RUN_NUMBER}"
+            cp app/build/outputs/apk/debug/app-debug.apk ../../../gravitation-fire-hd10-chromebook-native.apk
+          fi
+
+      - name: Clean up temporary Android keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.jks"
 
       - name: Upload Fire HD 10 & Intel Chromebook Native APK
         uses: actions/upload-artifact@v4

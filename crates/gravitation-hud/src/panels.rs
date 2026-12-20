@@ -84,6 +84,7 @@ pub enum HudAction {
     SetCruiseSpeed(f64),
     SpaceshipBrake,
     RecenterOnCenterOfMass,
+    SyncLiveSolarSystemDate,
     CheckForUpdates,
     InstallAvailableUpdate,
 }
@@ -388,10 +389,18 @@ pub fn draw_top_bar(
                                 .small(),
                         );
                     }
-                    UpdatePhase::Idle
-                    | UpdatePhase::Checking
-                    | UpdatePhase::UpToDate
-                    | UpdatePhase::Error(_) => {}
+                    UpdatePhase::Idle | UpdatePhase::UpToDate | UpdatePhase::Error(_) => {
+                        if ui
+                            .small_button("Updates")
+                            .on_hover_text("Check cloud for newer app releases")
+                            .clicked()
+                        {
+                            actions.push(HudAction::CheckForUpdates);
+                        }
+                    }
+                    UpdatePhase::Checking => {
+                        ui.label(RichText::new("Checking…").color(ACCENT_CYAN).small());
+                    }
                 }
             });
         });
@@ -420,6 +429,17 @@ pub fn draw_object_roster(
                         .color(TEXT_MUTED)
                         .small(),
                 );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .small_button("Today (JPL)")
+                        .on_hover_text(
+                            "Sync Our Solar System planets & major moons to today's real NASA JPL ephemeris positions",
+                        )
+                        .clicked()
+                    {
+                        actions.push(HudAction::SyncLiveSolarSystemDate);
+                    }
+                });
             });
             ui.separator();
 
