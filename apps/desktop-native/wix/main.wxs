@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <?ifndef BuildVersion ?>
+    <?define BuildVersion = "2.0.0.0" ?>
+  <?endif ?>
   <Product
     Id="*"
     Name="Gravitation"
     Language="1033"
-    Version="2.0.0.0"
+    Version="$(var.BuildVersion)"
     Manufacturer="Pete Clodi"
     UpgradeCode="8E3C6F72-5C2A-4D1B-9F2E-1B0D7A5E3C42">
 
@@ -15,7 +18,7 @@
       Platform="x64"
       Description="Gravitation — True Native Relativistic N-Body Simulator (wgpu DX12/Vulkan)" />
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Gravitation is already installed." />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Gravitation is already installed." AllowSameVersionUpgrades="yes" />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="GravitationIcon" SourceFile="assets\icons\icon.ico" />

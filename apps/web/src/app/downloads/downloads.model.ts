@@ -128,10 +128,12 @@ export function formatBuildDate(isoString: string): string {
   if (Number.isNaN(parsed.getTime())) {
     return 'Latest build';
   }
-  return parsed.toLocaleDateString('en-US', {
+  return parsed.toLocaleString('en-US', {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
   });
 }
 

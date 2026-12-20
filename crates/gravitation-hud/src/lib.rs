@@ -20,6 +20,7 @@ pub use format::{
 pub use guard::{AdaptivePerformanceGuard, PersistedNativeSettings};
 pub use panels::{
     CatalogTabFilter, FlightMode, HudAction, HudState, SpawnPlacementMode, ToastMessage,
+    UpdateHudState, UpdatePhase,
 };
 pub use theme::apply_cosmic_theme;
 
@@ -386,6 +387,60 @@ mod tests {
         });
         assert!(saw_shield, "expected SHIELD ACTIVE alert in cockpit output");
         ship_out.full_output.textures_delta.clear();
+    }
+
+    #[test]
+    fn top_bar_renders_update_pill_for_available_and_downloading() {
+        let mut hud = GravitationHud::new();
+        hud.state.show_relativity_lab = true;
+        hud.state.update = UpdateHudState {
+            current_version: "2.0.10".to_owned(),
+            current_short_sha: "b9d9788".to_owned(),
+            phase: UpdatePhase::Available {
+                version: "2.0.11".to_owned(),
+                short_sha: "abcdef1".to_owned(),
+                size_label: "11.1 MB".to_owned(),
+                can_auto_install: true,
+            },
+        };
+        let runtime = SimRuntime::new(ScenarioKind::OurSolarSystem);
+        let quality = RenderQualitySettings::for_tier(NativeQualityTier::High);
+        let challenges = ChallengeSnapshot::default();
+        let ship = sample_cockpit_telemetry(false);
+
+        let mut avail_out = hud.run_frame(
+            raw_input_1280x720(),
+            0.016,
+            &runtime,
+            &ship,
+            &quality,
+            &challenges,
+            60.0,
+        );
+        let saw_update_btn = avail_out.full_output.shapes.iter().any(|cs| {
+            matches!(&cs.shape, egui::epaint::Shape::Text(ts) if ts.galley.job.text.contains("Update v2.0.11"))
+        });
+        assert!(saw_update_btn, "expected Update v2.0.11 pill in top bar");
+        avail_out.full_output.textures_delta.clear();
+
+        hud.state.update.phase = UpdatePhase::Downloading {
+            version: "2.0.11".to_owned(),
+            progress: 0.42,
+        };
+        let mut dl_out = hud.run_frame(
+            raw_input_1280x720(),
+            0.016,
+            &runtime,
+            &ship,
+            &quality,
+            &challenges,
+            60.0,
+        );
+        let saw_progress = dl_out.full_output.shapes.iter().any(|cs| {
+            matches!(&cs.shape, egui::epaint::Shape::Text(ts) if ts.galley.job.text.contains("42%"))
+        });
+        assert!(saw_progress, "expected download progress in HUD output");
+        dl_out.full_output.textures_delta.clear();
     }
 
     #[test]

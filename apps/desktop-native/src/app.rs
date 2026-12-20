@@ -258,6 +258,12 @@ impl DesktopApp {
         let height = gpu.surface_config.height.max(1);
 
         let (full_output, dt_days) = gpu.session.step_frame(dt_sec, width, height, raw_input);
+        if gpu.session.exit_requested {
+            diag::log_info("Exiting cleanly to complete in-app update");
+            gpu.session.save_settings();
+            event_loop.exit();
+            return Ok(());
+        }
         gpu.egui_state
             .handle_platform_output(&gpu.window, full_output.platform_output.clone());
 
@@ -400,7 +406,13 @@ impl ApplicationHandler for DesktopApp {
             existing,
             &self.config,
         ) {
-            Ok(gpu) => {
+            Ok(mut gpu) => {
+                if self.config.smoke_test_frames.is_none()
+                    && self.config.write_diagnostic_dump.is_none()
+                    && cfg!(not(target_os = "android"))
+                {
+                    gpu.session.updater.check_for_updates_async();
+                }
                 gpu.window.request_redraw();
                 self.gpu = Some(gpu);
             }

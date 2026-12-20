@@ -65,9 +65,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build standalone native Windows executable + PDB symbols
+        shell: pwsh
         env:
           CARGO_PROFILE_RELEASE_DEBUG: "true"
-        run: cargo build -p gravitation-desktop --release
+          GRAVITATION_APP_VERSION: "2.0.${{ github.run_number }}"
+          GRAVITATION_BUILD_SHA: "${{ github.sha }}"
+          GRAVITATION_RUN_ID: "${{ github.run_id }}"
+        run: |
+          $env:GRAVITATION_BUILT_AT = (Get-Date).ToUniversalTime().ToString("o")
+          cargo build -p gravitation-desktop --release
 
       - name: Validate PDB symbols & MiniDump inspection (cdb.exe)
         shell: pwsh
@@ -183,7 +189,10 @@ jobs:
           Copy-Item target\release\gravitation.pdb dist-windows\gravitation.pdb -Force
           Compress-Archive -Path dist-windows\gravitation.exe,dist-windows\gravitation.pdb -DestinationPath dist-windows\Gravitation-Windows-x86_64-portable.zip -Force
           if ($env:WIX -and (Test-Path "$env:WIX\bin\candle.exe")) {
-            & "$env:WIX\bin\candle.exe" -arch x64 -out dist-windows\main.wixobj apps\desktop-native\wix\main.wxs
+            $msiBuild = [Math]::Max(1, ([int]$env:GITHUB_RUN_NUMBER) % 65535)
+            $msiVersion = "2.0.$msiBuild.0"
+            Write-Host "Packaging WiX MSI version $msiVersion"
+            & "$env:WIX\bin\candle.exe" -arch x64 "-dBuildVersion=$msiVersion" -out dist-windows\main.wixobj apps\desktop-native\wix\main.wxs
             & "$env:WIX\bin\light.exe" -ext WixUIExtension -out dist-windows\Gravitation-Windows-x86_64.msi dist-windows\main.wixobj
             Remove-Item dist-windows\main.wixobj -Force -ErrorAction SilentlyContinue
           } else {
@@ -226,7 +235,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build native Linux x86_64 binary (Chromebook Crostini)
-        run: cargo build -p gravitation-desktop --release --features linux-audio
+        env:
+          GRAVITATION_APP_VERSION: "2.0.${{ github.run_number }}"
+          GRAVITATION_BUILD_SHA: "${{ github.sha }}"
+          GRAVITATION_RUN_ID: "${{ github.run_id }}"
+        run: |
+          export GRAVITATION_BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          cargo build -p gravitation-desktop --release --features linux-audio
 
       - name: Package ChromeOS Crostini .deb installer
         run: |
@@ -235,9 +250,9 @@ jobs:
           cp target/release/gravitation pkg-deb/usr/bin/gravitation
           chmod 755 pkg-deb/usr/bin/gravitation
           cp assets/icons/128x128.png pkg-deb/usr/share/icons/hicolor/128x128/apps/gravitation.png
-          cat > pkg-deb/DEBIAN/control <<'EOF'
+          cat > pkg-deb/DEBIAN/control <<EOF
           Package: gravitation
-          Version: 2.0.0
+          Version: 2.0.${GITHUB_RUN_NUMBER}
           Section: science
           Priority: optional
           Architecture: amd64
@@ -357,7 +372,8 @@ jobs:
             --firebase-dir dist-downloads-firebase \
             --commit-sha "$GITHUB_SHA" \
             --run-id "$GITHUB_RUN_ID" \
-            --version "2.0.0"
+            --run-number "$GITHUB_RUN_NUMBER" \
+            --version "2.0.${GITHUB_RUN_NUMBER}"
 
       - name: Check public releases repository token
         id: check_release_token
@@ -377,23 +393,18 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
         run: |
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          NOTES="Automated native builds for Windows (x64 .msi / .exe), Amazon Fire HD 10 & Android (.apk), and Intel Chromebook Linux (.deb) from commit ${SHORT_SHA} (CI run ${GITHUB_RUN_ID}). Browse with install guides at https://gravitation-8f550.web.app/downloads"
+          BUILT_UTC="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          TITLE="Gravitation v2.0.${GITHUB_RUN_NUMBER} (${SHORT_SHA})"
+          NOTES="Automated native builds for Windows (x64 .msi / .exe), Amazon Fire HD 10 & Android (.apk), and Intel Chromebook Linux (.deb) from commit ${SHORT_SHA} (Build #${GITHUB_RUN_NUMBER}, CI run ${GITHUB_RUN_ID}, built ${BUILT_UTC}). Browse with install guides at https://gravitation-8f550.web.app/downloads"
           if gh release view latest --repo peteclodi/gravitation-releases >/dev/null 2>&1; then
-            gh release upload latest dist-downloads/* --repo peteclodi/gravitation-releases --clobber
-            gh release edit latest \
-              --repo peteclodi/gravitation-releases \
-              --target main \
-              --title "Gravitation v2.0.0 (Latest Native Builds)" \
-              --notes "$NOTES" \
-              --latest
-          else
-            gh release create latest dist-downloads/* \
-              --repo peteclodi/gravitation-releases \
-              --target main \
-              --title "Gravitation v2.0.0 (Latest Native Builds)" \
-              --notes "$NOTES" \
-              --latest
+            gh release delete latest --repo peteclodi/gravitation-releases --yes --cleanup-tag
           fi
+          gh release create latest dist-downloads/* \
+            --repo peteclodi/gravitation-releases \
+            --target main \
+            --title "$TITLE" \
+            --notes "$NOTES" \
+            --latest
 
       - name: Check Firebase service account secret
         id: check_sa

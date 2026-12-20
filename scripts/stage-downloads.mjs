@@ -125,6 +125,7 @@ async function main() {
   const firebaseDir = args.get('--firebase-dir') || 'dist-downloads-firebase';
   const commitSha = (args.get('--commit-sha') || 'unknown').trim();
   const runId = (args.get('--run-id') || '').trim();
+  const runNumberRaw = (args.get('--run-number') || '').trim();
   const appVersion = (args.get('--version') || '2.0.0').trim();
   const baseUrl = assertSafeUrl(args.get('--base-url') || DOWNLOADS_BASE_URL_DEFAULT);
 
@@ -187,6 +188,7 @@ async function main() {
   }
 
   const safeRunId = /^[0-9]+$/.test(runId) ? runId : '';
+  const safeRunNumber = /^[0-9]+$/.test(runNumberRaw) ? Number.parseInt(runNumberRaw, 10) : null;
   const manifest = {
     schemaVersion: 1,
     appVersion,
@@ -194,6 +196,7 @@ async function main() {
     shortSha: commitSha.slice(0, 7),
     builtAt: new Date().toISOString(),
     runId: safeRunId || null,
+    runNumber: safeRunNumber,
     runUrl: PUBLIC_RELEASE_URL,
     artifacts: stagedArtifacts,
   };

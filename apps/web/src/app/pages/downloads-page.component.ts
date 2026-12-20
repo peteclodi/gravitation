@@ -44,6 +44,16 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
               v{{ m.appVersion }} · {{ m.shortSha }} · {{ formatDate(m.builtAt) }}
             </span>
           }
+          <button
+            type="button"
+            class="hud-btn refresh-btn"
+            [disabled]="manifestResource.isLoading()"
+            title="Check for newer release"
+            aria-label="Refresh release manifest"
+            (click)="refreshManifest()"
+          >
+            ↻
+          </button>
           <a routerLink="/" class="hud-btn nav-cta">← Launch Web Simulator</a>
         </div>
       </header>
@@ -428,6 +438,18 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
         background: rgba(20, 32, 56, 0.75);
         border: 1px solid var(--border-subtle);
         color: var(--text-secondary);
+      }
+
+      .refresh-btn {
+        min-width: 34px;
+        padding: 5px 9px;
+        font-size: 14px;
+        line-height: 1;
+      }
+
+      .refresh-btn:disabled {
+        opacity: 0.5;
+        cursor: wait;
       }
 
       .nav-cta {
@@ -864,7 +886,8 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
           padding: 18px;
         }
         .release-pill {
-          display: none;
+          font-size: 10px;
+          padding: 4px 8px;
         }
       }
     `,
@@ -877,24 +900,45 @@ export class DownloadsPageComponent {
   protected readonly formatBytes = formatBytes;
   protected readonly formatDate = formatBuildDate;
   protected readonly copiedKey = signal<string | null>(null);
+  protected readonly refreshTick = signal<number>(0);
 
-  protected readonly manifestResource = resource<DownloadsManifest | null, undefined>({
+  protected readonly manifestResource = resource<DownloadsManifest | null, number>({
+    params: () => this.refreshTick(),
     loader: async () => {
-      const response = await fetch('/downloads/manifest.json', {
-        cache: 'no-cache',
-        credentials: 'omit',
-      });
-      if (!response.ok) {
-        throw new Error(`Manifest request failed with status ${response.status}`);
+      const ts = Date.now();
+      const urls = [
+        `https://gravitation-8f550-downloads.web.app/manifest.json?ts=${ts}`,
+        `/downloads/manifest.json?ts=${ts}`,
+      ];
+      let lastError: unknown = new Error('Manifest request failed');
+      for (const url of urls) {
+        try {
+          const response = await fetch(url, {
+            cache: 'no-store',
+            credentials: 'omit',
+          });
+          if (!response.ok) {
+            lastError = new Error(`Manifest request failed with status ${response.status}`);
+            continue;
+          }
+          const raw: unknown = await response.json();
+          const parsed = parseDownloadsManifest(raw);
+          if (parsed === null) {
+            lastError = new Error('Invalid downloads manifest format');
+            continue;
+          }
+          return parsed;
+        } catch (err: unknown) {
+          lastError = err;
+        }
       }
-      const raw: unknown = await response.json();
-      const parsed = parseDownloadsManifest(raw);
-      if (parsed === null) {
-        throw new Error('Invalid downloads manifest format');
-      }
-      return parsed;
+      throw lastError instanceof Error ? lastError : new Error('Manifest request failed');
     },
   });
+
+  protected refreshManifest(): void {
+    this.refreshTick.update((n) => n + 1);
+  }
 
   protected readonly manifest = computed<DownloadsManifest | null>(() =>
     this.manifestResource.hasValue() ? (this.manifestResource.value() ?? null) : null,

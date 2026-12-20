@@ -3,6 +3,7 @@ import {
   DetectedDevice,
   detectUserDevice,
   DownloadPlatform,
+  formatBuildDate,
   formatBytes,
   parseDownloadsManifest,
   recommendedPlatformForDevice,
@@ -85,6 +86,13 @@ describe('downloads.model', () => {
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(2048)).toBe('2 KB');
     expect(formatBytes(18 * 1024 * 1024)).toBe('18.0 MB');
+  });
+
+  it('formats build timestamps with date and time', () => {
+    const formatted = formatBuildDate('2026-12-20T15:36:44.397Z');
+    expect(formatted).toContain('2026');
+    expect(formatted).toContain(':');
+    expect(formatBuildDate('not-a-date')).toBe('Latest build');
   });
 
   it('parses valid manifests and rejects untrusted URLs or path traversal', () => {

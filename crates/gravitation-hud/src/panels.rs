@@ -80,6 +80,48 @@ pub enum HudAction {
     ZeroBarycenterMomentum,
     SetCruiseSpeed(f64),
     SpaceshipBrake,
+    CheckForUpdates,
+    InstallAvailableUpdate,
+}
+
+/// Lifecycle state for the native cloud auto-updater.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UpdatePhase {
+    Idle,
+    Checking,
+    UpToDate,
+    Available {
+        version: String,
+        short_sha: String,
+        size_label: String,
+        can_auto_install: bool,
+    },
+    Downloading {
+        version: String,
+        progress: f32,
+    },
+    Installing {
+        version: String,
+    },
+    Error(String),
+}
+
+/// UI metadata and live phase for in-app updates.
+#[derive(Debug, Clone)]
+pub struct UpdateHudState {
+    pub current_version: String,
+    pub current_short_sha: String,
+    pub phase: UpdatePhase,
+}
+
+impl Default for UpdateHudState {
+    fn default() -> Self {
+        Self {
+            current_version: "2.0.0".to_owned(),
+            current_short_sha: "dev".to_owned(),
+            phase: UpdatePhase::Idle,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -114,6 +156,7 @@ pub struct HudState {
     pub dock_tab: CatalogTabFilter,
     pub auto_downgraded: bool,
     pub toast: Option<ToastMessage>,
+    pub update: UpdateHudState,
 }
 
 impl Default for HudState {
@@ -141,6 +184,7 @@ impl Default for HudState {
             dock_tab: CatalogTabFilter::StarsAndWorlds,
             auto_downgraded: false,
             toast: None,
+            update: UpdateHudState::default(),
         }
     }
 }
@@ -284,6 +328,55 @@ pub fn draw_top_bar(
                         .monospace()
                         .small(),
                 );
+                match &state.update.phase {
+                    UpdatePhase::Available {
+                        version,
+                        short_sha,
+                        size_label,
+                        can_auto_install,
+                    } => {
+                        let tip = if *can_auto_install {
+                            format!(
+                                "Update to v{version} ({short_sha}, {size_label}) — SHA-256 verified in-app install & relaunch"
+                            )
+                        } else {
+                            format!(
+                                "New build v{version} ({short_sha}, {size_label}) available on the downloads page"
+                            )
+                        };
+                        let btn = egui::Button::new(
+                            RichText::new(format!("Update v{version}"))
+                                .color(ACCENT_GREEN)
+                                .strong()
+                                .small(),
+                        )
+                        .stroke(Stroke::new(1.2, ACCENT_GREEN.gamma_multiply(0.8)));
+                        if ui.add(btn).on_hover_text(tip).clicked() {
+                            actions.push(HudAction::InstallAvailableUpdate);
+                        }
+                    }
+                    UpdatePhase::Downloading { version, progress } => {
+                        let pct = (progress.clamp(0.0, 1.0) * 100.0).round();
+                        ui.label(
+                            RichText::new(format!("Updating v{version} ({pct:.0}%)"))
+                                .color(ACCENT_CYAN)
+                                .monospace()
+                                .small(),
+                        );
+                    }
+                    UpdatePhase::Installing { version } => {
+                        ui.label(
+                            RichText::new(format!("Installing v{version}…"))
+                                .color(ACCENT_GREEN)
+                                .monospace()
+                                .small(),
+                        );
+                    }
+                    UpdatePhase::Idle
+                    | UpdatePhase::Checking
+                    | UpdatePhase::UpToDate
+                    | UpdatePhase::Error(_) => {}
+                }
             });
         });
     });
@@ -592,6 +685,87 @@ fn draw_relativity_lab_contents(
         state.auto_downgraded = false;
         actions.push(HudAction::ResetAutoTunedSettings);
     }
+
+    ui.separator();
+    ui.label(
+        RichText::new("APP UPDATES")
+            .color(ACCENT_CYAN)
+            .small()
+            .strong(),
+    );
+    ui.label(
+        RichText::new(format!(
+            "Current: v{} ({})",
+            state.update.current_version, state.update.current_short_sha
+        ))
+        .color(TEXT_MUTED)
+        .monospace()
+        .small(),
+    );
+
+    let mut check_enabled = true;
+    let mut install_label: Option<&'static str> = None;
+    match &state.update.phase {
+        UpdatePhase::Idle => {}
+        UpdatePhase::Checking => {
+            check_enabled = false;
+            ui.label(RichText::new("Checking cloud…").color(ACCENT_CYAN).small());
+        }
+        UpdatePhase::UpToDate => {
+            ui.label(RichText::new("Up to date").color(ACCENT_GREEN).small());
+        }
+        UpdatePhase::Available {
+            version,
+            short_sha,
+            size_label,
+            can_auto_install,
+        } => {
+            ui.label(
+                RichText::new(format!("v{version} ({short_sha}, {size_label}) ready"))
+                    .color(ACCENT_GREEN)
+                    .small(),
+            );
+            install_label = Some(if *can_auto_install {
+                "Install & Relaunch"
+            } else {
+                "Open Downloads"
+            });
+        }
+        UpdatePhase::Downloading { progress, .. } => {
+            check_enabled = false;
+            let pct = (progress.clamp(0.0, 1.0) * 100.0).round();
+            ui.label(
+                RichText::new(format!("Downloading {pct:.0}%"))
+                    .color(ACCENT_CYAN)
+                    .small(),
+            );
+        }
+        UpdatePhase::Installing { .. } => {
+            check_enabled = false;
+            ui.label(
+                RichText::new("Installing & relaunching…")
+                    .color(ACCENT_GREEN)
+                    .small(),
+            );
+        }
+        UpdatePhase::Error(msg) => {
+            ui.label(RichText::new(msg).color(ACCENT_ALERT).small());
+        }
+    }
+
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(check_enabled, egui::Button::new("Check for Updates"))
+            .clicked()
+        {
+            actions.push(HudAction::CheckForUpdates);
+        }
+        if let Some(label) = install_label {
+            if ui.button(label).clicked() {
+                actions.push(HudAction::InstallAvailableUpdate);
+            }
+        }
+    });
 }
 
 pub fn draw_celestial_dock(ui: &mut egui::Ui, state: &mut HudState, actions: &mut Vec<HudAction>) {

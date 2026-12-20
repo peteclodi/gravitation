@@ -23,6 +23,7 @@ use crate::interaction::{
     intersect_horizontal_plane, pick_body_at_ndc, preview_color_for_classification, screen_to_ndc,
     MultiTouchTracker, DRAG_THRESHOLD_PX,
 };
+use crate::updater::UpdateManager;
 
 /// Held desktop keyboard flight keys for Spaceship mode.
 #[derive(Debug, Default, Copy, Clone)]
@@ -90,6 +91,8 @@ pub struct AppSession {
     pub cleared_all_trails: bool,
     pub pending_visual_events: Vec<SimEvent>,
     pub sim_time_sec: f32,
+    pub updater: UpdateManager,
+    pub exit_requested: bool,
 }
 
 impl AppSession {
@@ -129,6 +132,13 @@ impl AppSession {
         let last_ship_telemetry =
             idle_ship_telemetry(runtime.spaceship().cruise_speed_au_per_sec());
 
+        let updater = UpdateManager::new();
+        hud.state
+            .update
+            .current_version
+            .clone_from(&updater.local_identity().app_version);
+        hud.state.update.current_short_sha = updater.local_identity().short_sha();
+
         Self {
             runtime,
             orbit_camera,
@@ -158,6 +168,8 @@ impl AppSession {
             cleared_all_trails: false,
             pending_visual_events: Vec::new(),
             sim_time_sec: 0.0,
+            updater,
+            exit_requested: false,
         }
     }
 
@@ -195,6 +207,15 @@ impl AppSession {
     ) -> (egui::FullOutput, f64) {
         let clamped_dt = dt_sec.clamp(0.0005, 0.1);
         self.sim_time_sec += clamped_dt;
+
+        self.updater.poll();
+        self.hud.state.update.phase = self.updater.phase().clone();
+        if let Some(msg) = self.updater.take_toast() {
+            self.hud.state.push_toast(msg, 4.5);
+        }
+        if self.updater.exit_requested() {
+            self.exit_requested = true;
+        }
 
         if let Some(msg) = self.perf_guard.record_frame(clamped_dt, &mut self.quality) {
             self.runtime.set_max_particles(self.quality.max_particles);
@@ -602,6 +623,14 @@ impl AppSession {
             }
             HudAction::SpaceshipBrake => {
                 self.runtime.spaceship_mut().brake();
+            }
+            HudAction::CheckForUpdates => {
+                self.updater.check_for_updates_async();
+                self.hud.state.update.phase = self.updater.phase().clone();
+            }
+            HudAction::InstallAvailableUpdate => {
+                self.updater.install_available_update_async();
+                self.hud.state.update.phase = self.updater.phase().clone();
             }
         }
     }

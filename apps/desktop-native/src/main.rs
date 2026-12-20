@@ -5,6 +5,7 @@ use gravitation_desktop::diag;
 fn main() {
     let config = diag::LaunchConfig::parse_from_args(std::env::args());
     let _log_path = diag::init_logging(&config);
+    gravitation_desktop::updater::cleanup_stale_update_artifacts();
     let dump_dir = config
         .dump_dir
         .clone()

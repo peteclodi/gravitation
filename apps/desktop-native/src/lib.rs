@@ -4,6 +4,7 @@ pub mod app;
 pub mod diag;
 pub mod interaction;
 pub mod session;
+pub mod updater;
 
 pub use app::DesktopApp;
 pub use diag::{BackendChoice, LaunchConfig};
@@ -13,6 +14,10 @@ pub use interaction::{
     MultiTouchTracker, PinchPanDelta, DRAG_THRESHOLD_PX,
 };
 pub use session::{AppSession, HeldFlightKeys, TouchPhaseKind};
+pub use updater::{
+    AvailableUpdate, BuildIdentity, UpdateManager, WindowsInstallKind, BUILD_APP_VERSION,
+    BUILD_BUILT_AT, BUILD_COMMIT_SHA, BUILD_RUN_ID,
+};
 
 /// Launch the native desktop application event loop with default configuration.
 pub fn run_desktop_app() -> Result<(), String> {
