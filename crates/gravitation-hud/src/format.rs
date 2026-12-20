@@ -88,3 +88,13 @@ pub fn format_orbit_class(class: OrbitClassification) -> (&'static str, Color32)
         OrbitClassification::FreeSpace => ("Free Space", Color32::from_rgb(200, 212, 232)),
     }
 }
+
+/// Replace Unicode astronomical symbols missing from `egui`'s default bundled font
+/// (`☉`, `⊕`, `ₛ`, `≈`) so labels render crisply instead of tofu boxes.
+pub fn format_egui_units(text: &str) -> String {
+    text.replace("M☉", "Msun")
+        .replace("R☉", "Rsun")
+        .replace("M⊕", "Mearth")
+        .replace("rₛ", "rs")
+        .replace('≈', "~")
+}

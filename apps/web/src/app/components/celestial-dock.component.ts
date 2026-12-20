@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { CatalogTab, FlightMode } from '@gravitation/engine';
+import { BodyKind, CatalogTab, FlightMode } from '@gravitation/engine';
 import { GravitationStore } from '../state/gravitation.store';
 
 @Component({
@@ -11,7 +11,12 @@ import { GravitationStore } from '../state/gravitation.store';
       <div class="dock-wrap">
         @if (store.armedEntry(); as armed) {
           <div class="hud-panel placement-banner" role="status" aria-live="polite">
-            <span class="dot" [style.background]="armed.accentHex"></span>
+            <span
+              class="body-thumb banner-thumb"
+              [class]="'body-thumb banner-thumb ' + thumbClass(armed.kind)"
+              [style.--accent]="armed.accentHex"
+              aria-hidden="true"
+            ></span>
             <strong>{{ armed.name }}</strong>
             @if (store.telemetry()?.rapidFirePlacement) {
               <span class="preview-pill mono">Rapid-Fire</span>
@@ -101,7 +106,12 @@ import { GravitationStore } from '../state/gravitation.store';
                   [attr.title]="entry.factCard"
                   (click)="store.armPlacement(entry.kind)"
                 >
-                  <span class="dot" [style.background]="entry.accentHex"></span>
+                  <span
+                    class="body-thumb"
+                    [class]="'body-thumb ' + thumbClass(entry.kind)"
+                    [style.--accent]="entry.accentHex"
+                    aria-hidden="true"
+                  ></span>
                   <span class="chip-text">
                     <span class="chip-name">{{ entry.name }}</span>
                     <span class="chip-mass mono">{{ entry.massLabel }}</span>
@@ -230,17 +240,303 @@ import { GravitationStore } from '../state/gravitation.store';
       }
 
       .body-chip {
-        min-height: 42px;
-        padding: 4px 9px;
+        min-height: 44px;
+        padding: 4px 10px 4px 7px;
+        gap: 8px;
         flex-shrink: 0;
       }
 
-      .dot {
-        width: 9px;
-        height: 9px;
+      .body-thumb {
+        position: relative;
+        display: inline-block;
+        width: 28px;
+        height: 28px;
         border-radius: 50%;
         flex-shrink: 0;
-        box-shadow: 0 0 8px currentColor;
+        background-color: #0b1428;
+        background-size: 165% 115%;
+        background-position: 38% 50%;
+        background-repeat: no-repeat;
+        box-shadow:
+          inset -6px -4px 10px rgba(2, 4, 12, 0.78),
+          inset 4px 3px 6px rgba(255, 255, 255, 0.18),
+          0 0 8px color-mix(in srgb, var(--accent, #56d4ff) 40%, transparent);
+      }
+
+      .body-thumb.banner-thumb {
+        width: 20px;
+        height: 20px;
+      }
+
+      /* NASA-textured worlds & Sun */
+      .thumb-sun {
+        background-image: url('/textures/sun.jpg');
+        box-shadow:
+          inset -2px -2px 6px rgba(255, 130, 20, 0.45),
+          0 0 10px rgba(255, 195, 70, 0.85),
+          0 0 18px rgba(255, 130, 25, 0.45);
+      }
+      .thumb-mercury {
+        background-image: url('/textures/mercury.jpg');
+      }
+      .thumb-venus {
+        background-image: url('/textures/venus.jpg');
+        box-shadow:
+          inset -6px -4px 10px rgba(20, 12, 4, 0.72),
+          inset 3px 2px 6px rgba(255, 232, 175, 0.35),
+          0 0 7px rgba(235, 195, 120, 0.38);
+      }
+      .thumb-earth {
+        background-image: url('/textures/earth.jpg');
+        box-shadow:
+          inset -6px -4px 10px rgba(2, 6, 18, 0.76),
+          inset 3px 2px 6px rgba(135, 210, 255, 0.45),
+          0 0 8px rgba(78, 168, 255, 0.55);
+      }
+      .thumb-moon {
+        background-image: url('/textures/moon.jpg');
+      }
+      .thumb-mars {
+        background-image: url('/textures/mars.jpg');
+        box-shadow:
+          inset -6px -4px 10px rgba(18, 6, 4, 0.78),
+          inset 3px 2px 5px rgba(255, 155, 108, 0.3),
+          0 0 6px rgba(224, 111, 71, 0.38);
+      }
+      .thumb-jupiter {
+        background-image: url('/textures/jupiter.jpg');
+        background-position: 48% 50%;
+      }
+      .thumb-neptune {
+        background-image: url('/textures/neptune.jpg');
+        box-shadow:
+          inset -6px -4px 10px rgba(2, 6, 20, 0.78),
+          inset 3px 2px 6px rgba(110, 170, 255, 0.45),
+          0 0 8px rgba(71, 126, 255, 0.5);
+      }
+
+      /* Saturn with tilted golden Cassini ring */
+      .thumb-saturn {
+        width: 22px;
+        height: 22px;
+        margin: 3px 6px;
+        background-image: url('/textures/saturn.jpg');
+        background-size: 165% 115%;
+      }
+      .thumb-saturn::before {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 36px;
+        height: 11px;
+        border-radius: 50%;
+        transform: translate(-50%, -50%) rotate(-18deg);
+        border: 3px solid rgba(235, 212, 158, 0.85);
+        box-shadow:
+          0 0 0 1px rgba(18, 16, 12, 0.75) inset,
+          0 0 4px rgba(235, 212, 158, 0.35);
+        pointer-events: none;
+      }
+
+      /* Uranus with vertical pole-to-pole cyan ring */
+      .thumb-uranus {
+        width: 22px;
+        height: 22px;
+        margin: 3px 4px;
+        background-image: url('/textures/uranus.jpg');
+      }
+      .thumb-uranus::before {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 30px;
+        height: 9px;
+        border-radius: 50%;
+        transform: translate(-50%, -50%) rotate(80deg);
+        border: 1.5px solid rgba(173, 232, 246, 0.75);
+        pointer-events: none;
+      }
+
+      /* Procedural stars, compact remnants & probe */
+      .thumb-blue-giant {
+        background: radial-gradient(
+          circle at 38% 36%,
+          #ffffff 0%,
+          #9ad4ff 32%,
+          #2c80ff 68%,
+          #0c35a8 100%
+        );
+        box-shadow:
+          0 0 10px rgba(80, 175, 255, 0.9),
+          0 0 18px rgba(42, 118, 255, 0.5);
+      }
+      .thumb-red-dwarf {
+        background: radial-gradient(
+          circle at 38% 38%,
+          #ffd19e 0%,
+          #ff6438 38%,
+          #b81d18 76%,
+          #4c0a0a 100%
+        );
+        box-shadow:
+          0 0 9px rgba(255, 86, 56, 0.75),
+          0 0 16px rgba(190, 32, 22, 0.4);
+      }
+      .thumb-white-dwarf {
+        background: radial-gradient(
+          circle,
+          #ffffff 0%,
+          #dff2ff 24%,
+          rgba(160, 215, 255, 0.35) 54%,
+          transparent 76%
+        );
+        box-shadow: 0 0 10px rgba(210, 236, 255, 0.85);
+      }
+      .thumb-white-dwarf::before,
+      .thumb-white-dwarf::after {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        background: linear-gradient(90deg, transparent, #e8f5ff, transparent);
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+      }
+      .thumb-white-dwarf::before {
+        width: 28px;
+        height: 1.5px;
+      }
+      .thumb-white-dwarf::after {
+        width: 28px;
+        height: 1.5px;
+        transform: translate(-50%, -50%) rotate(90deg);
+      }
+      .thumb-neutron-star {
+        background: radial-gradient(
+          circle,
+          #ffffff 0%,
+          #7ee8ff 24%,
+          rgba(35, 195, 255, 0.38) 54%,
+          transparent 78%
+        );
+        box-shadow:
+          0 0 9px rgba(96, 225, 255, 0.85),
+          inset 0 0 0 1px rgba(110, 232, 255, 0.35);
+      }
+      .thumb-pulsar {
+        background: radial-gradient(
+          circle,
+          #ffffff 0%,
+          #7ef5ff 22%,
+          rgba(32, 210, 255, 0.25) 56%,
+          transparent 78%
+        );
+        box-shadow: 0 0 10px rgba(96, 240, 255, 0.85);
+      }
+      .thumb-pulsar::before {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 32px;
+        height: 4px;
+        border-radius: 50%;
+        transform: translate(-50%, -50%) rotate(-36deg);
+        background: linear-gradient(
+          90deg,
+          transparent 0%,
+          rgba(80, 240, 255, 0.92) 45%,
+          #ffffff 50%,
+          rgba(80, 240, 255, 0.92) 55%,
+          transparent 100%
+        );
+        box-shadow: 0 0 6px rgba(90, 240, 255, 0.9);
+        pointer-events: none;
+      }
+      .thumb-magnetar {
+        background: radial-gradient(
+          circle,
+          #fff0ff 0%,
+          #e04cff 26%,
+          rgba(168, 42, 220, 0.36) 58%,
+          transparent 80%
+        );
+        box-shadow:
+          0 0 9px rgba(217, 70, 239, 0.85),
+          inset 0 0 0 1.5px rgba(255, 165, 92, 0.45);
+      }
+      .thumb-black-hole {
+        background: radial-gradient(
+          circle,
+          #010104 0%,
+          #010104 31%,
+          #ffe89e 35%,
+          #ff8d2e 43%,
+          rgba(195, 65, 12, 0.28) 62%,
+          transparent 78%
+        );
+        box-shadow: 0 0 8px rgba(255, 145, 58, 0.65);
+      }
+      .thumb-black-hole::before {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 32px;
+        height: 7px;
+        border-radius: 50%;
+        transform: translate(-50%, -50%) rotate(-18deg);
+        border: 2px solid rgba(255, 185, 82, 0.92);
+        box-shadow: 0 0 5px rgba(255, 130, 38, 0.85);
+        pointer-events: none;
+      }
+      .thumb-black-hole::after {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 2.5px;
+        height: 28px;
+        border-radius: 2px;
+        transform: translate(-50%, -50%) rotate(-18deg);
+        background: linear-gradient(
+          180deg,
+          transparent 0%,
+          rgba(56, 226, 255, 0.9) 24%,
+          transparent 44%,
+          transparent 56%,
+          rgba(56, 226, 255, 0.9) 76%,
+          transparent 100%
+        );
+        pointer-events: none;
+      }
+      .thumb-clock-probe {
+        background: radial-gradient(circle, #7dffbe 0%, #34d399 24%, #1e3a5f 36%, transparent 64%);
+        box-shadow:
+          inset 0 0 0 1.5px rgba(128, 255, 186, 0.65),
+          0 0 7px rgba(100, 255, 180, 0.55);
+      }
+      .thumb-clock-probe::before {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 26px;
+        height: 5px;
+        border-radius: 1px;
+        transform: translate(-50%, -50%);
+        background: linear-gradient(
+          90deg,
+          #2b86f5 0%,
+          #2b86f5 32%,
+          #c4d6eb 36%,
+          #c4d6eb 64%,
+          #2b86f5 68%,
+          #2b86f5 100%
+        );
+        pointer-events: none;
       }
 
       .chip-text {
@@ -290,6 +586,26 @@ import { GravitationStore } from '../state/gravitation.store';
         .body-chip {
           min-height: 36px;
           padding: 3px 7px;
+          gap: 6px;
+        }
+        .body-thumb {
+          width: 22px;
+          height: 22px;
+        }
+        .thumb-saturn,
+        .thumb-uranus {
+          width: 18px;
+          height: 18px;
+          margin: 2px 5px;
+        }
+        .thumb-saturn::before {
+          width: 28px;
+          height: 9px;
+          border-width: 2px;
+        }
+        .thumb-uranus::before {
+          width: 24px;
+          height: 7px;
         }
         .chip-name {
           font-size: 11px;
@@ -305,4 +621,47 @@ export class CelestialDockComponent {
   protected readonly store = inject(GravitationStore);
   protected readonly tabEnum = CatalogTab;
   protected readonly flightEnum = FlightMode;
+
+  protected thumbClass(kind: BodyKind): string {
+    switch (kind) {
+      case BodyKind.BlueGiant:
+        return 'thumb-blue-giant';
+      case BodyKind.Sun:
+        return 'thumb-sun';
+      case BodyKind.RedDwarf:
+        return 'thumb-red-dwarf';
+      case BodyKind.WhiteDwarf:
+        return 'thumb-white-dwarf';
+      case BodyKind.Jupiter:
+        return 'thumb-jupiter';
+      case BodyKind.Earth:
+        return 'thumb-earth';
+      case BodyKind.Moon:
+        return 'thumb-moon';
+      case BodyKind.NeutronStar:
+        return 'thumb-neutron-star';
+      case BodyKind.Pulsar:
+        return 'thumb-pulsar';
+      case BodyKind.BlackHole:
+        return 'thumb-black-hole';
+      case BodyKind.Mercury:
+        return 'thumb-mercury';
+      case BodyKind.Saturn:
+        return 'thumb-saturn';
+      case BodyKind.AtomicClockProbe:
+        return 'thumb-clock-probe';
+      case BodyKind.Magnetar:
+        return 'thumb-magnetar';
+      case BodyKind.Venus:
+        return 'thumb-venus';
+      case BodyKind.Mars:
+        return 'thumb-mars';
+      case BodyKind.Uranus:
+        return 'thumb-uranus';
+      case BodyKind.Neptune:
+        return 'thumb-neptune';
+      case BodyKind.Custom:
+        return 'thumb-moon';
+    }
+  }
 }

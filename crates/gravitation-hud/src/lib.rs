@@ -6,6 +6,7 @@ pub mod format;
 pub mod guard;
 pub mod panels;
 pub mod theme;
+pub mod thumbnails;
 
 use gravitation_render_wgpu::RenderQualitySettings;
 use gravitation_sim::{ChallengeSnapshot, SimRuntime, SpaceshipTelemetry};
@@ -14,8 +15,8 @@ pub use cockpit::{draw_spaceship_cockpit, TouchThrustInput};
 pub use egui;
 pub use egui_wgpu;
 pub use format::{
-    classify_earth_climate, format_distance_au, format_distance_km, format_orbit_class,
-    format_scientific, format_sim_time,
+    classify_earth_climate, format_distance_au, format_distance_km, format_egui_units,
+    format_orbit_class, format_scientific, format_sim_time,
 };
 pub use guard::{AdaptivePerformanceGuard, PersistedNativeSettings};
 pub use panels::{
@@ -23,6 +24,7 @@ pub use panels::{
     UpdateHudState, UpdatePhase,
 };
 pub use theme::apply_cosmic_theme;
+pub use thumbnails::{render_body_thumbnail, BodyThumbnailAtlas, THUMBNAIL_SIZE};
 
 /// Output of one headless `GravitationHud::run_frame` pass.
 pub struct HudFrameOutput {
@@ -61,6 +63,7 @@ pub struct GravitationHud {
     ctx: egui::Context,
     pub state: HudState,
     pub floating_labels: Vec<ProjectedHudLabel>,
+    thumbnails: BodyThumbnailAtlas,
 }
 
 impl std::fmt::Debug for GravitationHud {
@@ -85,6 +88,7 @@ impl GravitationHud {
             ctx,
             state: HudState::default(),
             floating_labels: Vec::new(),
+            thumbnails: BodyThumbnailAtlas::default(),
         }
     }
 
@@ -104,6 +108,7 @@ impl GravitationHud {
         fps: f32,
     ) -> HudFrameOutput {
         self.state.tick_toast(dt_sec);
+        self.thumbnails.ensure_loaded(&self.ctx);
         let mut actions = Vec::new();
         let mut touch_thrust = TouchThrustInput::default();
 
@@ -127,7 +132,7 @@ impl GravitationHud {
                 }
                 panels::draw_object_roster(ui, &mut self.state, runtime, &mut actions);
                 panels::draw_right_panels(ui, &mut self.state, runtime, quality, &mut actions);
-                panels::draw_celestial_dock(ui, &mut self.state, &mut actions);
+                panels::draw_celestial_dock(ui, &mut self.state, &self.thumbnails, &mut actions);
                 panels::draw_conservation_hud(&ui_ctx, &self.state, runtime, &mut actions);
             }
             panels::draw_challenges_window(&ui_ctx, &mut self.state, challenges, &mut actions);
@@ -441,6 +446,70 @@ mod tests {
         });
         assert!(saw_progress, "expected download progress in HUD output");
         dl_out.full_output.textures_delta.clear();
+    }
+
+    #[test]
+    fn format_egui_units_replaces_missing_unicode_glyphs() {
+        assert_eq!(format_egui_units("12 M☉"), "12 Msun");
+        assert_eq!(format_egui_units("5.5 R☉"), "5.5 Rsun");
+        assert_eq!(format_egui_units("317.8 M⊕"), "317.8 Mearth");
+        assert_eq!(format_egui_units("29.5 km rₛ"), "29.5 km rs");
+        assert_eq!(format_egui_units("≈ 0 (test)"), "~ 0 (test)");
+    }
+
+    #[test]
+    fn thumbnails_generate_non_empty_distinct_rgba_for_all_18_dock_bodies() {
+        let layers = gravitation_render_wgpu::decode_all_atlas_layers(128, 64)
+            .expect("decode embedded NASA layers");
+        let entries = gravitation_sim::dock_catalog();
+        assert_eq!(entries.len(), 18);
+
+        let mut earth_hash = Vec::new();
+        let mut saturn_hash = Vec::new();
+        let mut bh_hash = Vec::new();
+
+        for entry in entries {
+            let img = render_body_thumbnail(entry.kind, &layers);
+            assert_eq!(img.resolution(), [THUMBNAIL_SIZE, THUMBNAIL_SIZE]);
+            let non_transparent = img.pixels().iter().filter(|c| c.a() > 0).count();
+            assert!(
+                non_transparent > 100,
+                "thumbnail for {:?} should have visible rendered pixels, got {non_transparent}",
+                entry.kind
+            );
+            let distinct: std::collections::HashSet<u32> = img
+                .pixels()
+                .iter()
+                .filter(|c| c.a() > 0)
+                .map(|c| {
+                    (u32::from(c.r()) << 24)
+                        | (u32::from(c.g()) << 16)
+                        | (u32::from(c.b()) << 8)
+                        | u32::from(c.a())
+                })
+                .collect();
+            assert!(
+                distinct.len() > 16,
+                "thumbnail for {:?} looks too flat ({} distinct colors)",
+                entry.kind,
+                distinct.len()
+            );
+            match entry.kind {
+                gravitation_sim::gravitation_core::BodyKind::Earth => {
+                    earth_hash = img.pixels().iter().map(egui::Color32::r).collect();
+                }
+                gravitation_sim::gravitation_core::BodyKind::Saturn => {
+                    saturn_hash = img.pixels().iter().map(egui::Color32::r).collect();
+                }
+                gravitation_sim::gravitation_core::BodyKind::BlackHole => {
+                    bh_hash = img.pixels().iter().map(egui::Color32::r).collect();
+                }
+                _ => {}
+            }
+        }
+        assert_ne!(earth_hash, saturn_hash);
+        assert_ne!(saturn_hash, bh_hash);
+        assert_ne!(earth_hash, bh_hash);
     }
 
     #[test]

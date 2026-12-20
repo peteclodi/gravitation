@@ -9,8 +9,11 @@ use gravitation_sim::{
     ChallengeId, ChallengeSnapshot, GoldilocksZoneState, SimRuntime,
 };
 
-use crate::format::{classify_earth_climate, format_scientific, format_sim_time};
+use crate::format::{
+    classify_earth_climate, format_egui_units, format_scientific, format_sim_time,
+};
 use crate::theme::{ACCENT_ALERT, ACCENT_CYAN, ACCENT_GOLD, ACCENT_GREEN, TEXT_MUTED};
+use crate::thumbnails::BodyThumbnailAtlas;
 
 const TIME_WARP_PRESETS: [(&str, f64); 5] = [
     ("0.05d/s", 0.05),
@@ -433,7 +436,7 @@ pub fn draw_object_roster(
                         });
                     });
                     ui.label(
-                        RichText::new(format!("   {}", entry.mass_label))
+                        RichText::new(format!("   {}", format_egui_units(entry.mass_label)))
                             .color(TEXT_MUTED)
                             .small(),
                     );
@@ -474,9 +477,13 @@ pub fn draw_right_panels(
                         );
                         ui.label(RichText::new(&body.name).strong());
                         ui.label(
-                            RichText::new(format!("{} • {}", entry.mass_label, entry.radius_label))
-                                .color(TEXT_MUTED)
-                                .small(),
+                            RichText::new(format!(
+                                "{} • {}",
+                                format_egui_units(entry.mass_label),
+                                format_egui_units(entry.radius_label)
+                            ))
+                            .color(TEXT_MUTED)
+                            .small(),
                         );
 
                         let speed_kms = au_per_day_to_km_per_s(body.velocity.norm());
@@ -768,7 +775,12 @@ fn draw_relativity_lab_contents(
     });
 }
 
-pub fn draw_celestial_dock(ui: &mut egui::Ui, state: &mut HudState, actions: &mut Vec<HudAction>) {
+pub fn draw_celestial_dock(
+    ui: &mut egui::Ui,
+    state: &mut HudState,
+    thumbnails: &BodyThumbnailAtlas,
+    actions: &mut Vec<HudAction>,
+) {
     // Keep the viewport clear for the 1st-person cockpit while flying.
     if state.flight_mode == FlightMode::Spaceship {
         return;
@@ -841,21 +853,77 @@ pub fn draw_celestial_dock(ui: &mut egui::Ui, state: &mut HudState, actions: &mu
                 }
                 let active = state.pending_place_kind == Some(entry.kind);
                 let accent = rgb_to_color32(entry.accent_rgb);
-                let btn = egui::Button::new(
-                    RichText::new(format!("{}\n{}", entry.short_name, entry.mass_label))
-                        .color(if active { Color32::WHITE } else { accent })
-                        .small(),
-                )
-                .min_size(Vec2::new(72.0, 42.0))
-                .stroke(Stroke::new(
-                    if active { 1.6 } else { 1.0 },
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::new(108.0, 48.0), egui::Sense::click());
+                let fill = if active {
+                    Color32::from_rgba_unmultiplied(16, 46, 70, 240)
+                } else if resp.hovered() {
+                    Color32::from_rgba_unmultiplied(24, 38, 62, 238)
+                } else {
+                    Color32::from_rgba_unmultiplied(12, 20, 38, 226)
+                };
+                let stroke = Stroke::new(
+                    if active {
+                        1.8
+                    } else if resp.hovered() {
+                        1.3
+                    } else {
+                        1.0
+                    },
                     if active {
                         ACCENT_CYAN
                     } else {
-                        accent.gamma_multiply(0.55)
+                        accent.gamma_multiply(if resp.hovered() { 0.85 } else { 0.55 })
                     },
-                ));
-                if ui.add(btn).clicked() {
+                );
+                ui.painter().rect(
+                    rect,
+                    egui::CornerRadius::same(8),
+                    fill,
+                    stroke,
+                    egui::StrokeKind::Inside,
+                );
+
+                let thumb_size = 34.0;
+                let thumb_rect = egui::Rect::from_center_size(
+                    egui::pos2(rect.left() + 23.0, rect.center().y),
+                    Vec2::splat(thumb_size),
+                );
+                if let Some(tex_id) = thumbnails.texture_id(entry.kind) {
+                    ui.painter().image(
+                        tex_id,
+                        thumb_rect,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                } else {
+                    ui.painter()
+                        .circle_filled(thumb_rect.center(), 10.0, accent);
+                }
+
+                let text_x = rect.left() + 45.0;
+                let name_galley = ui.painter().layout_no_wrap(
+                    entry.short_name.to_owned(),
+                    egui::FontId::proportional(12.0),
+                    if active { Color32::WHITE } else { accent },
+                );
+                let mass_galley = ui.painter().layout_no_wrap(
+                    format_egui_units(entry.mass_label),
+                    egui::FontId::monospace(9.5),
+                    TEXT_MUTED,
+                );
+                ui.painter().galley(
+                    egui::pos2(text_x, rect.center().y - 13.0),
+                    name_galley,
+                    Color32::WHITE,
+                );
+                ui.painter().galley(
+                    egui::pos2(text_x, rect.center().y + 2.0),
+                    mass_galley,
+                    TEXT_MUTED,
+                );
+
+                if resp.on_hover_text(entry.fact_card).clicked() {
                     state.pending_place_kind = if active { None } else { Some(entry.kind) };
                     actions.push(HudAction::StartPlacement(entry.kind));
                 }

@@ -271,12 +271,12 @@ impl AppSession {
                 } => {
                     let msg = if is_supernova {
                         format!(
-                            "Supernova! Collapsed into {} ({mass_solar:.1} M☉)",
+                            "Supernova! Collapsed into {} ({mass_solar:.1} Msun)",
                             to_kind.default_name()
                         )
                     } else {
                         format!(
-                            "Stellar Ignition! Evolved into {} ({mass_solar:.1} M☉)",
+                            "Stellar Ignition! Evolved into {} ({mass_solar:.1} Msun)",
                             to_kind.default_name()
                         )
                     };
@@ -353,9 +353,9 @@ impl AppSession {
                 }
                 let entry = gravitation_sim::catalog_entry(b.kind);
                 let mass_str = if b.mass >= 0.01 {
-                    format!("{:.1} M☉", b.mass)
+                    format!("{:.1} Msun", b.mass)
                 } else if b.mass > 0.0 {
-                    format!("{:.1} M⊕", b.mass / 3.003_489_6e-6)
+                    format!("{:.1} Mearth", b.mass / 3.003_489_6e-6)
                 } else {
                     "probe".to_owned()
                 };
