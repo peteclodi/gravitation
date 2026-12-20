@@ -94,6 +94,15 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
           <button
             type="button"
             class="hud-btn"
+            [class.active]="store.challengesOpen()"
+            [attr.aria-pressed]="store.challengesOpen()"
+            (click)="store.toggleChallenges()"
+          >
+            {{ store.challengesBadge() }}
+          </button>
+          <button
+            type="button"
+            class="hud-btn"
             [class.active]="t.audioEnabled"
             [attr.aria-pressed]="t.audioEnabled"
             (click)="store.toggleAudio()"

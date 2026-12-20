@@ -128,3 +128,24 @@ export enum FlightMode {
   OrbitCamera = 'orbit',
   Spaceship = 'spaceship',
 }
+
+/**
+ * Interactive cosmic challenge identifiers shared across Web and Native.
+ */
+export enum ChallengeId {
+  GoldilocksArchitect = 'goldilocks-architect',
+  BirthABlackHole = 'birth-a-black-hole',
+  BinaryDance = 'binary-dance',
+  CloseFlyby = 'close-flyby',
+  EinsteinWitness = 'einstein-witness',
+}
+
+/**
+ * Live habitability band for the Goldilocks Architect climate meter.
+ */
+export enum GoldilocksZoneState {
+  None = 'none',
+  TooCold = 'too-cold',
+  JustRight = 'just-right',
+  TooHot = 'too-hot',
+}

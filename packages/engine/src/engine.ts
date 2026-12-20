@@ -1,6 +1,7 @@
 import { WasmSimulationAdapter } from './adapters/wasm-simulation-adapter.js';
 import { CosmicAudio } from './audio/cosmic-audio.js';
 import { computeDisplayRadiusAu, getCatalogEntry } from './domain/catalog.js';
+import { ChallengeTracker } from './domain/challenges.js';
 import {
   BodyKind,
   FlightMode,
@@ -83,6 +84,7 @@ export class GravitationEngine {
   private readonly spaceship = new SpaceshipController();
   private readonly governor: FrameGovernor;
   private readonly perfGuard: AdaptivePerformanceGuard;
+  private readonly challenges = new ChallengeTracker();
   private readonly baseBudget: TierBudget;
   private readonly audio = new CosmicAudio();
   private readonly container: HTMLElement;
@@ -895,6 +897,30 @@ export class GravitationEngine {
         : 0;
     this.audio.updateGwHum(gwMag, this.speedOfLightScale, simSuspended);
 
+    const worldBodiesForChallenges = this.buildBodySnapshots(bodiesBuffer, bodyIds, renderOriginAu);
+    const newlyUnlocked = this.challenges.update({
+      bodies: worldBodiesForChallenges,
+      events,
+      dtDays,
+      gwStrain: gwMag,
+      spaceshipActive: this.flightMode === FlightMode.Spaceship,
+      spaceshipPositionAu: this.spaceship.getPosition(),
+    });
+    if (newlyUnlocked.length > 0) {
+      const unlocked = newlyUnlocked[0];
+      if (unlocked !== undefined) {
+        this.audio.playPlacementChime(true);
+        this.recentEvent = {
+          id: this.nextEventBannerId,
+          kind: SimEventKind.StellarEvolution,
+          title: 'Challenge Unlocked!',
+          detail: unlocked.title,
+          timestampMs: nowMs,
+        };
+        this.nextEventBannerId += 1;
+      }
+    }
+
     const halfExtent = Math.max(1.5, camState.distanceAu * 0.95);
     const spacetimeHeights = this.overlays.showSpacetimeGrid
       ? this.sim.updateSpacetimeGrid(
@@ -949,9 +975,13 @@ export class GravitationEngine {
       spaceshipCamera,
     });
 
-    if (events.length > 0 || nowMs - this.lastTelemetryMs >= TELEMETRY_INTERVAL_MS) {
+    if (
+      events.length > 0 ||
+      newlyUnlocked.length > 0 ||
+      nowMs - this.lastTelemetryMs >= TELEMETRY_INTERVAL_MS
+    ) {
       this.lastTelemetryMs = nowMs;
-      this.emitTelemetry(events.length > 0);
+      this.emitTelemetry(events.length > 0 || newlyUnlocked.length > 0);
     }
   };
 
@@ -1040,6 +1070,7 @@ export class GravitationEngine {
         this.overlays.showFloatingLabels && this.flightMode !== FlightMode.Spaceship
           ? this.renderer.projectBodyLabels(this.sim.getBodyBufferView(), this.sim.getBodyIdsView())
           : [],
+      challenges: this.challenges.getSnapshot(),
     };
     for (const listener of this.listeners) {
       listener(snapshot);
@@ -1076,6 +1107,7 @@ export class GravitationEngine {
     this.draggingBodyId = null;
     this.dragActive = false;
     this.recentEvent = null;
+    this.challenges.onScenarioReset();
     this.seedGpuScenarioParticles(scenario);
     this.camera.setState({ focusOriginAu: { x: 0, y: 0, z: 0 }, followedBodyId: null });
     // Frame each scenario at a comfortable viewing radius.
@@ -1251,6 +1283,11 @@ export class GravitationEngine {
     clearPersistedPerformanceSettings();
     const defaults = this.perfGuard.reset(this.baseBudget);
     this.applyPerformanceSettings(defaults, false);
+  }
+
+  public resetChallenges(): void {
+    this.challenges.resetProgress();
+    this.emitTelemetry(true);
   }
 
   public setInvertControls(invert: boolean): void {

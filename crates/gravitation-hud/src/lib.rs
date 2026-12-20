@@ -8,7 +8,7 @@ pub mod panels;
 pub mod theme;
 
 use gravitation_render_wgpu::RenderQualitySettings;
-use gravitation_sim::{SimRuntime, SpaceshipTelemetry};
+use gravitation_sim::{ChallengeSnapshot, SimRuntime, SpaceshipTelemetry};
 
 pub use cockpit::{draw_spaceship_cockpit, TouchThrustInput};
 pub use egui;
@@ -91,6 +91,7 @@ impl GravitationHud {
         &self.ctx
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn run_frame(
         &mut self,
         raw_input: egui::RawInput,
@@ -98,6 +99,7 @@ impl GravitationHud {
         runtime: &SimRuntime,
         ship_telemetry: &SpaceshipTelemetry,
         quality: &RenderQualitySettings,
+        challenges: &ChallengeSnapshot,
         fps: f32,
     ) -> HudFrameOutput {
         self.state.tick_toast(dt_sec);
@@ -107,7 +109,15 @@ impl GravitationHud {
         let ctx = self.ctx.clone();
         let full_output = ctx.run_ui(raw_input, |ui| {
             let ui_ctx = ui.ctx().clone();
-            panels::draw_top_bar(ui, &mut self.state, runtime, quality, fps, &mut actions);
+            panels::draw_top_bar(
+                ui,
+                &mut self.state,
+                runtime,
+                quality,
+                challenges,
+                fps,
+                &mut actions,
+            );
             if self.state.flight_mode == FlightMode::Spaceship {
                 touch_thrust = draw_spaceship_cockpit(&ui_ctx, ship_telemetry, &mut actions);
             } else {
@@ -119,6 +129,7 @@ impl GravitationHud {
                 panels::draw_celestial_dock(ui, &mut self.state, &mut actions);
                 panels::draw_conservation_hud(&ui_ctx, &self.state, runtime, &mut actions);
             }
+            panels::draw_challenges_window(&ui_ctx, &mut self.state, challenges, &mut actions);
             panels::draw_toast(&ui_ctx, &self.state);
         });
 
@@ -341,7 +352,9 @@ mod tests {
 
         let runtime = SimRuntime::new(ScenarioKind::OurSolarSystem);
         let quality = RenderQualitySettings::for_tier(NativeQualityTier::High);
+        let challenges = ChallengeSnapshot::default();
         let idle_ship = sample_cockpit_telemetry(false);
+        hud.state.show_challenges = true;
 
         let mut orbit_out = hud.run_frame(
             raw_input_1280x720(),
@@ -349,6 +362,7 @@ mod tests {
             &runtime,
             &idle_ship,
             &quality,
+            &challenges,
             60.0,
         );
         assert_ne!(orbit_out.full_output.shapes.len(), 0);
@@ -362,6 +376,7 @@ mod tests {
             &runtime,
             &shield_ship,
             &quality,
+            &challenges,
             60.0,
         );
         assert_ne!(ship_out.full_output.shapes.len(), 0);
@@ -400,8 +415,17 @@ mod tests {
         hud.state.flight_mode = FlightMode::Spaceship;
         let runtime = SimRuntime::new(ScenarioKind::OurSolarSystem);
         let quality = RenderQualitySettings::for_tier(NativeQualityTier::Balanced);
+        let challenges = ChallengeSnapshot::default();
         let ship = sample_cockpit_telemetry(true);
-        let out = hud.run_frame(raw_input_1280x720(), 0.016, &runtime, &ship, &quality, 60.0);
+        let out = hud.run_frame(
+            raw_input_1280x720(),
+            0.016,
+            &runtime,
+            &ship,
+            &quality,
+            &challenges,
+            60.0,
+        );
 
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("hud_noop_target"),

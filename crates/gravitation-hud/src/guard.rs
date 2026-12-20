@@ -33,6 +33,8 @@ pub struct PersistedNativeSettings {
     pub invert_controls: bool,
     pub audio_muted: bool,
     pub auto_downgraded: bool,
+    #[serde(default)]
+    pub completed_challenges: Vec<String>,
 }
 
 impl Default for PersistedNativeSettings {
@@ -62,7 +64,14 @@ impl PersistedNativeSettings {
             invert_controls,
             audio_muted,
             auto_downgraded,
+            completed_challenges: Vec::new(),
         }
+    }
+
+    #[must_use]
+    pub fn with_completed_challenges(mut self, keys: Vec<String>) -> Self {
+        self.completed_challenges = keys;
+        self
     }
 
     pub fn apply_to_quality(&self, quality: &mut RenderQualitySettings) {

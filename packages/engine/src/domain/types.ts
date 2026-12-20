@@ -1,7 +1,9 @@
 import {
   BodyKind,
   CatalogTab,
+  ChallengeId,
   FlightMode,
+  GoldilocksZoneState,
   GraphicsBackend,
   OrbitClassification,
   ParticleComputeMode,
@@ -217,6 +219,23 @@ export interface PersistedPerformanceSettings {
   readonly updatedAtMs: number;
 }
 
+export interface ChallengeProgressItem {
+  readonly id: ChallengeId;
+  readonly title: string;
+  readonly description: string;
+  readonly completed: boolean;
+  readonly progress: number;
+  readonly statusText: string;
+}
+
+export interface ChallengeSnapshot {
+  readonly items: readonly ChallengeProgressItem[];
+  readonly completedCount: number;
+  readonly totalCount: number;
+  readonly earthTempK: number | null;
+  readonly goldilocksState: GoldilocksZoneState;
+}
+
 export interface EngineTelemetry {
   readonly fps: number;
   readonly frameTimeMs: number;
@@ -251,4 +270,5 @@ export interface EngineTelemetry {
   readonly invertControls: boolean;
   readonly rapidFirePlacement: boolean;
   readonly projectedLabels: readonly ProjectedBodyLabel[];
+  readonly challenges: ChallengeSnapshot;
 }

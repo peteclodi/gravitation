@@ -6,7 +6,7 @@ use gravitation_sim::gravitation_core::units::au_per_day_to_km_per_s;
 use gravitation_sim::gravitation_core::{BodyKind, RelativityMode, ScenarioKind};
 use gravitation_sim::{
     catalog_entry, dock_catalog, scenario_descriptor, scenario_descriptors, BodyCategory,
-    SimRuntime,
+    ChallengeId, ChallengeSnapshot, GoldilocksZoneState, SimRuntime,
 };
 
 use crate::format::{classify_earth_climate, format_scientific, format_sim_time};
@@ -75,6 +75,7 @@ pub enum HudAction {
     SetAudioMuted(bool),
     SetQualityTier(NativeQualityTier),
     ResetAutoTunedSettings,
+    ResetChallenges,
     ZeroBarycenterMomentum,
     SetCruiseSpeed(f64),
     SpaceshipBrake,
@@ -106,6 +107,7 @@ pub struct HudState {
     pub invert_controls: bool,
     pub audio_muted: bool,
     pub show_relativity_lab: bool,
+    pub show_challenges: bool,
     pub show_conservation_hud: bool,
     pub show_roster: bool,
     pub dock_tab: CatalogTabFilter,
@@ -132,6 +134,7 @@ impl Default for HudState {
             invert_controls: false,
             audio_muted: true,
             show_relativity_lab: false,
+            show_challenges: false,
             show_conservation_hud: false,
             show_roster: true,
             dock_tab: CatalogTabFilter::StarsAndWorlds,
@@ -164,6 +167,7 @@ pub fn draw_top_bar(
     state: &mut HudState,
     runtime: &SimRuntime,
     quality: &RenderQualitySettings,
+    challenges: &ChallengeSnapshot,
     fps: f32,
     actions: &mut Vec<HudAction>,
 ) {
@@ -233,6 +237,15 @@ pub fn draw_top_bar(
                 .clicked()
             {
                 state.show_relativity_lab = !state.show_relativity_lab;
+            }
+            if ui
+                .selectable_label(
+                    state.show_challenges,
+                    format!("Challenges ({}/5)", challenges.completed_count),
+                )
+                .clicked()
+            {
+                state.show_challenges = !state.show_challenges;
             }
             if ui
                 .selectable_label(state.show_conservation_hud, "Conservation")
@@ -702,6 +715,122 @@ pub fn draw_conservation_hud(
                 }
             });
         });
+}
+
+pub fn draw_challenges_window(
+    ctx: &egui::Context,
+    state: &mut HudState,
+    snapshot: &ChallengeSnapshot,
+    actions: &mut Vec<HudAction>,
+) {
+    if !state.show_challenges {
+        return;
+    }
+    let mut open = state.show_challenges;
+    egui::Window::new("Cosmic Challenges")
+        .open(&mut open)
+        .resizable(false)
+        .default_width(320.0)
+        .anchor(Align2::RIGHT_TOP, Vec2::new(-16.0, 52.0))
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("{} / 5 Completed", snapshot.completed_count))
+                        .color(ACCENT_GREEN)
+                        .strong(),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Reset Progress").clicked() {
+                        actions.push(HudAction::ResetChallenges);
+                    }
+                });
+            });
+            ui.separator();
+
+            for status in &snapshot.statuses {
+                let border_col = if status.completed {
+                    ACCENT_GREEN.gamma_multiply(0.75)
+                } else {
+                    Color32::from_rgba_unmultiplied(120, 175, 240, 72)
+                };
+                egui::Frame::group(ui.style())
+                    .stroke(Stroke::new(1.0, border_col))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let icon = if status.completed { "✓" } else { "○" };
+                            let icon_col = if status.completed {
+                                ACCENT_GREEN
+                            } else {
+                                TEXT_MUTED
+                            };
+                            ui.label(RichText::new(icon).color(icon_col).strong());
+                            ui.label(RichText::new(status.id.title()).strong());
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(&status.status_text)
+                                            .color(if status.completed {
+                                                ACCENT_GREEN
+                                            } else {
+                                                ACCENT_CYAN
+                                            })
+                                            .monospace()
+                                            .small(),
+                                    );
+                                },
+                            );
+                        });
+                        ui.label(
+                            RichText::new(status.id.description())
+                                .color(TEXT_MUTED)
+                                .small(),
+                        );
+
+                        if status.id == ChallengeId::GoldilocksArchitect {
+                            ui.horizontal(|ui| {
+                                let (cold_col, right_col, hot_col) = match snapshot.goldilocks_state
+                                {
+                                    GoldilocksZoneState::TooCold => {
+                                        (Color32::from_rgb(92, 200, 255), TEXT_MUTED, TEXT_MUTED)
+                                    }
+                                    GoldilocksZoneState::JustRight => {
+                                        (TEXT_MUTED, ACCENT_GREEN, TEXT_MUTED)
+                                    }
+                                    GoldilocksZoneState::TooHot => {
+                                        (TEXT_MUTED, TEXT_MUTED, Color32::from_rgb(255, 107, 74))
+                                    }
+                                    GoldilocksZoneState::None => {
+                                        (TEXT_MUTED, TEXT_MUTED, TEXT_MUTED)
+                                    }
+                                };
+                                ui.label(RichText::new("Too Cold").color(cold_col).small());
+                                ui.label(RichText::new("•").color(TEXT_MUTED).small());
+                                ui.label(RichText::new("Just Right").color(right_col).small());
+                                ui.label(RichText::new("•").color(TEXT_MUTED).small());
+                                ui.label(RichText::new("Too Hot").color(hot_col).small());
+                            });
+                            let temp_text = snapshot.earth_temp_k.map_or_else(
+                                || "Add an Earth to measure climate".to_owned(),
+                                |k| format!("Earth: {k:.0} K (target 273–373 K)"),
+                            );
+                            ui.label(
+                                RichText::new(temp_text)
+                                    .color(TEXT_MUTED)
+                                    .monospace()
+                                    .small(),
+                            );
+                        }
+
+                        ui.add(
+                            egui::ProgressBar::new(status.progress.clamp(0.0, 1.0))
+                                .desired_height(6.0),
+                        );
+                    });
+                ui.add_space(4.0);
+            }
+        });
+    state.show_challenges = open;
 }
 
 pub fn draw_toast(ctx: &egui::Context, state: &HudState) {

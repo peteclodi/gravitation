@@ -83,6 +83,15 @@ export class GravitationStore {
   public readonly errorMessage = signal<string | null>(null);
   public readonly activeTab = signal<CatalogTab>(CatalogTab.StarsAndWorlds);
   public readonly labOpen = signal<boolean>(false);
+  public readonly challengesOpen = signal<boolean>(false);
+
+  public readonly challengesBadge = computed<string>(() => {
+    const c = this.telemetry()?.challenges;
+    if (c === undefined) {
+      return 'Challenges 0/5';
+    }
+    return `Challenges ${c.completedCount}/${c.totalCount}`;
+  });
 
   public readonly tabEntries = computed<readonly CatalogEntry[]>(() => {
     const tab = this.activeTab();
@@ -273,11 +282,35 @@ export class GravitationStore {
   }
 
   public toggleLab(): void {
-    this.labOpen.update((open) => !open);
+    this.labOpen.update((open) => {
+      const next = !open;
+      if (next) {
+        this.challengesOpen.set(false);
+      }
+      return next;
+    });
   }
 
   public closeLab(): void {
     this.labOpen.set(false);
+  }
+
+  public toggleChallenges(): void {
+    this.challengesOpen.update((open) => {
+      const next = !open;
+      if (next) {
+        this.labOpen.set(false);
+      }
+      return next;
+    });
+  }
+
+  public closeChallenges(): void {
+    this.challengesOpen.set(false);
+  }
+
+  public resetChallenges(): void {
+    this.engine?.resetChallenges();
   }
 
   public togglePaused(): void {

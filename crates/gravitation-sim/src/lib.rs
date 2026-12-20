@@ -5,6 +5,7 @@
 pub use gravitation_core;
 
 pub mod catalog;
+pub mod challenges;
 pub mod codes;
 pub mod gw;
 pub mod particles;
@@ -14,6 +15,9 @@ pub mod spaceship;
 pub use catalog::{
     build_spaceship_obstacles, catalog_entry, compute_exhibit_radius_au, dock_catalog,
     scenario_descriptor, scenario_descriptors, BodyCatalogEntry, BodyCategory, ScenarioDescriptor,
+};
+pub use challenges::{
+    ChallengeId, ChallengeSnapshot, ChallengeStatus, ChallengeTracker, GoldilocksZoneState,
 };
 pub use codes::{
     decode_body_kind, decode_relativity_mode, decode_scenario_kind, encode_body_kind,

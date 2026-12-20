@@ -14,8 +14,8 @@ use gravitation_render_wgpu::{CameraRenderView, OrbitCamera, RenderQualitySettin
 use gravitation_sim::gravitation_core::units::km_to_au;
 use gravitation_sim::gravitation_core::{BodyKind, SimEvent, Vec3 as SimVec3};
 use gravitation_sim::{
-    dock_catalog, scenario_descriptor, SimRuntime, SpaceshipInput, SpaceshipTelemetry,
-    AUTO_ZOOM_STANDOFF_KM,
+    dock_catalog, scenario_descriptor, ChallengeTracker, SimRuntime, SpaceshipInput,
+    SpaceshipTelemetry, AUTO_ZOOM_STANDOFF_KM,
 };
 
 use crate::interaction::{
@@ -63,6 +63,7 @@ pub struct AppSession {
     pub runtime: SimRuntime,
     pub orbit_camera: OrbitCamera,
     pub hud: GravitationHud,
+    pub challenges: ChallengeTracker,
     pub perf_guard: AdaptivePerformanceGuard,
     pub audio: CosmicAudioEngine,
     pub quality: RenderQualitySettings,
@@ -96,6 +97,7 @@ impl AppSession {
         let baseline_quality = initial_quality.clone();
         let mut quality = initial_quality;
         let mut hud = GravitationHud::new();
+        let mut challenges = ChallengeTracker::new();
         let mut orbit_camera = OrbitCamera::new(18.0);
         let mut runtime = SimRuntime::new(hud.state.active_scenario);
         let mut perf_guard = AdaptivePerformanceGuard::new();
@@ -111,6 +113,7 @@ impl AppSession {
                 hud.state.invert_controls = saved.invert_controls;
                 hud.state.audio_muted = saved.audio_muted;
                 hud.state.auto_downgraded = saved.auto_downgraded;
+                challenges.load_completed_keys(&saved.completed_challenges);
                 perf_guard.set_auto_downgraded(saved.auto_downgraded);
                 audio.set_muted(saved.audio_muted);
             }
@@ -130,6 +133,7 @@ impl AppSession {
             runtime,
             orbit_camera,
             hud,
+            challenges,
             perf_guard,
             audio,
             quality,
@@ -176,7 +180,8 @@ impl AppSession {
                 self.hud.state.invert_controls,
                 self.hud.state.audio_muted,
                 self.perf_guard.is_auto_downgraded(),
-            );
+            )
+            .with_completed_challenges(self.challenges.completed_keys());
             let _ = persisted.save_to_path(path);
         }
     }
@@ -212,8 +217,19 @@ impl AppSession {
             self.runtime.step(dt_days);
         }
 
-        // Drain astrophysical events for audio cues and HUD toasts.
-        for ev in self.runtime.drain_recent_events() {
+        // Drain astrophysical events for audio cues, HUD toasts, and challenge tracking.
+        let recent_events = self.runtime.drain_recent_events();
+        let diag_now = self.runtime.diagnostics_f64();
+        let gw_strain_now = diag_now[15].hypot(diag_now[16]);
+        let unlocked = self.challenges.update(
+            self.runtime.bodies(),
+            &recent_events,
+            dt_days,
+            gw_strain_now,
+            self.runtime.spaceship().is_active(),
+            self.runtime.spaceship().position(),
+        );
+        for ev in recent_events {
             self.audio.trigger_event(&ev);
             match ev {
                 SimEvent::Merger { .. } => {
@@ -247,6 +263,14 @@ impl AppSession {
                 }
             }
             self.pending_visual_events.push(ev);
+        }
+
+        if !unlocked.is_empty() {
+            let first = unlocked[0];
+            self.hud
+                .state
+                .push_toast(format!("Challenge Unlocked: {}!", first.title()), 4.5);
+            self.save_settings();
         }
 
         let aspect = viewport_w.max(1) as f32 / viewport_h.max(1) as f32;
@@ -332,12 +356,14 @@ impl AppSession {
 
         // Run HUD frame and capture virtual touch thrust.
         let fps = self.perf_guard.fps();
+        let challenge_snapshot = self.challenges.snapshot();
         let hud_out = self.hud.run_frame(
             raw_egui_input,
             clamped_dt,
             &self.runtime,
             &self.last_ship_telemetry,
             &self.quality,
+            &challenge_snapshot,
             fps,
         );
 
@@ -400,6 +426,7 @@ impl AppSession {
                 self.preview_line = None;
                 self.pending_visual_events.clear();
                 self.cleared_all_trails = true;
+                self.challenges.on_scenario_reset();
                 self.perf_guard.notify_scene_reset();
                 if self.hud.state.flight_mode == FlightMode::Spaceship {
                     self.runtime.spaceship_mut().enter_from_orbit_camera(
@@ -546,6 +573,11 @@ impl AppSession {
                 self.hud
                     .state
                     .push_toast("Restored hardware-detected quality tier", 3.0);
+                self.save_settings();
+            }
+            HudAction::ResetChallenges => {
+                self.challenges.reset_progress();
+                self.hud.state.push_toast("Challenge progress reset", 2.5);
                 self.save_settings();
             }
             HudAction::ZeroBarycenterMomentum => {

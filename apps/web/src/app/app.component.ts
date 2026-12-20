@@ -11,6 +11,7 @@ import {
 import { BodyKind, FlightMode } from '@gravitation/engine';
 import { BodyInspectorComponent } from './components/body-inspector.component';
 import { CelestialDockComponent } from './components/celestial-dock.component';
+import { ChallengesDrawerComponent } from './components/challenges-drawer.component';
 import { ConservationHudComponent } from './components/conservation-hud.component';
 import { FloatingLabelsComponent } from './components/floating-labels.component';
 import { ObjectRosterComponent } from './components/object-roster.component';
@@ -39,6 +40,7 @@ const SHORTCUT_KINDS: Readonly<Record<string, BodyKind>> = {
     SpaceshipHudComponent,
     CelestialDockComponent,
     BodyInspectorComponent,
+    ChallengesDrawerComponent,
     RelativityLabComponent,
     ConservationHudComponent,
     FloatingLabelsComponent,
@@ -76,6 +78,7 @@ const SHORTCUT_KINDS: Readonly<Record<string, BodyKind>> = {
         }
         <app-object-roster />
         <app-relativity-lab />
+        <app-challenges-drawer />
         <app-body-inspector />
         <app-spaceship-hud />
         <app-conservation-hud />
@@ -258,6 +261,7 @@ export class AppComponent implements OnDestroy {
       case 'escape':
         this.store.armPlacement(null);
         this.store.closeLab();
+        this.store.closeChallenges();
         break;
       default:
         break;
