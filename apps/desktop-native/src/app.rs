@@ -1,13 +1,17 @@
-//! `winit` + `wgpu` native desktop application shell (DX12 / Vulkan / Metal / OpenGL fallback).
+//! `winit` + `wgpu` native desktop application shell (DX12 / Vulkan / Metal / OpenGL / WARP fallback).
 #![allow(clippy::cast_possible_truncation)]
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gravitation_hud::egui_wgpu;
 use gravitation_hud::{HudAction, HudWgpuRenderer, PersistedNativeSettings};
-use gravitation_render_wgpu::{classify_adapter, GravitationRenderer};
+use gravitation_render_wgpu::{
+    classify_adapter, normalize_msaa_samples, supported_msaa_samples,
+    supports_hdr_render_and_filter, GravitationRenderer, RenderQualitySettings,
+};
+use gravitation_sim::gravitation_core::{BodyKind, Vec3 as SimVec3};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
@@ -18,6 +22,7 @@ use winit::window::{Fullscreen, Icon, Window, WindowId};
 #[cfg(target_os = "android")]
 use winit::window::{Fullscreen, Window, WindowId};
 
+use crate::diag::{self, BackendChoice, LaunchConfig};
 use crate::session::{AppSession, TouchPhaseKind};
 
 #[cfg(not(target_os = "android"))]
@@ -25,14 +30,21 @@ const ICON_PNG: &[u8] = include_bytes!("../../../assets/icons/128x128.png");
 
 struct GpuState {
     window: Arc<Window>,
-    surface: wgpu::Surface<'static>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    surface_config: wgpu::SurfaceConfiguration,
     renderer: GravitationRenderer,
     hud_renderer: HudWgpuRenderer,
     egui_state: egui_winit::State,
     session: AppSession,
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    surface_config: wgpu::SurfaceConfiguration,
+    // Keep the wgpu::Instance alive strictly until AFTER surface/device/queue drop.
+    _instance: wgpu::Instance,
+    minimized: bool,
+    frames_rendered: u32,
+    max_msaa_samples: u32,
+    backend_label: String,
+    adapter_label: String,
     last_frame: Instant,
     trail_accum_sec: f32,
 }
@@ -43,6 +55,11 @@ impl std::fmt::Debug for GpuState {
             .field("width", &self.surface_config.width)
             .field("height", &self.surface_config.height)
             .field("tier", &self.session.quality.tier)
+            .field("backend", &self.backend_label)
+            .field("adapter", &self.adapter_label)
+            .field("msaa", &self.session.quality.msaa_samples)
+            .field("max_msaa", &self.max_msaa_samples)
+            .field("frames_rendered", &self.frames_rendered)
             .finish_non_exhaustive()
     }
 }
@@ -53,26 +70,42 @@ pub struct DesktopApp {
     gpu: Option<GpuState>,
     custom_settings_path: Option<PathBuf>,
     saved_session: Option<AppSession>,
+    config: LaunchConfig,
     init_error: Option<String>,
 }
 
 impl DesktopApp {
     pub fn run() -> Result<(), String> {
+        Self::run_with_config(LaunchConfig::default())
+    }
+
+    pub fn run_with_config(config: LaunchConfig) -> Result<(), String> {
         let event_loop =
             EventLoop::new().map_err(|err| format!("failed to create event loop: {err}"))?;
-        Self::run_with_event_loop(
-            event_loop,
-            PersistedNativeSettings::default_desktop_settings_path(),
-        )
+        let settings_path = if config.smoke_test_frames.is_some() {
+            None
+        } else {
+            PersistedNativeSettings::default_desktop_settings_path()
+        };
+        Self::run_with_event_loop_and_config(event_loop, settings_path, config)
     }
 
     pub fn run_with_event_loop(
         event_loop: EventLoop<()>,
         settings_path: Option<PathBuf>,
     ) -> Result<(), String> {
+        Self::run_with_event_loop_and_config(event_loop, settings_path, LaunchConfig::default())
+    }
+
+    pub fn run_with_event_loop_and_config(
+        event_loop: EventLoop<()>,
+        settings_path: Option<PathBuf>,
+        config: LaunchConfig,
+    ) -> Result<(), String> {
         event_loop.set_control_flow(ControlFlow::Poll);
         let mut app = Self {
             custom_settings_path: settings_path,
+            config,
             ..Self::default()
         };
         event_loop
@@ -85,99 +118,134 @@ impl DesktopApp {
     }
 
     fn init_gpu(
-        window: Arc<Window>,
-        settings_path: Option<PathBuf>,
+        window: &Arc<Window>,
+        settings_path: Option<&PathBuf>,
         existing_session: Option<AppSession>,
+        config: &LaunchConfig,
     ) -> Result<GpuState, String> {
         let size = window.inner_size();
         let width = size.width.max(320);
         let height = size.height.max(200);
+        diag::log_info(&format!(
+            "Initializing GPU surface ({width}x{height}, scale_factor={:.2}, backend_override={:?}, tier_override={:?})",
+            window.scale_factor(),
+            config.backend_override,
+            config.tier_override
+        ));
 
-        let primary_backends =
-            wgpu::Backends::DX12 | wgpu::Backends::VULKAN | wgpu::Backends::METAL;
-        let (instance, surface, adapter) =
-            request_best_adapter(Arc::clone(&window), primary_backends)
-                .or_else(|_| request_best_adapter(Arc::clone(&window), wgpu::Backends::GL))?;
+        let candidates = backend_candidates(config.backend_override.unwrap_or(BackendChoice::Auto));
+        let mut errors = Vec::new();
+        let mut session_slot = existing_session;
 
-        let _ = instance;
-        let info = adapter.get_info();
-        let initial_quality = classify_adapter(
-            &info.name,
-            info.device_type,
-            info.backend,
-            &adapter.limits(),
-        );
+        for (backends, force_fallback, label) in candidates {
+            diag::log_info(&format!(
+                "Trying GPU candidate: {label} (backends={backends:?}, fallback={force_fallback})"
+            ));
+            let window_clone = Arc::clone(window);
+            let settings_clone = settings_path.cloned();
+            let tier_override = config.tier_override;
+            let taken_session = session_slot.take();
 
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("gravitation_native_device"),
-            required_features: wgpu::Features::empty(),
-            required_limits: adapter.limits().using_resolution(wgpu::Limits::default()),
-            ..Default::default()
-        }))
-        .map_err(|err| format!("failed to create GPU device: {err}"))?;
+            let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                try_init_candidate(
+                    window_clone,
+                    width,
+                    height,
+                    backends,
+                    force_fallback,
+                    label,
+                    settings_clone,
+                    taken_session,
+                    tier_override,
+                )
+            }));
 
-        let caps = surface.get_capabilities(&adapter);
-        let surface_format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(wgpu::TextureFormat::is_srgb)
-            .unwrap_or(caps.formats[0]);
-        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::AutoVsync) {
-            wgpu::PresentMode::AutoVsync
-        } else {
-            caps.present_modes[0]
-        };
+            match attempt {
+                Ok(Ok(gpu)) => {
+                    diag::log_info(&format!(
+                        "GPU initialized successfully: backend={} adapter='{}' tier={:?} msaa={}x (max={}x) format={:?} compute={}",
+                        gpu.backend_label,
+                        gpu.adapter_label,
+                        gpu.session.quality.tier,
+                        gpu.session.quality.msaa_samples,
+                        gpu.max_msaa_samples,
+                        gpu.surface_config.format,
+                        gpu.session.quality.enable_compute_particles
+                    ));
+                    return Ok(gpu);
+                }
+                Ok(Err(boxed_err)) => {
+                    let (err, returned_session) = *boxed_err;
+                    diag::log_error(&format!("GPU candidate {label} failed: {err}"));
+                    session_slot = returned_session;
+                    errors.push(format!("{label}: {err}"));
+                }
+                Err(panic_payload) => {
+                    let msg = panic_message(&panic_payload);
+                    diag::log_error(&format!("GPU candidate {label} panicked: {msg}"));
+                    errors.push(format!("{label} panicked: {msg}"));
+                }
+            }
+        }
 
-        let surface_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: surface_format,
-            color_space: wgpu::SurfaceColorSpace::Auto,
-            width,
-            height,
-            present_mode,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-        };
-        surface.configure(&device, &surface_config);
-
-        let session =
-            existing_session.unwrap_or_else(|| AppSession::new(initial_quality, settings_path));
-        let renderer = GravitationRenderer::new(
-            &device,
-            &queue,
-            surface_format,
-            width,
-            height,
-            session.quality.clone(),
-        )?;
-        let hud_renderer = HudWgpuRenderer::new(&device, surface_format);
-        let egui_state = egui_winit::State::new(
-            session.hud.context().clone(),
-            session.hud.context().viewport_id(),
-            &window,
-            Some(window.scale_factor() as f32),
-            None,
-            None,
-        );
-
-        Ok(GpuState {
-            window,
-            surface,
-            device,
-            queue,
-            surface_config,
-            renderer,
-            hud_renderer,
-            egui_state,
-            session,
-            last_frame: Instant::now(),
-            trail_accum_sec: 0.0,
-        })
+        Err(format!(
+            "No compatible GPU backend succeeded. Attempts:\n  - {}",
+            errors.join("\n  - ")
+        ))
     }
 
-    fn render_frame(gpu: &mut GpuState) {
+    fn render_frame(
+        gpu: &mut GpuState,
+        event_loop: &ActiveEventLoop,
+        smoke_target: Option<u32>,
+    ) -> Result<(), String> {
+        if gpu.minimized {
+            return Ok(());
+        }
+
+        if let Some(target) = smoke_target {
+            match gpu.frames_rendered {
+                4 => {
+                    diag::log_info("Smoke test: enabling spacetime grid");
+                    gpu.session
+                        .apply_hud_action(HudAction::SetShowSpacetimeGrid(true));
+                }
+                8 => {
+                    diag::log_info(
+                        "Smoke test: spawning Black Hole (accretion disk + jets + lensing)",
+                    );
+                    gpu.session.runtime.add_preset_body(
+                        BodyKind::BlackHole,
+                        SimVec3::new(0.4, 0.0, 0.0),
+                        SimVec3::ZERO,
+                    );
+                }
+                12 => {
+                    diag::log_info("Smoke test: entering Spaceship Cockpit mode");
+                    gpu.session.toggle_flight_mode_shortcut();
+                }
+                16 => {
+                    diag::log_info("Smoke test: returning to Orbit mode & opening Challenges");
+                    gpu.session.toggle_flight_mode_shortcut();
+                    gpu.session.hud.state.show_challenges = true;
+                }
+                _ => {}
+            }
+            if gpu.frames_rendered >= target {
+                diag::log_info(&format!(
+                    "SMOKE_TEST_PASSED frames={} backend={} adapter='{}' tier={:?} msaa={}x compute={}",
+                    gpu.frames_rendered,
+                    gpu.backend_label,
+                    gpu.adapter_label,
+                    gpu.session.quality.tier,
+                    gpu.session.quality.msaa_samples,
+                    gpu.session.quality.enable_compute_particles
+                ));
+                event_loop.exit();
+                return Ok(());
+            }
+        }
+
         let now = Instant::now();
         let dt_sec = now
             .duration_since(gpu.last_frame)
@@ -186,14 +254,16 @@ impl DesktopApp {
         gpu.last_frame = now;
 
         let raw_input = gpu.egui_state.take_egui_input(&gpu.window);
-        let width = gpu.surface_config.width;
-        let height = gpu.surface_config.height;
+        let width = gpu.surface_config.width.max(1);
+        let height = gpu.surface_config.height.max(1);
 
         let (full_output, dt_days) = gpu.session.step_frame(dt_sec, width, height, raw_input);
         gpu.egui_state
             .handle_platform_output(&gpu.window, full_output.platform_output.clone());
 
         if gpu.session.quality_dirty {
+            gpu.session.quality.msaa_samples =
+                normalize_msaa_samples(gpu.session.quality.msaa_samples, gpu.max_msaa_samples);
             gpu.renderer
                 .set_quality(&gpu.device, gpu.session.quality.clone());
             gpu.session.quality_dirty = false;
@@ -226,17 +296,21 @@ impl DesktopApp {
             | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 gpu.surface.configure(&gpu.device, &gpu.surface_config);
-                return;
+                return Ok(());
             }
             wgpu::CurrentSurfaceTexture::Timeout
             | wgpu::CurrentSurfaceTexture::Occluded
-            | wgpu::CurrentSurfaceTexture::Validation => return,
+            | wgpu::CurrentSurfaceTexture::Validation => return Ok(()),
         };
         let target_view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let aspect = width.max(1) as f32 / height.max(1) as f32;
+        let smoke_scope = smoke_target
+            .is_some()
+            .then(|| gpu.device.push_error_scope(wgpu::ErrorFilter::Validation));
+
+        let aspect = width as f32 / height as f32;
         let camera = gpu.session.active_camera_view(aspect);
         for ev in gpu.session.pending_visual_events.drain(..) {
             gpu.renderer
@@ -259,9 +333,10 @@ impl DesktopApp {
             gpu.session.sim_time_sec,
         );
 
+        let scale_factor = (gpu.window.scale_factor() as f32).clamp(0.5, 4.0);
         let screen = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [width, height],
-            pixels_per_point: gpu.window.scale_factor() as f32,
+            pixels_per_point: scale_factor,
         };
         gpu.hud_renderer.encode(
             &gpu.device,
@@ -275,6 +350,22 @@ impl DesktopApp {
 
         gpu.queue.submit(Some(encoder.finish()));
         gpu.queue.present(frame);
+
+        if let Some(scope) = smoke_scope {
+            let _ = gpu.device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(Duration::from_secs(5)),
+            });
+            if let Some(err) = pollster::block_on(scope.pop()) {
+                return Err(format!(
+                    "wgpu validation error on frame {}: {err}",
+                    gpu.frames_rendered
+                ));
+            }
+        }
+
+        gpu.frames_rendered = gpu.frames_rendered.saturating_add(1);
+        Ok(())
     }
 }
 
@@ -303,7 +394,12 @@ impl ApplicationHandler for DesktopApp {
         };
 
         let existing = self.saved_session.take();
-        match Self::init_gpu(window, self.custom_settings_path.clone(), existing) {
+        match Self::init_gpu(
+            &window,
+            self.custom_settings_path.as_ref(),
+            existing,
+            &self.config,
+        ) {
             Ok(gpu) => {
                 gpu.window.request_redraw();
                 self.gpu = Some(gpu);
@@ -333,8 +429,8 @@ impl ApplicationHandler for DesktopApp {
         };
 
         let egui_resp = gpu.egui_state.on_window_event(&gpu.window, &event);
-        let vw = f64::from(gpu.surface_config.width);
-        let vh = f64::from(gpu.surface_config.height);
+        let vw = f64::from(gpu.surface_config.width.max(1));
+        let vh = f64::from(gpu.surface_config.height.max(1));
 
         match event {
             WindowEvent::CloseRequested => {
@@ -342,15 +438,26 @@ impl ApplicationHandler for DesktopApp {
                 event_loop.exit();
             }
             WindowEvent::Resized(new_size) => {
-                let w = new_size.width.max(1);
-                let h = new_size.height.max(1);
+                if new_size.width == 0 || new_size.height == 0 {
+                    gpu.minimized = true;
+                    return;
+                }
+                gpu.minimized = false;
+                let w = new_size.width;
+                let h = new_size.height;
                 gpu.surface_config.width = w;
                 gpu.surface_config.height = h;
                 gpu.surface.configure(&gpu.device, &gpu.surface_config);
                 gpu.renderer.resize(&gpu.device, w, h);
             }
             WindowEvent::RedrawRequested => {
-                Self::render_frame(gpu);
+                if let Err(err) = Self::render_frame(gpu, event_loop, self.config.smoke_test_frames)
+                {
+                    diag::log_error(&format!("Fatal render error: {err}"));
+                    self.init_error = Some(err);
+                    event_loop.exit();
+                    return;
+                }
                 gpu.window.request_redraw();
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -407,7 +514,9 @@ impl ApplicationHandler for DesktopApp {
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(gpu) = &self.gpu {
-            gpu.window.request_redraw();
+            if !gpu.minimized {
+                gpu.window.request_redraw();
+            }
         }
     }
 }
@@ -481,25 +590,249 @@ fn handle_key_input(gpu: &mut GpuState, key_ev: &winit::event::KeyEvent, consume
     }
 }
 
-fn request_best_adapter(
+fn backend_candidates(choice: BackendChoice) -> Vec<(wgpu::Backends, bool, &'static str)> {
+    match choice {
+        BackendChoice::Dx12 => vec![(wgpu::Backends::DX12, false, "DX12")],
+        BackendChoice::Vulkan => vec![(wgpu::Backends::VULKAN, false, "Vulkan")],
+        BackendChoice::Gl => vec![(wgpu::Backends::GL, false, "OpenGL")],
+        BackendChoice::Warp => vec![(wgpu::Backends::DX12, true, "DX12-WARP")],
+        BackendChoice::Auto => {
+            if cfg!(target_os = "windows") {
+                vec![
+                    (wgpu::Backends::DX12, false, "DX12"),
+                    (wgpu::Backends::VULKAN, false, "Vulkan"),
+                    (wgpu::Backends::GL, false, "OpenGL"),
+                    (wgpu::Backends::DX12, true, "DX12-WARP"),
+                ]
+            } else if cfg!(target_os = "macos") {
+                vec![
+                    (wgpu::Backends::METAL, false, "Metal"),
+                    (wgpu::Backends::GL, false, "OpenGL"),
+                ]
+            } else {
+                vec![
+                    (wgpu::Backends::VULKAN, false, "Vulkan"),
+                    (wgpu::Backends::GL, false, "OpenGL"),
+                ]
+            }
+        }
+    }
+}
+
+type CandidateInitError = Box<(String, Option<AppSession>)>;
+
+#[allow(clippy::too_many_arguments)]
+fn try_init_candidate(
     window: Arc<Window>,
+    width: u32,
+    height: u32,
     backends: wgpu::Backends,
-) -> Result<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter), String> {
+    force_fallback_adapter: bool,
+    label: &str,
+    settings_path: Option<PathBuf>,
+    existing_session: Option<AppSession>,
+    tier_override: Option<gravitation_render_wgpu::NativeQualityTier>,
+) -> Result<GpuState, CandidateInitError> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
-    let surface = instance
-        .create_surface(window)
-        .map_err(|err| format!("failed to create surface: {err}"))?;
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+    let surface = match instance.create_surface(Arc::clone(&window)) {
+        Ok(s) => s,
+        Err(err) => {
+            return Err(Box::new((
+                format!("failed to create surface: {err}"),
+                existing_session,
+            )));
+        }
+    };
+    let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: Some(&surface),
-        force_fallback_adapter: false,
+        force_fallback_adapter,
         apply_limit_buckets: false,
-    }))
-    .map_err(|err| format!("no compatible GPU adapter found for {backends:?}: {err}"))?;
-    Ok((instance, surface, adapter))
+    })) {
+        Ok(a) => a,
+        Err(err) => {
+            return Err(Box::new((
+                format!("no compatible adapter for {backends:?}: {err}"),
+                existing_session,
+            )));
+        }
+    };
+
+    let info = adapter.get_info();
+    diag::log_info(&format!(
+        "Adapter found [{label}]: name='{}' backend={:?} type={:?} driver='{}' driver_info='{}'",
+        info.name, info.backend, info.device_type, info.driver, info.driver_info
+    ));
+
+    if !supports_hdr_render_and_filter(&adapter) {
+        return Err(Box::new((
+            "adapter lacks Rgba16Float HDR render attachment or filtering support".to_owned(),
+            existing_session,
+        )));
+    }
+
+    let adapter_limits = adapter.limits();
+    let default_limits = wgpu::Limits::default()
+        .using_resolution(adapter_limits.clone())
+        .using_alignment(adapter_limits.clone());
+    let downlevel_limits = wgpu::Limits::downlevel_webgl2_defaults()
+        .using_resolution(adapter_limits.clone())
+        .using_alignment(adapter_limits);
+
+    let (device, queue) =
+        match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("gravitation_native_device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: default_limits,
+            ..Default::default()
+        }))
+        .or_else(|first_err| {
+            diag::log_info(&format!(
+                "Retrying {label} request_device with downlevel limits after: {first_err}"
+            ));
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("gravitation_native_device_downlevel"),
+                required_features: wgpu::Features::empty(),
+                required_limits: downlevel_limits,
+                ..Default::default()
+            }))
+        }) {
+            Ok(pair) => pair,
+            Err(err) => {
+                return Err(Box::new((
+                    format!("failed to create GPU device: {err}"),
+                    existing_session,
+                )));
+            }
+        };
+
+    let caps = surface.get_capabilities(&adapter);
+    if caps.formats.is_empty() || caps.present_modes.is_empty() || caps.alpha_modes.is_empty() {
+        return Err(Box::new((
+            "surface reported empty capabilities (formats/present_modes/alpha_modes)".to_owned(),
+            existing_session,
+        )));
+    }
+    let surface_format = caps
+        .formats
+        .iter()
+        .copied()
+        .find(wgpu::TextureFormat::is_srgb)
+        .unwrap_or(caps.formats[0]);
+    let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::AutoVsync) {
+        wgpu::PresentMode::AutoVsync
+    } else {
+        caps.present_modes[0]
+    };
+
+    let surface_config = wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format: surface_format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
+        width,
+        height,
+        present_mode,
+        alpha_mode: caps.alpha_modes[0],
+        view_formats: vec![],
+        desired_maximum_frame_latency: 2,
+    };
+
+    let mut initial_quality =
+        classify_adapter(&info.name, info.device_type, info.backend, &device.limits());
+    if let Some(tier) = tier_override {
+        let mut overridden = RenderQualitySettings::for_tier(tier);
+        overridden.enable_compute_particles = initial_quality.enable_compute_particles;
+        initial_quality = overridden;
+    }
+
+    let mut session =
+        existing_session.unwrap_or_else(|| AppSession::new(initial_quality.clone(), settings_path));
+    if tier_override.is_some() {
+        session.quality = initial_quality;
+    }
+    let max_msaa_samples = supported_msaa_samples(&adapter, 4);
+    session.quality.msaa_samples =
+        normalize_msaa_samples(session.quality.msaa_samples, max_msaa_samples);
+    if device.limits().max_storage_buffers_per_shader_stage < 2
+        || device.limits().max_compute_workgroups_per_dimension == 0
+    {
+        session.quality.enable_compute_particles = false;
+    }
+
+    let validation_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    surface.configure(&device, &surface_config);
+
+    let renderer = match GravitationRenderer::new_with_limits(
+        &device,
+        &queue,
+        surface_format,
+        width,
+        height,
+        session.quality.clone(),
+        max_msaa_samples,
+    ) {
+        Ok(r) => r,
+        Err(err) => {
+            drop(pollster::block_on(validation_scope.pop()));
+            return Err(Box::new((err, Some(session))));
+        }
+    };
+    session.quality = renderer.quality().clone();
+
+    let hud_renderer = HudWgpuRenderer::new(&device, surface_format);
+    let _ = device.poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: Some(Duration::from_secs(5)),
+    });
+    if let Some(err) = pollster::block_on(validation_scope.pop()) {
+        return Err(Box::new((
+            format!("wgpu validation error during init: {err}"),
+            Some(session),
+        )));
+    }
+
+    let scale_factor = (window.scale_factor() as f32).clamp(0.5, 4.0);
+    let egui_state = egui_winit::State::new(
+        session.hud.context().clone(),
+        session.hud.context().viewport_id(),
+        &window,
+        Some(scale_factor),
+        None,
+        Some(device.limits().max_texture_dimension_2d as usize),
+    );
+
+    Ok(GpuState {
+        window,
+        renderer,
+        hud_renderer,
+        egui_state,
+        session,
+        surface,
+        device,
+        queue,
+        surface_config,
+        _instance: instance,
+        minimized: false,
+        frames_rendered: 0,
+        max_msaa_samples,
+        backend_label: format!("{label} ({:?})", info.backend),
+        adapter_label: info.name,
+        last_frame: Instant::now(),
+        trail_accum_sec: 0.0,
+    })
+}
+
+fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_owned()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic payload".to_owned()
+    }
 }
 
 #[cfg(not(target_os = "android"))]

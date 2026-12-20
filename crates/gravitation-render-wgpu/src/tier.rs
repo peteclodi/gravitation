@@ -67,7 +67,7 @@ impl RenderQualitySettings {
             },
             NativeQualityTier::High => Self {
                 tier,
-                msaa_samples: 2,
+                msaa_samples: 1,
                 enable_hdr_bloom: true,
                 enable_gravitational_lensing: true,
                 enable_compute_particles: true,
@@ -178,7 +178,17 @@ pub fn classify_adapter(
     if limits.max_sample_count_per_texture() < settings.msaa_samples {
         settings.msaa_samples = 1;
     }
+    settings.msaa_samples = normalize_msaa_samples(settings.msaa_samples, 4);
     settings
+}
+
+/// Normalize requested MSAA sample count to portable WebGPU values (`1` or `4` only; never `2`).
+pub fn normalize_msaa_samples(requested: u32, max_supported: u32) -> u32 {
+    if requested >= 4 && max_supported >= 4 {
+        4
+    } else {
+        1
+    }
 }
 
 trait LimitsExt {
@@ -201,10 +211,6 @@ impl LimitsExt for wgpu::Limits {
 pub fn step_down_quality(settings: &mut RenderQualitySettings) -> bool {
     if settings.max_particles > 4_000 {
         settings.max_particles = (settings.max_particles / 2).max(4_000);
-        return true;
-    }
-    if settings.msaa_samples > 2 {
-        settings.msaa_samples = 2;
         return true;
     }
     if settings.msaa_samples > 1 {

@@ -1,10 +1,12 @@
 //! True native zero-WebView Windows (DX12/Vulkan/GL) and Linux/Crostini desktop application.
 
 pub mod app;
+pub mod diag;
 pub mod interaction;
 pub mod session;
 
 pub use app::DesktopApp;
+pub use diag::{BackendChoice, LaunchConfig};
 pub use interaction::{
     compute_slingshot_velocity_and_preview, extract_preview_world_points,
     intersect_horizontal_plane, pick_body_at_ndc, preview_color_for_classification, screen_to_ndc,
@@ -12,9 +14,14 @@ pub use interaction::{
 };
 pub use session::{AppSession, HeldFlightKeys, TouchPhaseKind};
 
-/// Launch the native desktop application event loop.
+/// Launch the native desktop application event loop with default configuration.
 pub fn run_desktop_app() -> Result<(), String> {
     DesktopApp::run()
+}
+
+/// Launch the native desktop application event loop with explicit CLI/diagnostic configuration.
+pub fn run_desktop_app_with_config(config: LaunchConfig) -> Result<(), String> {
+    DesktopApp::run_with_config(config)
 }
 
 #[cfg(test)]

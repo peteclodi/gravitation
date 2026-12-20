@@ -1,0 +1,391 @@
+//! Launch configuration, startup breadcrumb logger, panic backtraces, and Windows `MiniDump` writer.
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use gravitation_render_wgpu::NativeQualityTier;
+
+/// Explicit GPU backend selector (`--backend`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub enum BackendChoice {
+    #[default]
+    Auto,
+    Dx12,
+    Vulkan,
+    Gl,
+    Warp,
+}
+
+/// Parsed command-line options for diagnostics, smoke validation, and backend overrides.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchConfig {
+    pub smoke_test_frames: Option<u32>,
+    pub tier_override: Option<NativeQualityTier>,
+    pub backend_override: Option<BackendChoice>,
+    pub log_path: Option<PathBuf>,
+    pub dump_dir: Option<PathBuf>,
+    pub write_diagnostic_dump: Option<PathBuf>,
+}
+
+impl LaunchConfig {
+    pub fn parse_from_args<I: IntoIterator<Item = String>>(args: I) -> Self {
+        let mut cfg = Self::default();
+        let mut iter = args.into_iter();
+        let _ = iter.next(); // program name
+        while let Some(arg) = iter.next() {
+            match arg.as_str() {
+                "--smoke-test-frames" => {
+                    if let Some(val) = iter.next().and_then(|s| s.parse::<u32>().ok()) {
+                        cfg.smoke_test_frames = Some(val.max(1));
+                    }
+                }
+                "--tier" => {
+                    if let Some(val) = iter.next() {
+                        cfg.tier_override = match val.to_ascii_lowercase().as_str() {
+                            "ultra" | "3" => Some(NativeQualityTier::Ultra),
+                            "high" | "2" => Some(NativeQualityTier::High),
+                            "balanced" | "1" => Some(NativeQualityTier::Balanced),
+                            _ => None,
+                        };
+                    }
+                }
+                "--backend" => {
+                    if let Some(val) = iter.next() {
+                        cfg.backend_override = match val.to_ascii_lowercase().as_str() {
+                            "dx12" | "d3d12" => Some(BackendChoice::Dx12),
+                            "vulkan" | "vk" => Some(BackendChoice::Vulkan),
+                            "gl" | "opengl" => Some(BackendChoice::Gl),
+                            "warp" | "software" => Some(BackendChoice::Warp),
+                            "auto" => Some(BackendChoice::Auto),
+                            _ => None,
+                        };
+                    }
+                }
+                "--log-path" => {
+                    if let Some(val) = iter.next() {
+                        cfg.log_path = Some(PathBuf::from(val));
+                    }
+                }
+                "--dump-dir" => {
+                    if let Some(val) = iter.next() {
+                        cfg.dump_dir = Some(PathBuf::from(val));
+                    }
+                }
+                "--write-diagnostic-dump" => {
+                    if let Some(val) = iter.next() {
+                        cfg.write_diagnostic_dump = Some(PathBuf::from(val));
+                    }
+                }
+                _ => {}
+            }
+        }
+        cfg
+    }
+}
+
+static LOG_FILE: OnceLock<Mutex<Option<(PathBuf, fs::File)>>> = OnceLock::new();
+static LOG_PATH_VALUE: OnceLock<PathBuf> = OnceLock::new();
+static DUMP_DIR_VALUE: OnceLock<PathBuf> = OnceLock::new();
+static INTERACTIVE_DIALOGS: OnceLock<bool> = OnceLock::new();
+
+pub fn default_log_path() -> PathBuf {
+    if cfg!(target_os = "windows") {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(local)
+                .join("Gravitation")
+                .join("gravitation.log");
+        }
+        std::env::temp_dir().join("gravitation.log")
+    } else if let Some(xdg) = std::env::var_os("XDG_STATE_HOME") {
+        PathBuf::from(xdg)
+            .join("gravitation")
+            .join("gravitation.log")
+    } else if let Some(home) = std::env::var_os("HOME") {
+        PathBuf::from(home)
+            .join(".local")
+            .join("state")
+            .join("gravitation")
+            .join("gravitation.log")
+    } else {
+        std::env::temp_dir().join("gravitation.log")
+    }
+}
+
+pub fn default_dump_dir() -> PathBuf {
+    if cfg!(target_os = "windows") {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(local).join("Gravitation").join("dumps");
+        }
+        std::env::temp_dir().join("gravitation-dumps")
+    } else {
+        std::env::temp_dir().join("gravitation-dumps")
+    }
+}
+
+/// Initialize the persistent breadcrumb log file and return its path.
+pub fn init_logging(config: &LaunchConfig) -> PathBuf {
+    let path = config.log_path.clone().unwrap_or_else(default_log_path);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&path)
+        .ok();
+    let _ = LOG_PATH_VALUE.set(path.clone());
+    let _ = LOG_FILE.set(Mutex::new(file.map(|f| (path.clone(), f))));
+    log_info(&format!(
+        "Gravitation v{} starting (pid={}, log={})",
+        env!("CARGO_PKG_VERSION"),
+        std::process::id(),
+        path.display()
+    ));
+    path
+}
+
+pub fn log_info(msg: &str) {
+    write_log_line("INFO", msg);
+}
+
+pub fn log_error(msg: &str) {
+    write_log_line("ERROR", msg);
+}
+
+fn write_log_line(level: &str, msg: &str) {
+    let ts_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let line = format!("[{ts_ms}] [{level}] {msg}\n");
+    let _ = std::io::stderr().write_all(line.as_bytes());
+    if let Some(mtx) = LOG_FILE.get() {
+        if let Ok(mut guard) = mtx.lock() {
+            if let Some((_, file)) = guard.as_mut() {
+                let _ = file.write_all(line.as_bytes());
+                let _ = file.flush();
+            }
+        }
+    }
+}
+
+/// Install Rust panic hook (full backtrace + minidump) and Windows SEH unhandled exception filter.
+pub fn install_crash_handlers(dump_dir: PathBuf, interactive_dialogs: bool) {
+    let _ = DUMP_DIR_VALUE.set(dump_dir.clone());
+    let _ = INTERACTIVE_DIALOGS.set(interactive_dialogs);
+
+    std::panic::set_hook(Box::new(move |info| {
+        let bt = std::backtrace::Backtrace::force_capture();
+        let loc = info
+            .location()
+            .map_or_else(|| "unknown".to_owned(), ToString::to_string);
+        let msg = format!("PANIC at {loc}: {info}\nBacktrace:\n{bt}");
+        log_error(&msg);
+
+        let dump_note = match write_minidump_to_dir(&dump_dir, "panic") {
+            Ok(p) => format!("\nMiniDump: {}", p.display()),
+            Err(e) => format!("\nMiniDump skipped: {e}"),
+        };
+        if interactive_dialogs {
+            let log_note = LOG_PATH_VALUE
+                .get()
+                .map_or_else(String::new, |p| format!("\nLog: {}", p.display()));
+            show_fatal_error(
+                "Gravitation — Unexpected Error",
+                &format!(
+                    "Gravitation encountered a fatal error at {loc}.\n{info}{log_note}{dump_note}"
+                ),
+                true,
+            );
+        }
+    }));
+
+    #[cfg(windows)]
+    install_windows_seh_filter();
+}
+
+pub fn write_minidump_to_dir(dir: &Path, prefix: &str) -> Result<PathBuf, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("create dump dir failed: {e}"))?;
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let path = dir.join(format!("{prefix}-{}-{ts}.dmp", std::process::id()));
+    write_minidump_file(&path)?;
+    Ok(path)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn write_minidump_file(path: &Path) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        MiniDumpNormal, MiniDumpWithIndirectlyReferencedMemory, MiniDumpWriteDump,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
+
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let file = fs::File::create(path).map_err(|e| format!("create dump file failed: {e}"))?;
+    let handle = file.as_raw_handle() as HANDLE;
+    // SAFETY: `GetCurrentProcess` returns a pseudo-handle valid for the calling process,
+    // `handle` is an open writable file handle owned by `file` for the duration of this call,
+    // and optional exception/user/callback pointers are null as allowed by Win32 `MiniDumpWriteDump`.
+    let ok = unsafe {
+        MiniDumpWriteDump(
+            GetCurrentProcess(),
+            GetCurrentProcessId(),
+            handle,
+            MiniDumpNormal | MiniDumpWithIndirectlyReferencedMemory,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if ok == 0 {
+        return Err(format!(
+            "MiniDumpWriteDump failed with OS error {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn write_minidump_file(_path: &Path) -> Result<(), String> {
+    Err("minidumps are only supported on Windows".to_owned())
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn install_windows_seh_filter() {
+    use windows_sys::Win32::System::Diagnostics::Debug::SetUnhandledExceptionFilter;
+    // SAFETY: `seh_exception_filter` has the exact `LPTOP_LEVEL_EXCEPTION_FILTER` ABI and
+    // delegates to `MiniDumpWriteDump` before returning `EXCEPTION_CONTINUE_SEARCH`.
+    unsafe {
+        let _ = SetUnhandledExceptionFilter(Some(seh_exception_filter));
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+unsafe extern "system" fn seh_exception_filter(
+    exception_pointers: *const windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS,
+) -> i32 {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        MiniDumpNormal, MiniDumpWithIndirectlyReferencedMemory, MiniDumpWriteDump,
+        EXCEPTION_CONTINUE_SEARCH, MINIDUMP_EXCEPTION_INFORMATION,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId,
+    };
+
+    if let Some(dir) = DUMP_DIR_VALUE.get() {
+        let _ = fs::create_dir_all(dir);
+        let path = dir.join(format!("crash-{}.dmp", GetCurrentProcessId()));
+        if let Ok(file) = fs::File::create(&path) {
+            let exc_info = MINIDUMP_EXCEPTION_INFORMATION {
+                ThreadId: GetCurrentThreadId(),
+                ExceptionPointers: exception_pointers.cast_mut(),
+                ClientPointers: 0,
+            };
+            let _ = MiniDumpWriteDump(
+                GetCurrentProcess(),
+                GetCurrentProcessId(),
+                file.as_raw_handle() as HANDLE,
+                MiniDumpNormal | MiniDumpWithIndirectlyReferencedMemory,
+                &exc_info,
+                std::ptr::null(),
+                std::ptr::null(),
+            );
+            log_error(&format!(
+                "Unhandled Windows SEH exception captured -> {}",
+                path.display()
+            ));
+        }
+    }
+    EXCEPTION_CONTINUE_SEARCH
+}
+
+/// Log a fatal startup error and optionally display a native Windows error dialog.
+pub fn show_fatal_error(title: &str, message: &str, interactive_dialogs: bool) {
+    log_error(&format!("{title}: {message}"));
+    #[cfg(windows)]
+    if interactive_dialogs {
+        show_windows_message_box(title, message);
+    }
+    #[cfg(not(windows))]
+    let _ = interactive_dialogs;
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn show_windows_message_box(title: &str, message: &str) {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+
+    let wide_title: Vec<u16> = OsStr::new(title)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let wide_msg: Vec<u16> = OsStr::new(message)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: Both pointers are valid null-terminated UTF-16 buffers that outlive the call.
+    unsafe {
+        let _ = MessageBoxW(
+            std::ptr::null_mut(),
+            wide_msg.as_ptr(),
+            wide_title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_config_parses_all_flags() {
+        let args = vec![
+            "gravitation.exe",
+            "--smoke-test-frames",
+            "20",
+            "--tier",
+            "ultra",
+            "--backend",
+            "warp",
+            "--log-path",
+            "out/smoke.log",
+            "--dump-dir",
+            "out/dumps",
+            "--write-diagnostic-dump",
+            "out/self.dmp",
+        ]
+        .into_iter()
+        .map(str::to_owned);
+
+        let cfg = LaunchConfig::parse_from_args(args);
+        assert_eq!(cfg.smoke_test_frames, Some(20));
+        assert_eq!(cfg.tier_override, Some(NativeQualityTier::Ultra));
+        assert_eq!(cfg.backend_override, Some(BackendChoice::Warp));
+        assert_eq!(cfg.log_path, Some(PathBuf::from("out/smoke.log")));
+        assert_eq!(cfg.dump_dir, Some(PathBuf::from("out/dumps")));
+        assert_eq!(
+            cfg.write_diagnostic_dump,
+            Some(PathBuf::from("out/self.dmp"))
+        );
+    }
+}

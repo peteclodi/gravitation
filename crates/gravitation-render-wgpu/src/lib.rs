@@ -12,14 +12,18 @@ pub use mesh::{
     build_spacetime_grid_indices, build_uv_sphere, GridVertex, LineVertex, SphereVertex,
 };
 pub use renderer::{
-    GravitationRenderer, BLOOM_WGSL, BODY_PBR_WGSL, LENSING_TONEMAP_WGSL, LINES_WGSL,
-    PARTICLES_WGSL, PARTICLE_COMPUTE_WGSL, SKYBOX_WGSL, SPACETIME_GRID_WGSL, SPECTACLE_WGSL,
+    supported_msaa_samples, supports_hdr_render_and_filter, GravitationRenderer, BLOOM_WGSL,
+    BODY_PBR_WGSL, LENSING_TONEMAP_WGSL, LINES_WGSL, PARTICLES_WGSL, PARTICLE_COMPUTE_WGSL,
+    SKYBOX_WGSL, SPACETIME_GRID_WGSL, SPECTACLE_WGSL,
 };
 pub use textures::{
     decode_all_atlas_layers, generate_mipmaps_rgba8, MipLevel, PlanetTextureAtlas, PlanetTextureId,
     ATLAS_LAYER_COUNT,
 };
-pub use tier::{classify_adapter, step_down_quality, NativeQualityTier, RenderQualitySettings};
+pub use tier::{
+    classify_adapter, normalize_msaa_samples, step_down_quality, NativeQualityTier,
+    RenderQualitySettings,
+};
 
 #[cfg(test)]
 mod tests {
@@ -91,6 +95,7 @@ mod tests {
             &default_limits,
         );
         assert_eq!(gtx_650.tier, NativeQualityTier::High);
+        assert_eq!(gtx_650.msaa_samples, 1);
 
         let fire_hd = classify_adapter(
             "Mali-G52 MC2",
@@ -100,11 +105,18 @@ mod tests {
         );
         assert_eq!(fire_hd.tier, NativeQualityTier::Balanced);
         assert!(!fire_hd.enable_compute_particles);
+        assert_eq!(normalize_msaa_samples(2, 4), 1);
+        assert_eq!(normalize_msaa_samples(4, 1), 1);
+        assert_eq!(normalize_msaa_samples(4, 4), 4);
 
         let mut degraded = gtx_1060;
         let mut steps = 0_usize;
         while step_down_quality(&mut degraded) {
             steps += 1;
+            assert_ne!(
+                degraded.msaa_samples, 2,
+                "step_down_quality must never emit unsupported MSAA 2x"
+            );
             assert!(steps < 24, "step_down_quality must terminate");
         }
         assert_eq!(degraded.tier, NativeQualityTier::Balanced);
@@ -234,5 +246,20 @@ mod tests {
             RenderQualitySettings::for_tier(NativeQualityTier::High),
         );
         assert_eq!(renderer.quality().tier, NativeQualityTier::High);
+        assert_eq!(renderer.quality().msaa_samples, 1);
+
+        let mut no_compute = RenderQualitySettings::for_tier(NativeQualityTier::High);
+        no_compute.enable_compute_particles = false;
+        let renderer_nc = GravitationRenderer::new_with_limits(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            320,
+            180,
+            no_compute,
+            1,
+        )
+        .expect("renderer init without compute");
+        assert!(!renderer_nc.quality().enable_compute_particles);
     }
 }

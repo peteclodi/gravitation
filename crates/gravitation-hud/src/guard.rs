@@ -81,10 +81,7 @@ impl PersistedNativeSettings {
             _ => NativeQualityTier::High,
         };
         quality.tier = tier;
-        quality.msaa_samples = match self.msaa_samples {
-            1 | 2 | 4 => self.msaa_samples,
-            _ => 1,
-        };
+        quality.msaa_samples = if self.msaa_samples == 4 { 4 } else { 1 };
         quality.enable_hdr_bloom = self.enable_hdr_bloom;
         quality.enable_gravitational_lensing = self.enable_gravitational_lensing;
         quality.max_particles = self.max_particles.clamp(2_000, 250_000);

@@ -58,21 +58,124 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build standalone native Windows executable (DX12 / Vulkan / GL4.6)
+      - name: Build standalone native Windows executable + PDB symbols
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: "true"
         run: cargo build -p gravitation-desktop --release
 
-      - name: Package portable .exe zip and optional WiX .msi installer
+      - name: Validate PDB symbols & MiniDump inspection (cdb.exe)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-windows\dumps | Out-Null
+          if (-not (Test-Path target\release\gravitation.exe)) {
+            throw "Missing target\release\gravitation.exe"
+          }
+          if (-not (Test-Path target\release\gravitation.pdb)) {
+            throw "Missing target\release\gravitation.pdb"
+          }
+          $exeSize = (Get-Item target\release\gravitation.exe).Length
+          $pdbSize = (Get-Item target\release\gravitation.pdb).Length
+          Write-Host "Built gravitation.exe ($exeSize bytes) + gravitation.pdb ($pdbSize bytes)"
+
+          & target\release\gravitation.exe --write-diagnostic-dump dist-windows\self-test.dmp --log-path dist-windows\self-test.log
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path dist-windows\self-test.dmp)) {
+            throw "Diagnostic minidump creation failed (exit=$LASTEXITCODE)"
+          }
+          $dmpSize = (Get-Item dist-windows\self-test.dmp).Length
+          Write-Host "Diagnostic minidump created: dist-windows\self-test.dmp ($dmpSize bytes)"
+          if (Test-Path dist-windows\self-test.log) {
+            Get-Content dist-windows\self-test.log
+          }
+
+          $cdb = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $cdb) {
+            $cmd = Get-Command cdb.exe -ErrorAction SilentlyContinue
+            if ($cmd) { $cdb = $cmd.Source }
+          }
+          if ($cdb) {
+            Write-Host "Using cdb.exe: $cdb"
+            $cdbOut = & $cdb -z dist-windows\self-test.dmp -y target\release -c "~0kP; lm m gravitation; q" 2>&1 | Out-String
+            Write-Host $cdbOut
+          } else {
+            Write-Host "cdb.exe not pre-installed on this runner; skipping cdb symbol dump verification."
+          }
+
+      - name: Live Windows GPU startup & multi-tier smoke validation
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-windows\dumps | Out-Null
+          $cdb = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $cdb) {
+            $cmd = Get-Command cdb.exe -ErrorAction SilentlyContinue
+            if ($cmd) { $cdb = $cmd.Source }
+          }
+
+          $cases = @(
+            @{ Name = "high"; Args = @("--smoke-test-frames", "20", "--tier", "high", "--log-path", "dist-windows\smoke-high.log", "--dump-dir", "dist-windows\dumps"); Log = "dist-windows\smoke-high.log" },
+            @{ Name = "ultra"; Args = @("--smoke-test-frames", "20", "--tier", "ultra", "--log-path", "dist-windows\smoke-ultra.log", "--dump-dir", "dist-windows\dumps"); Log = "dist-windows\smoke-ultra.log" },
+            @{ Name = "balanced"; Args = @("--smoke-test-frames", "20", "--tier", "balanced", "--log-path", "dist-windows\smoke-balanced.log", "--dump-dir", "dist-windows\dumps"); Log = "dist-windows\smoke-balanced.log" },
+            @{ Name = "auto"; Args = @("--smoke-test-frames", "20", "--log-path", "dist-windows\smoke-auto.log", "--dump-dir", "dist-windows\dumps"); Log = "dist-windows\smoke-auto.log" }
+          )
+
+          $failed = $false
+          foreach ($c in $cases) {
+            Write-Host "=== Smoke case: $($c.Name) ==="
+            $proc = Start-Process -FilePath "target\release\gravitation.exe" -ArgumentList $c.Args -PassThru -NoNewWindow
+            $exited = $proc.WaitForExit(120000)
+            if (-not $exited) {
+              Write-Host "ERROR: smoke case '$($c.Name)' timed out after 120s; terminating."
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+              $failed = $true
+              continue
+            }
+            $code = $proc.ExitCode
+            Write-Host "Exit code for '$($c.Name)': $code"
+            $logContent = ""
+            if (Test-Path $c.Log) {
+              $logContent = Get-Content $c.Log -Raw
+              Write-Host $logContent
+            } else {
+              Write-Host "WARNING: missing log $($c.Log)"
+            }
+            if ($code -ne 0 -or ($logContent -notmatch "SMOKE_TEST_PASSED")) {
+              Write-Host "ERROR: smoke case '$($c.Name)' FAILED."
+              $failed = $true
+            }
+          }
+
+          $dumps = @(Get-ChildItem dist-windows\dumps -Filter "*.dmp" -ErrorAction SilentlyContinue)
+          if ($dumps.Count -gt 0) {
+            Write-Host "ERROR: $($dumps.Count) crash minidump(s) found!"
+            $failed = $true
+            foreach ($d in $dumps) {
+              Write-Host "=== Analyzing dump: $($d.FullName) ==="
+              if ($cdb) {
+                $analysis = & $cdb -z $d.FullName -y target\release -c "!analyze -v; ~*kP; q" 2>&1 | Out-String
+                Write-Host $analysis
+              } else {
+                Write-Host "cdb.exe unavailable; dump preserved in failure artifact."
+              }
+            }
+          }
+
+          if ($failed) {
+            exit 1
+          }
+          Write-Host "All 4 Windows smoke cases PASSED with zero crash dumps."
+
+      - name: Package portable .exe zip, PDB symbols, and optional WiX .msi installer
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
-          Copy-Item target\release\gravitation.exe dist-windows\gravitation.exe
-          Compress-Archive -Path dist-windows\gravitation.exe -DestinationPath dist-windows\Gravitation-Windows-x86_64-portable.zip -Force
+          Copy-Item target\release\gravitation.exe dist-windows\gravitation.exe -Force
+          Copy-Item target\release\gravitation.pdb dist-windows\gravitation.pdb -Force
+          Compress-Archive -Path dist-windows\gravitation.exe,dist-windows\gravitation.pdb -DestinationPath dist-windows\Gravitation-Windows-x86_64-portable.zip -Force
           if ($env:WIX -and (Test-Path "$env:WIX\bin\candle.exe")) {
             & "$env:WIX\bin\candle.exe" -arch x64 -out dist-windows\main.wixobj apps\desktop-native\wix\main.wxs
             & "$env:WIX\bin\light.exe" -ext WixUIExtension -out dist-windows\Gravitation-Windows-x86_64.msi dist-windows\main.wixobj
             Remove-Item dist-windows\main.wixobj -Force -ErrorAction SilentlyContinue
           } else {
-            Write-Host "WiX toolset not found on runner; uploaded standalone .exe and portable .zip."
+            Write-Host "WiX toolset not found on runner; uploaded standalone .exe, .pdb, and portable .zip."
           }
 
       - name: Upload native Windows build
@@ -81,8 +184,21 @@ jobs:
           name: gravitation-windows-native
           path: |
             dist-windows/gravitation.exe
+            dist-windows/gravitation.pdb
             dist-windows/Gravitation-Windows-x86_64-portable.zip
             dist-windows/Gravitation-Windows-x86_64.msi
+            dist-windows/smoke-*.log
+
+      - name: Upload Windows crash diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gravitation-windows-crash-diagnostics
+          if-no-files-found: ignore
+          path: |
+            dist-windows/*.log
+            dist-windows/*.dmp
+            dist-windows/dumps/*.dmp
 
   build-linux-chromebook-crostini:
     needs: verify

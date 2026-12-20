@@ -21,7 +21,7 @@ use crate::mesh::{
     build_spacetime_grid_indices, build_uv_sphere, GridVertex, LineVertex, SphereVertex,
 };
 use crate::textures::{PlanetTextureAtlas, PlanetTextureId};
-use crate::tier::RenderQualitySettings;
+use crate::tier::{normalize_msaa_samples, RenderQualitySettings};
 
 pub const SKYBOX_WGSL: &str = include_str!("shaders/skybox.wgsl");
 pub const BODY_PBR_WGSL: &str = include_str!("shaders/body_pbr.wgsl");
@@ -305,11 +305,50 @@ impl RenderTargets {
     }
 }
 
+/// Query whether an adapter supports `Rgba16Float` HDR render attachment + filtering.
+pub fn supports_hdr_render_and_filter(adapter: &wgpu::Adapter) -> bool {
+    let features = adapter.get_texture_format_features(HDR_FORMAT);
+    features
+        .allowed_usages
+        .contains(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING)
+        && features
+            .flags
+            .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
+}
+
+/// Query portable MSAA sample count supported by both HDR color and depth targets (`1` or `4`).
+pub fn supported_msaa_samples(adapter: &wgpu::Adapter, requested: u32) -> u32 {
+    if requested < 4 {
+        return 1;
+    }
+    let hdr = adapter.get_texture_format_features(HDR_FORMAT).flags;
+    let depth = adapter.get_texture_format_features(DEPTH_FORMAT).flags;
+    if hdr.contains(
+        wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4
+            | wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE,
+    ) && depth.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4)
+    {
+        4
+    } else {
+        1
+    }
+}
+
+#[derive(Debug)]
+struct ComputeParticleResources {
+    params_buf: wgpu::Buffer,
+    _particles_buf: wgpu::Buffer,
+    _hosts_buf: wgpu::Buffer,
+    bg: wgpu::BindGroup,
+    pipeline: wgpu::ComputePipeline,
+}
+
 /// Shared native `wgpu` 3D renderer used by Windows, Linux/Crostini, and Android/Fire HD 10.
 #[derive(Debug)]
 pub struct GravitationRenderer {
     surface_format: wgpu::TextureFormat,
     quality: RenderQualitySettings,
+    max_msaa_samples: u32,
     targets: RenderTargets,
     _atlas: PlanetTextureAtlas,
     linear_sampler: wgpu::Sampler,
@@ -337,11 +376,7 @@ pub struct GravitationRenderer {
     particle_bg: wgpu::BindGroup,
     particle_pipeline: wgpu::RenderPipeline,
 
-    compute_params_buf: wgpu::Buffer,
-    _compute_particles_buf: wgpu::Buffer,
-    _compute_hosts_buf: wgpu::Buffer,
-    compute_bg: wgpu::BindGroup,
-    compute_pipeline: wgpu::ComputePipeline,
+    compute: Option<ComputeParticleResources>,
 
     grid_uniform_buf: wgpu::Buffer,
     grid_vb: wgpu::Buffer,
@@ -392,7 +427,36 @@ impl GravitationRenderer {
         height: u32,
         quality: RenderQualitySettings,
     ) -> Result<Self, String> {
-        let (atlas_w, atlas_h) = quality.atlas_dimensions();
+        let max_msaa = normalize_msaa_samples(quality.msaa_samples, 4);
+        Self::new_with_limits(
+            device,
+            queue,
+            surface_format,
+            width,
+            height,
+            quality,
+            max_msaa,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_limits(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        surface_format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+        mut quality: RenderQualitySettings,
+        max_msaa_samples: u32,
+    ) -> Result<Self, String> {
+        let max_msaa_samples = normalize_msaa_samples(max_msaa_samples, 4);
+        quality.msaa_samples = normalize_msaa_samples(quality.msaa_samples, max_msaa_samples);
+
+        let (mut atlas_w, mut atlas_h) = quality.atlas_dimensions();
+        if device.limits().max_texture_dimension_2d < 2048 {
+            atlas_w = 1024;
+            atlas_h = 512;
+        }
         let atlas = PlanetTextureAtlas::upload(device, queue, atlas_w, atlas_h)?;
         let targets = RenderTargets::create(device, width, height, quality.msaa_samples);
 
@@ -579,86 +643,103 @@ impl GravitationRenderer {
             quality.msaa_samples,
         );
 
-        // --- GPU Compute Particle Pipeline (validated & ready for Tier 2/3 compute path) ---
-        let compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("particle_compute_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(PARTICLE_COMPUTE_WGSL.into()),
-        });
-        let compute_params_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("compute_params_buf"),
-            size: std::mem::size_of::<ComputeParams>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let compute_particles_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("compute_particles_buf"),
-            size: (particle_capacity.min(16_384) * std::mem::size_of::<GpuParticle>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let compute_hosts_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("compute_hosts_buf"),
-            size: (64 * std::mem::size_of::<ComputeHostBody>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let compute_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("compute_bgl"),
-            entries: &[
-                uniform_entry(0, wgpu::ShaderStages::COMPUTE),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+        // --- Optional GPU Compute Particle Pipeline (only when adapter supports storage buffers + compute) ---
+        let limits = device.limits();
+        let compute = if quality.enable_compute_particles
+            && limits.max_storage_buffers_per_shader_stage >= 2
+            && limits.max_compute_workgroups_per_dimension > 0
+        {
+            let compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("particle_compute_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(PARTICLE_COMPUTE_WGSL.into()),
+            });
+            let compute_params_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("compute_params_buf"),
+                size: std::mem::size_of::<ComputeParams>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let compute_particles_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("compute_particles_buf"),
+                size: (particle_capacity.min(16_384) * std::mem::size_of::<GpuParticle>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let compute_hosts_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("compute_hosts_buf"),
+                size: (64 * std::mem::size_of::<ComputeHostBody>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let compute_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("compute_bgl"),
+                entries: &[
+                    uniform_entry(0, wgpu::ShaderStages::COMPUTE),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
                     },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
                     },
-                    count: None,
-                },
-            ],
-        });
-        let compute_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("compute_bg"),
-            layout: &compute_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: compute_params_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: compute_particles_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: compute_hosts_buf.as_entire_binding(),
-                },
-            ],
-        });
-        let compute_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("compute_pl"),
-            bind_group_layouts: &[Some(&compute_bgl)],
-            immediate_size: 0,
-        });
-        let compute_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("particle_compute_pipeline"),
-            layout: Some(&compute_pl),
-            module: &compute_shader,
-            entry_point: Some("cs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None,
-        });
+                ],
+            });
+            let compute_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("compute_bg"),
+                layout: &compute_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: compute_params_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: compute_particles_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: compute_hosts_buf.as_entire_binding(),
+                    },
+                ],
+            });
+            let compute_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("compute_pl"),
+                bind_group_layouts: &[Some(&compute_bgl)],
+                immediate_size: 0,
+            });
+            let compute_pipeline =
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("particle_compute_pipeline"),
+                    layout: Some(&compute_pl),
+                    module: &compute_shader,
+                    entry_point: Some("cs_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    cache: None,
+                });
+            Some(ComputeParticleResources {
+                params_buf: compute_params_buf,
+                _particles_buf: compute_particles_buf,
+                _hosts_buf: compute_hosts_buf,
+                bg: compute_bg,
+                pipeline: compute_pipeline,
+            })
+        } else {
+            quality.enable_compute_particles = false;
+            None
+        };
 
         // --- Spacetime Grid (default OFF) ---
         let grid_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -854,6 +935,7 @@ impl GravitationRenderer {
         Ok(Self {
             surface_format,
             quality,
+            max_msaa_samples,
             targets,
             _atlas: atlas,
             linear_sampler,
@@ -876,11 +958,7 @@ impl GravitationRenderer {
             particle_capacity,
             particle_bg,
             particle_pipeline,
-            compute_params_buf,
-            _compute_particles_buf: compute_particles_buf,
-            _compute_hosts_buf: compute_hosts_buf,
-            compute_bg,
-            compute_pipeline,
+            compute,
             grid_uniform_buf,
             grid_vb,
             grid_ib,
@@ -949,7 +1027,11 @@ impl GravitationRenderer {
         self.targets = RenderTargets::create(device, width, height, self.quality.msaa_samples);
     }
 
-    pub fn set_quality(&mut self, device: &wgpu::Device, quality: RenderQualitySettings) {
+    pub fn set_quality(&mut self, device: &wgpu::Device, mut quality: RenderQualitySettings) {
+        quality.msaa_samples = normalize_msaa_samples(quality.msaa_samples, self.max_msaa_samples);
+        if self.compute.is_none() {
+            quality.enable_compute_particles = false;
+        }
         let msaa_changed = quality.msaa_samples != self.quality.msaa_samples;
         self.quality = quality;
         if msaa_changed {
@@ -1385,24 +1467,26 @@ impl GravitationRenderer {
         );
 
         // Lightweight compute dispatch heartbeat when enabled so GPU pipeline stays warm.
-        if self.quality.enable_compute_particles && dt_days > 0.0 && p_count == 0 {
-            queue.write_buffer(
-                &self.compute_params_buf,
-                0,
-                bytemuck::bytes_of(&ComputeParams {
-                    dt_days: dt_days as f32,
-                    particle_count: 0,
-                    host_count: draw_body_count as u32,
-                    g_const: G as f32,
-                }),
-            );
-            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("particle_compute_pass"),
-                timestamp_writes: None,
-            });
-            cpass.set_pipeline(&self.compute_pipeline);
-            cpass.set_bind_group(0, &self.compute_bg, &[]);
-            cpass.dispatch_workgroups(1, 1, 1);
+        if let Some(compute) = &self.compute {
+            if self.quality.enable_compute_particles && dt_days > 0.0 && p_count == 0 {
+                queue.write_buffer(
+                    &compute.params_buf,
+                    0,
+                    bytemuck::bytes_of(&ComputeParams {
+                        dt_days: dt_days as f32,
+                        particle_count: 0,
+                        host_count: draw_body_count as u32,
+                        g_const: G as f32,
+                    }),
+                );
+                let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("particle_compute_pass"),
+                    timestamp_writes: None,
+                });
+                cpass.set_pipeline(&compute.pipeline);
+                cpass.set_bind_group(0, &compute.bg, &[]);
+                cpass.dispatch_workgroups(1, 1, 1);
+            }
         }
 
         // 4. Orbit trails upload.
