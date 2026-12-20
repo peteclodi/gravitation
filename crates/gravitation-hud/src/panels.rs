@@ -328,6 +328,7 @@ pub fn draw_object_roster(
                         let label_resp = ui.selectable_label(selected, &body.name);
                         if label_resp.clicked() {
                             state.selected_body_id = Some(body.id);
+                            state.followed_body_id = Some(body.id);
                             actions.push(HudAction::SelectBody(Some(body.id)));
                         }
 

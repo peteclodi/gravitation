@@ -39,6 +39,10 @@ fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
     return out;
 }
 
+fn sanitize_rgb(c: vec3<f32>) -> vec3<f32> {
+    return select(vec3<f32>(0.0), max(c, vec3<f32>(0.0)), c == c);
+}
+
 fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
     let a = 2.51;
     let b = 0.03;
@@ -84,12 +88,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         sample_uv = clamp(in.uv + total_offset, vec2<f32>(0.001), vec2<f32>(0.999));
     }
 
-    var hdr = textureSample(scene_tex, lin_samp, sample_uv).rgb * shadow_mask + photon_glow;
+    var hdr = sanitize_rgb(textureSample(scene_tex, lin_samp, sample_uv).rgb) * shadow_mask + photon_glow;
     if (post.enable_bloom > 0u) {
-        let bloom_rgb = textureSample(bloom_tex, lin_samp, sample_uv).rgb;
+        let bloom_rgb = sanitize_rgb(textureSample(bloom_tex, lin_samp, sample_uv).rgb);
         hdr += bloom_rgb * post.bloom_intensity;
     }
 
-    let mapped = aces_filmic(hdr * post.exposure);
+    let mapped = aces_filmic(sanitize_rgb(hdr) * post.exposure);
     return vec4<f32>(mapped, 1.0);
 }

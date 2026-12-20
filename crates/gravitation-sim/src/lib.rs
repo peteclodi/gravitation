@@ -26,6 +26,7 @@ pub use codes::{
 pub use gw::{GwHistoryRing, GwSample, GW_HISTORY_CAPACITY};
 pub use particles::{
     TestParticleCloud, Xorshift64, MAX_DEFAULT_PARTICLES, PARTICLE_STRIDE, SATURN_AXIAL_TILT_RAD,
+    URANUS_AXIAL_TILT_RAD,
 };
 pub use runtime::{
     SimRuntime, AUTO_ORBIT_LEN, BODY_STRIDE, DIAGNOSTICS_LEN, EVENT_STRIDE, PREVIEW_ELEMENTS_LEN,
@@ -39,7 +40,7 @@ pub use spaceship::{
 
 #[cfg(test)]
 mod tests {
-    use gravitation_core::units::{km_to_au, G, SATURN_RADIUS_AU};
+    use gravitation_core::units::{km_to_au, G, SATURN_RADIUS_AU, URANUS_RADIUS_AU};
     use gravitation_core::{BodyKind, OrbitClassification, RelativityMode, ScenarioKind, Vec3};
 
     use super::*;
@@ -48,7 +49,7 @@ mod tests {
     fn solar_system_packs_floating_origin_buffers_and_rings() {
         let mut rt = SimRuntime::new(ScenarioKind::OurSolarSystem);
         assert_eq!(rt.body_count(), 10);
-        assert_eq!(rt.particle_count(), 1_200);
+        assert_eq!(rt.particle_count(), 2_820);
         assert_eq!(rt.render_f32().len(), 10 * BODY_STRIDE);
 
         let earth_pos = rt.bodies()[3].position;
@@ -205,7 +206,7 @@ mod tests {
     #[test]
     fn saturn_rings_remain_bound_at_high_time_warp() {
         let mut rt = SimRuntime::new(ScenarioKind::OurSolarSystem);
-        assert_eq!(rt.particle_count(), 1_200);
+        assert_eq!(rt.particle_count(), 2_820);
         for _ in 0..60 {
             rt.step(6.0);
         }
@@ -214,18 +215,51 @@ mod tests {
             .iter()
             .find(|b| b.kind == BodyKind::Saturn)
             .expect("Saturn must exist in OurSolarSystem");
-        let min_r = SATURN_RADIUS_AU * 1.35;
-        let max_r = SATURN_RADIUS_AU * 2.55;
+        let uranus = rt
+            .bodies()
+            .iter()
+            .find(|b| b.kind == BodyKind::Uranus)
+            .expect("Uranus must exist in OurSolarSystem");
+
         let pos = rt.particles().positions();
-        for i in 0..rt.particles().len() {
+        let cassini_lo = SATURN_RADIUS_AU * 1.94;
+        let cassini_hi = SATURN_RADIUS_AU * 2.06;
+        let encke_lo = SATURN_RADIUS_AU * 2.22;
+        let encke_hi = SATURN_RADIUS_AU * 2.26;
+        let mut max_uranus_abs_z = 0.0_f64;
+
+        for i in 0..2_400 {
             let b3 = i * 3;
             let p = Vec3::new(pos[b3], pos[b3 + 1], pos[b3 + 2]);
             let dist = p.distance(saturn.position);
             assert!(
-                (min_r..=max_r).contains(&dist),
-                "Saturn ring particle {i} escaped to {dist} AU (expected [{min_r}, {max_r}])"
+                (SATURN_RADIUS_AU * 1.22..=SATURN_RADIUS_AU * 2.38).contains(&dist),
+                "Saturn ring particle {i} escaped to {dist} AU"
+            );
+            assert!(
+                !(dist > cassini_lo && dist < cassini_hi),
+                "Saturn ring particle {i} fell inside Cassini Division ({dist} AU)"
+            );
+            assert!(
+                !(dist > encke_lo && dist < encke_hi),
+                "Saturn ring particle {i} fell inside Encke Gap ({dist} AU)"
             );
         }
+
+        for i in 2_400..2_820 {
+            let b3 = i * 3;
+            let p = Vec3::new(pos[b3], pos[b3 + 1], pos[b3 + 2]);
+            let dist = p.distance(uranus.position);
+            assert!(
+                (URANUS_RADIUS_AU * 1.60..=URANUS_RADIUS_AU * 2.04).contains(&dist),
+                "Uranus ring particle {i} escaped to {dist} AU"
+            );
+            max_uranus_abs_z = max_uranus_abs_z.max((p.z - uranus.position.z).abs());
+        }
+        assert!(
+            max_uranus_abs_z > URANUS_RADIUS_AU * 1.4,
+            "Expected Uranus rings to extend nearly pole-to-pole (|z|={max_uranus_abs_z})"
+        );
     }
 
     #[test]

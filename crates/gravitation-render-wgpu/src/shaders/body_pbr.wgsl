@@ -15,10 +15,11 @@ struct BodyFrameUniforms {
 };
 
 struct BodyInstance {
-    pos_radius: vec4<f32>,    // xyz = rel pos, w = display radius
+    pos_radius: vec4<f32>,     // xyz = rel pos, w = display radius
     color_emissive: vec4<f32>, // rgb = linear tint/accent, w = emissive strength
-    params: vec4<f32>,        // x = spin_phase, y = axial_tilt_rad, z = tex_index (-1 proc), w = body_kind_code
-    extra: vec4<f32>,         // x = temp_k, y = selected (0/1), z = magnetic_tilt, w = luminosity
+    params: vec4<f32>,         // x = spin_phase, y = axial_tilt_rad, z = tex_index (-1 proc), w = body_kind_code
+    extra: vec4<f32>,          // x = temp_k, y = selected (0/1), z = magnetic_tilt, w = luminosity
+    orientation: vec4<f32>,    // x = precession_rad
 };
 
 @group(0) @binding(0) var<uniform> frame: BodyFrameUniforms;
@@ -56,14 +57,16 @@ fn rot_x(v: vec3<f32>, a: f32) -> vec3<f32> {
 fn vs_main(in: VsIn) -> VsOut {
     let spun = rot_z(in.pos, body.params.x);
     let tilted = rot_x(spun, body.params.y);
+    let oriented = rot_z(tilted, body.orientation.x);
     let n_spun = rot_z(in.normal, body.params.x);
     let n_tilted = rot_x(n_spun, body.params.y);
+    let n_oriented = rot_z(n_tilted, body.orientation.x);
 
-    let world = body.pos_radius.xyz + tilted * body.pos_radius.w;
+    let world = body.pos_radius.xyz + oriented * body.pos_radius.w;
     var out: VsOut;
     out.clip_pos = frame.view_proj * vec4<f32>(world, 1.0);
     out.world_pos = world;
-    out.world_normal = normalize(n_tilted);
+    out.world_normal = normalize(n_oriented);
     out.uv = in.uv;
     out.local_pos = in.pos;
     return out;
@@ -100,12 +103,12 @@ fn saturn_ring_shadow(world_pos: vec3<f32>, light_dir: vec3<f32>, tilt: f32) -> 
     }
     let hit = p_local + d_local * t;
     let r_norm = length(hit.xy) / max(body.pos_radius.w, 1e-6);
-    if (r_norm < 1.38 || r_norm > 2.46) {
+    if (r_norm < 1.24 || r_norm > 2.35) {
         return 1.0;
     }
-    // Cassini Division gap lets sunlight stream through cleanly.
-    if (r_norm > 1.94 && r_norm < 2.05) {
-        return 0.92;
+    // Cassini Division (1.94..2.06) and Encke Gap (2.22..2.26) let sunlight pass cleanly.
+    if ((r_norm > 1.94 && r_norm < 2.06) || (r_norm > 2.22 && r_norm < 2.26)) {
+        return 0.94;
     }
     let band = 0.28 + 0.22 * sin(r_norm * 42.0);
     return clamp(band, 0.18, 0.65);
@@ -244,6 +247,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         lit += vec3<f32>(0.96, 0.82, 0.52) * pow(1.0 - ndotv, 3.4) * (0.25 + 0.75 * primary_ndotl) * 0.55;
     } else if (kind_code == 4) {
         lit += vec3<f32>(0.92, 0.68, 0.45) * pow(1.0 - ndotv, 3.4) * (0.25 + 0.75 * primary_ndotl) * 0.48;
+    } else if (kind_code == 15) {
+        lit += vec3<f32>(0.98, 0.80, 0.48) * pow(1.0 - ndotv, 3.1) * (0.28 + 0.72 * primary_ndotl) * 0.62;
+    } else if (kind_code == 16) {
+        lit += vec3<f32>(0.90, 0.46, 0.28) * pow(1.0 - ndotv, 3.8) * (0.20 + 0.80 * primary_ndotl) * 0.34;
+    } else if (kind_code == 17) {
+        lit += vec3<f32>(0.58, 0.90, 0.94) * pow(1.0 - ndotv, 3.3) * (0.26 + 0.74 * primary_ndotl) * 0.50;
+    } else if (kind_code == 18) {
+        lit += vec3<f32>(0.30, 0.56, 1.0) * pow(1.0 - ndotv, 3.1) * (0.26 + 0.74 * primary_ndotl) * 0.60;
     }
 
     if (body.extra.y > 0.5) {

@@ -41,6 +41,9 @@ export interface CatalogEntry {
   readonly accentHex: string;
   readonly shortcutKey: string;
   readonly exhibitRadiusAu: number;
+  readonly axialTiltRad: number;
+  readonly precessionRateRadPerDay: number;
+  readonly spinPeriodDays: number;
 }
 
 export interface BodySnapshot {

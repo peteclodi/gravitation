@@ -15,6 +15,7 @@ use crate::codes::encode_body_kind;
 use crate::gw::{GwHistoryRing, GwSample, GW_HISTORY_CAPACITY};
 use crate::particles::{
     TestParticleCloud, MAX_DEFAULT_PARTICLES, PARTICLE_STRIDE, SATURN_AXIAL_TILT_RAD,
+    URANUS_AXIAL_TILT_RAD,
 };
 use crate::spaceship::{SpaceshipInput, SpaceshipState, SpaceshipTelemetry};
 
@@ -197,12 +198,29 @@ impl SimRuntime {
                     pos,
                     vel,
                     mass,
-                    SATURN_RADIUS_AU * 1.4,
-                    SATURN_RADIUS_AU * 2.45,
+                    SATURN_RADIUS_AU * 1.24,
+                    SATURN_RADIUS_AU * 2.35,
                     SATURN_AXIAL_TILT_RAD,
-                    1_200,
+                    2_400,
                     0.15,
                     0x5A70_9001,
+                );
+            }
+            let uranus = self
+                .sim
+                .bodies()
+                .iter()
+                .find(|b| b.kind == BodyKind::Uranus)
+                .map(|b| (b.id, b.position, b.velocity, b.mass));
+            if let Some((id, pos, vel, mass)) = uranus {
+                self.particles.spawn_uranus_rings(
+                    id,
+                    pos,
+                    vel,
+                    mass,
+                    URANUS_AXIAL_TILT_RAD,
+                    420,
+                    0x000A_9777,
                 );
             }
         }
@@ -373,11 +391,24 @@ impl SimRuntime {
                     sat.position,
                     sat.velocity,
                     sat.mass,
-                    SATURN_RADIUS_AU * 1.4,
-                    SATURN_RADIUS_AU * 2.45,
+                    SATURN_RADIUS_AU * 1.24,
+                    SATURN_RADIUS_AU * 2.35,
                     SATURN_AXIAL_TILT_RAD,
-                    800,
+                    1_600,
                     0.15,
+                    self.event_seed,
+                );
+            }
+        } else if kind == BodyKind::Uranus {
+            if let Some(ura) = self.sim.bodies().iter().find(|b| b.id == id) {
+                self.event_seed = self.event_seed.wrapping_add(1977);
+                self.particles.spawn_uranus_rings(
+                    ura.id,
+                    ura.position,
+                    ura.velocity,
+                    ura.mass,
+                    URANUS_AXIAL_TILT_RAD,
+                    360,
                     self.event_seed,
                 );
             }

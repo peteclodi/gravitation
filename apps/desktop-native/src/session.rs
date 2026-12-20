@@ -308,8 +308,16 @@ impl AppSession {
         self.hud.floating_labels.clear();
         if self.quality.show_floating_labels && self.hud.state.flight_mode == FlightMode::Orbit {
             let cam = self.active_camera_view(aspect);
-            let vw = viewport_w.max(1) as f32;
-            let vh = viewport_h.max(1) as f32;
+            let (vw, vh) = raw_egui_input.screen_rect.map_or_else(
+                || {
+                    let ppp = self.hud.context().pixels_per_point().max(0.5);
+                    (
+                        viewport_w.max(1) as f32 / ppp,
+                        viewport_h.max(1) as f32 / ppp,
+                    )
+                },
+                |r| (r.width().max(1.0), r.height().max(1.0)),
+            );
             let mut projected: Vec<(f32, gravitation_hud::ProjectedHudLabel)> = Vec::new();
             for b in self.runtime.bodies() {
                 let rel_d = b.position - cam.origin_au;
@@ -466,6 +474,10 @@ impl AppSession {
             }
             HudAction::SelectBody(id) => {
                 self.hud.state.selected_body_id = id;
+                if let Some(body_id) = id {
+                    self.orbit_camera.followed_body_id = Some(body_id);
+                    self.hud.state.followed_body_id = Some(body_id);
+                }
             }
             HudAction::AutoZoomToBody(id) => {
                 if let Some(body) = self.runtime.bodies().iter().find(|b| b.id == id) {

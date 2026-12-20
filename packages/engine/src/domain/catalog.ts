@@ -16,6 +16,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#63b3ff',
     shortcutKey: '1',
     exhibitRadiusAu: 0.24,
+    axialTiltRad: 0,
+    precessionRateRadPerDay: 0,
+    spinPeriodDays: 1.2,
   },
   {
     kind: BodyKind.Sun,
@@ -28,6 +31,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#ffcf5c',
     shortcutKey: '2',
     exhibitRadiusAu: 0.14,
+    axialTiltRad: 0.126536,
+    precessionRateRadPerDay: 0,
+    spinPeriodDays: 25.4,
   },
   {
     kind: BodyKind.RedDwarf,
@@ -40,6 +46,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#ff6b4a',
     shortcutKey: '3',
     exhibitRadiusAu: 0.085,
+    axialTiltRad: 0,
+    precessionRateRadPerDay: 0,
+    spinPeriodDays: 18.0,
   },
   {
     kind: BodyKind.WhiteDwarf,
@@ -52,6 +61,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#dceeff',
     shortcutKey: '4',
     exhibitRadiusAu: 0.055,
+    axialTiltRad: 0,
+    precessionRateRadPerDay: 0,
+    spinPeriodDays: 0.05,
   },
   {
     kind: BodyKind.Jupiter,
@@ -64,6 +76,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#e2a970',
     shortcutKey: '5',
     exhibitRadiusAu: 0.072,
+    axialTiltRad: 0.054629,
+    precessionRateRadPerDay: (-2 * Math.PI) / (450_000 * 365.25),
+    spinPeriodDays: 0.4135,
   },
   {
     kind: BodyKind.Earth,
@@ -76,6 +91,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#4ea8ff',
     shortcutKey: '6',
     exhibitRadiusAu: 0.036,
+    axialTiltRad: 0.409088,
+    precessionRateRadPerDay: (-2 * Math.PI) / (25_772 * 365.25),
+    spinPeriodDays: 0.99727,
   },
   {
     kind: BodyKind.Moon,
@@ -88,6 +106,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#c8ced8',
     shortcutKey: '7',
     exhibitRadiusAu: 0.018,
+    axialTiltRad: 0.11671,
+    precessionRateRadPerDay: (-2 * Math.PI) / (18.6 * 365.25),
+    spinPeriodDays: 27.32166,
   },
   {
     kind: BodyKind.NeutronStar,
@@ -100,6 +121,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#8fe6ff',
     shortcutKey: '',
     exhibitRadiusAu: 0.04,
+    axialTiltRad: 0,
+    precessionRateRadPerDay: 0,
+    spinPeriodDays: 0,
   },
   {
     kind: BodyKind.Pulsar,
@@ -112,6 +136,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#7cf7ff',
     shortcutKey: '',
     exhibitRadiusAu: 0.042,
+    axialTiltRad: 0,
+    precessionRateRadPerDay: 0,
+    spinPeriodDays: 0,
   },
   {
     kind: BodyKind.BlackHole,
@@ -124,6 +151,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#ff9d5c',
     shortcutKey: '',
     exhibitRadiusAu: 0.068,
+    axialTiltRad: 0,
+    precessionRateRadPerDay: 0,
+    spinPeriodDays: 0,
   },
   {
     kind: BodyKind.Mercury,
@@ -136,6 +166,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#b8a99a',
     shortcutKey: '',
     exhibitRadiusAu: 0.022,
+    axialTiltRad: 0.000593,
+    precessionRateRadPerDay: 0,
+    spinPeriodDays: 58.646,
   },
   {
     kind: BodyKind.Saturn,
@@ -148,6 +181,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#e8d094',
     shortcutKey: '',
     exhibitRadiusAu: 0.064,
+    axialTiltRad: 0.466527,
+    precessionRateRadPerDay: (-2 * Math.PI) / (1_830_000 * 365.25),
+    spinPeriodDays: 0.444,
   },
   {
     kind: BodyKind.AtomicClockProbe,
@@ -160,6 +196,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#80ffba',
     shortcutKey: '',
     exhibitRadiusAu: 0.015,
+    axialTiltRad: 0,
+    precessionRateRadPerDay: 0,
+    spinPeriodDays: 0,
   },
   {
     kind: BodyKind.Magnetar,
@@ -173,6 +212,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#d946ef',
     shortcutKey: '',
     exhibitRadiusAu: 0.036,
+    axialTiltRad: 0,
+    precessionRateRadPerDay: 0,
+    spinPeriodDays: 0,
   },
   {
     kind: BodyKind.Venus,
@@ -185,6 +227,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#e8c98a',
     shortcutKey: '',
     exhibitRadiusAu: 0.034,
+    axialTiltRad: 3.095516,
+    precessionRateRadPerDay: (-2 * Math.PI) / (29_000 * 365.25),
+    spinPeriodDays: -243.025,
   },
   {
     kind: BodyKind.Mars,
@@ -197,6 +242,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#e06f47',
     shortcutKey: '',
     exhibitRadiusAu: 0.028,
+    axialTiltRad: 0.439648,
+    precessionRateRadPerDay: (-2 * Math.PI) / (175_000 * 365.25),
+    spinPeriodDays: 1.025957,
   },
   {
     kind: BodyKind.Uranus,
@@ -209,6 +257,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#8fe0e8',
     shortcutKey: '',
     exhibitRadiusAu: 0.052,
+    axialTiltRad: 1.706408,
+    precessionRateRadPerDay: (-2 * Math.PI) / (1_000_000 * 365.25),
+    spinPeriodDays: -0.71833,
   },
   {
     kind: BodyKind.Neptune,
@@ -221,6 +272,9 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#477eff',
     shortcutKey: '',
     exhibitRadiusAu: 0.051,
+    axialTiltRad: 0.494277,
+    precessionRateRadPerDay: (-2 * Math.PI) / (2_400_000 * 365.25),
+    spinPeriodDays: 0.67125,
   },
 ];
 
@@ -244,6 +298,9 @@ export function getCatalogEntry(kind: BodyKind): CatalogEntry {
     accentHex: '#ffffff',
     shortcutKey: '',
     exhibitRadiusAu: 0.03,
+    axialTiltRad: 0,
+    precessionRateRadPerDay: 0,
+    spinPeriodDays: 1,
   };
 }
 

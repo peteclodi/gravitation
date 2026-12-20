@@ -17,6 +17,7 @@ import {
   PointLight,
   Points,
   PointsMaterial,
+  Quaternion,
   RingGeometry,
   Scene,
   SphereGeometry,
@@ -90,6 +91,8 @@ interface BodyVisual {
   readonly trailColorRgb: readonly [number, number, number];
   trailHead: number;
   trailCount: number;
+  visualSpinRad: number;
+  precessionRad: number;
 }
 
 /**
@@ -141,6 +144,11 @@ export class GravitationRenderer implements RendererPort {
   private readonly bodyVisuals = new Map<number, BodyVisual>();
   private readonly trailGroup = new Group();
   private readonly tempVec = new Vector3();
+  private readonly axisX = new Vector3(1, 0, 0);
+  private readonly axisZ = new Vector3(0, 0, 1);
+  private readonly qPrecess = new Quaternion();
+  private readonly qTilt = new Quaternion();
+  private readonly qSpin = new Quaternion();
 
   private width = 1280;
   private height = 720;
@@ -366,11 +374,11 @@ export class GravitationRenderer implements RendererPort {
     geo.setDrawRange(0, 0);
 
     const mat = new PointsMaterial({
-      size: 2.2,
+      size: 1.5,
       sizeAttenuation: false,
       vertexColors: true,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.86,
       depthWrite: false,
     });
     const points = new Points(geo, mat);
@@ -612,6 +620,8 @@ export class GravitationRenderer implements RendererPort {
       trailColorRgb,
       trailHead: 0,
       trailCount: 0,
+      visualSpinRad: 0,
+      precessionRad: 0,
     };
     this.bodyVisuals.set(id, visual);
     return visual;
@@ -785,10 +795,16 @@ export class GravitationRenderer implements RendererPort {
       this.particlePositions[dst + 1] = rawParticles[src + 1] ?? 0;
       this.particlePositions[dst + 2] = rawParticles[src + 2] ?? 0;
 
-      // Cool icy rings (#c8d6f0) -> hot ejecta (#ff8d3d).
-      this.particleColors[dst] = 0.78 + temp * 0.22;
-      this.particleColors[dst + 1] = 0.84 - temp * 0.34;
-      this.particleColors[dst + 2] = 0.94 - temp * 0.7;
+      // Ultra-cool Uranus rings (< 0.08) -> pale cyan-silver; Saturn ice -> warm ivory; ejecta -> ember.
+      if (temp < 0.075) {
+        this.particleColors[dst] = 0.56;
+        this.particleColors[dst + 1] = 0.72;
+        this.particleColors[dst + 2] = 0.82;
+      } else {
+        this.particleColors[dst] = 0.78 + temp * 0.22;
+        this.particleColors[dst + 1] = 0.84 - temp * 0.34;
+        this.particleColors[dst + 2] = 0.94 - temp * 0.7;
+      }
     }
     (this.particleGeometry.getAttribute('position') as BufferAttribute).needsUpdate = true;
     (this.particleGeometry.getAttribute('color') as BufferAttribute).needsUpdate = true;
@@ -874,9 +890,22 @@ export class GravitationRenderer implements RendererPort {
           ? Math.min(2.6, Math.max(0.75, Math.pow(Math.max(massSolar, 1.0) / 10.0, 0.32)))
           : 1.0;
 
+      const entry = getCatalogEntry(kind);
+      if (Math.abs(entry.spinPeriodDays) > 1e-6 && !input.paused && input.dtDays > 0) {
+        const rawOmega = Math.PI * 2 * (input.dtDays / entry.spinPeriodDays);
+        const maxDTheta = 0.6 * dtSec;
+        const damped = maxDTheta > 0 ? rawOmega / (1 + Math.abs(rawOmega) / maxDTheta) : 0;
+        visual.visualSpinRad = (visual.visualSpinRad + damped) % (Math.PI * 2);
+        visual.precessionRad =
+          (visual.precessionRad + entry.precessionRateRadPerDay * input.dtDays) % (Math.PI * 2);
+      }
+
       visual.group.position.set(rx, ry, rz);
       visual.sphere.scale.setScalar(displayR);
-      visual.sphere.rotation.z = spinPhase;
+      this.qPrecess.setFromAxisAngle(this.axisZ, visual.precessionRad);
+      this.qTilt.setFromAxisAngle(this.axisX, entry.axialTiltRad);
+      this.qSpin.setFromAxisAngle(this.axisZ, visual.visualSpinRad);
+      visual.sphere.quaternion.copy(this.qPrecess).multiply(this.qTilt).multiply(this.qSpin);
       visual.tempUniform.value = tempK;
       visual.properTimeRateUniform.value = properTimeRate;
       visual.lensingBoostUniform.value = lensingBoost;

@@ -17,7 +17,7 @@ describe('WasmSimulationAdapter (real compiled Rust WASM binary)', () => {
 
     try {
       expect(adapter.bodyCount()).toBe(10);
-      expect(adapter.particleCount()).toBe(1_200);
+      expect(adapter.particleCount()).toBe(2_820);
 
       adapter.syncRenderBuffers({ x: 0, y: 0, z: 0 });
       const bodies = adapter.getBodyBufferView();
@@ -26,7 +26,7 @@ describe('WasmSimulationAdapter (real compiled Rust WASM binary)', () => {
 
       expect(bodies.length).toBe(10 * BODY_BUFFER_STRIDE);
       expect(ids.length).toBe(10);
-      expect(particles.length).toBe(1_200 * PARTICLE_BUFFER_STRIDE);
+      expect(particles.length).toBe(2_820 * PARTICLE_BUFFER_STRIDE);
 
       adapter.step(1.0);
       adapter.syncRenderBuffers({ x: 0, y: 0, z: 0 });

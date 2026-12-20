@@ -96,6 +96,10 @@ pub struct Body {
     pub spin_period_days: f64,
     /// Unit spin axis direction.
     pub spin_axis: Vec3,
+    /// Axial obliquity relative to the ecliptic plane normal (`+Z`) in radians.
+    pub axial_tilt_rad: f64,
+    /// Axial precession angular rate in radians per Julian day.
+    pub precession_rate_rad_per_day: f64,
     /// Tilt of the magnetic dipole axis relative to spin axis in radians (pulsars).
     pub magnetic_tilt_rad: f64,
     /// Whether the body behaves as a fluid body under tidal stress (`k_R = 2.44` vs `1.26`).
@@ -121,6 +125,8 @@ impl Body {
             greenhouse_factor: 1.0,
             spin_period_days: 1.0,
             spin_axis: Vec3::UNIT_Z,
+            axial_tilt_rad: 0.0,
+            precession_rate_rad_per_day: 0.0,
             magnetic_tilt_rad: 0.0,
             is_fluid: false,
         };
@@ -140,6 +146,7 @@ impl Body {
                 body.luminosity_solar = 1.0;
                 body.effective_temp_k = 5_778.0;
                 body.spin_period_days = 25.4;
+                body.axial_tilt_rad = 0.126_536; // 7.25 deg
                 body.is_fluid = true;
             }
             BodyKind::RedDwarf => {
@@ -165,6 +172,8 @@ impl Body {
                 body.albedo = 0.343;
                 body.greenhouse_factor = 1.1;
                 body.spin_period_days = 0.4135;
+                body.axial_tilt_rad = 0.054_629; // 3.13 deg
+                body.precession_rate_rad_per_day = -std::f64::consts::TAU / (450_000.0 * 365.25);
                 body.is_fluid = true;
             }
             BodyKind::Earth => {
@@ -175,6 +184,8 @@ impl Body {
                 // Yields ~288.0 K equilibrium at 1.0 AU from the Sun.
                 body.greenhouse_factor = 1.1325;
                 body.spin_period_days = 0.997_27;
+                body.axial_tilt_rad = 0.409_088; // 23.439 deg
+                body.precession_rate_rad_per_day = -std::f64::consts::TAU / (25_772.0 * 365.25);
                 body.is_fluid = false;
             }
             BodyKind::Moon => {
@@ -184,6 +195,8 @@ impl Body {
                 body.albedo = 0.12;
                 body.greenhouse_factor = 1.0;
                 body.spin_period_days = 27.321_66;
+                body.axial_tilt_rad = 0.116_710; // 6.687 deg
+                body.precession_rate_rad_per_day = -std::f64::consts::TAU / (18.6 * 365.25);
                 body.is_fluid = false;
             }
             BodyKind::NeutronStar => {
@@ -219,6 +232,7 @@ impl Body {
                 body.albedo = 0.088;
                 body.greenhouse_factor = 1.0;
                 body.spin_period_days = 58.646;
+                body.axial_tilt_rad = 0.000_593; // 0.034 deg
                 body.is_fluid = false;
             }
             BodyKind::Saturn => {
@@ -228,6 +242,8 @@ impl Body {
                 body.albedo = 0.342;
                 body.greenhouse_factor = 1.1;
                 body.spin_period_days = 0.444;
+                body.axial_tilt_rad = 0.466_527; // 26.73 deg
+                body.precession_rate_rad_per_day = -std::f64::consts::TAU / (1_830_000.0 * 365.25);
                 body.is_fluid = true;
             }
             BodyKind::AtomicClockProbe | BodyKind::Custom => {
@@ -254,6 +270,8 @@ impl Body {
                 body.albedo = 0.76;
                 body.greenhouse_factor = 3.21;
                 body.spin_period_days = -243.025;
+                body.axial_tilt_rad = 3.095_516; // 177.36 deg
+                body.precession_rate_rad_per_day = -std::f64::consts::TAU / (29_000.0 * 365.25);
                 body.is_fluid = false;
             }
             BodyKind::Mars => {
@@ -263,6 +281,8 @@ impl Body {
                 body.albedo = 0.25;
                 body.greenhouse_factor = 1.02;
                 body.spin_period_days = 1.025_957;
+                body.axial_tilt_rad = 0.439_648; // 25.19 deg
+                body.precession_rate_rad_per_day = -std::f64::consts::TAU / (175_000.0 * 365.25);
                 body.is_fluid = false;
             }
             BodyKind::Uranus => {
@@ -272,6 +292,8 @@ impl Body {
                 body.albedo = 0.30;
                 body.greenhouse_factor = 1.15;
                 body.spin_period_days = -0.718_33;
+                body.axial_tilt_rad = 1.706_408; // 97.77 deg (rolls pole-to-pole!)
+                body.precession_rate_rad_per_day = -std::f64::consts::TAU / (1_000_000.0 * 365.25);
                 body.is_fluid = true;
             }
             BodyKind::Neptune => {
@@ -281,6 +303,8 @@ impl Body {
                 body.albedo = 0.29;
                 body.greenhouse_factor = 1.25;
                 body.spin_period_days = 0.671_25;
+                body.axial_tilt_rad = 0.494_277; // 28.32 deg
+                body.precession_rate_rad_per_day = -std::f64::consts::TAU / (2_400_000.0 * 365.25);
                 body.is_fluid = true;
             }
         }

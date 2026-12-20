@@ -30,7 +30,8 @@ fn vs_main(
     );
     let corner = corners[vid];
     let temp = clamp(inst_pos_temp.w, 0.0, 1.0);
-    let size = params.cam_right.w * mix(0.85, 1.9, temp);
+    // Crisp, fine icy particles for planetary rings so Cassini/Encke gaps stay razor-sharp.
+    let size = params.cam_right.w * mix(0.32, 1.85, smoothstep(0.05, 0.45, temp));
     let world = inst_pos_temp.xyz
         + params.cam_right.xyz * (corner.x * size)
         + params.cam_up.xyz * (corner.y * size);
@@ -44,12 +45,16 @@ fn vs_main(
 }
 
 fn blackbody_ramp(t: f32) -> vec3<f32> {
-    let ice = vec3<f32>(0.88, 0.80, 0.64);
+    let uranus_ice = vec3<f32>(0.54, 0.70, 0.78);
+    let ice = vec3<f32>(0.76, 0.70, 0.58);
     let ember = vec3<f32>(1.5, 0.52, 0.16);
     let hot = vec3<f32>(2.4, 1.65, 0.82);
     let white = vec3<f32>(3.0, 2.85, 3.1);
+    if (t < 0.075) {
+        return mix(uranus_ice * 0.78, uranus_ice, smoothstep(0.02, 0.075, t));
+    }
     if (t < 0.35) {
-        return mix(ice, ember, smoothstep(0.22, 0.35, t));
+        return mix(ice * mix(0.75, 1.12, smoothstep(0.08, 0.22, t)), ember, smoothstep(0.24, 0.35, t));
     }
     if (t < 0.72) {
         return mix(ember, hot, (t - 0.35) / 0.37);

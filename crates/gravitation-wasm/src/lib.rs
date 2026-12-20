@@ -279,7 +279,7 @@ impl WasmSimulation {
 
 #[cfg(test)]
 mod tests {
-    use gravitation_core::units::{G, SATURN_RADIUS_AU};
+    use gravitation_core::units::{G, SATURN_RADIUS_AU, URANUS_RADIUS_AU};
     use gravitation_core::BodyKind;
 
     use super::*;
@@ -288,10 +288,10 @@ mod tests {
     fn wasm_abi_buffer_lengths_and_saturn_rings_parity() {
         let mut ws = WasmSimulation::new(1); // OurSolarSystem
         assert_eq!(ws.body_count(), 10);
-        assert_eq!(ws.particle_count(), 1_200);
+        assert_eq!(ws.particle_count(), 2_820);
         assert_eq!(ws.render_buffer_len(), 10 * BODY_STRIDE);
         assert_eq!(ws.body_ids_len(), 10);
-        assert_eq!(ws.particles_buffer_len(), 1_200 * PARTICLE_STRIDE);
+        assert_eq!(ws.particles_buffer_len(), 2_820 * PARTICLE_STRIDE);
         assert_ne!(ws.render_buffer_ptr(), 0);
         assert_ne!(ws.diagnostics_ptr(), 0);
 
@@ -304,14 +304,29 @@ mod tests {
             .iter()
             .find(|b| b.kind == BodyKind::Saturn)
             .expect("Saturn present");
+        let uranus = ws
+            .inner
+            .bodies()
+            .iter()
+            .find(|b| b.kind == BodyKind::Uranus)
+            .expect("Uranus present");
         let pos = ws.inner.particles().positions();
-        for i in 0..ws.particle_count() {
+        for i in 0..2_400 {
             let b3 = i * 3;
             let p = Vec3::new(pos[b3], pos[b3 + 1], pos[b3 + 2]);
             let dist = p.distance(saturn.position);
             assert!(
-                (SATURN_RADIUS_AU * 1.35..=SATURN_RADIUS_AU * 2.55).contains(&dist),
-                "ring particle escaped: {dist}"
+                (SATURN_RADIUS_AU * 1.22..=SATURN_RADIUS_AU * 2.38).contains(&dist),
+                "Saturn ring particle escaped: {dist}"
+            );
+        }
+        for i in 2_400..2_820 {
+            let b3 = i * 3;
+            let p = Vec3::new(pos[b3], pos[b3 + 1], pos[b3 + 2]);
+            let dist = p.distance(uranus.position);
+            assert!(
+                (URANUS_RADIUS_AU * 1.60..=URANUS_RADIUS_AU * 2.04).contains(&dist),
+                "Uranus ring particle escaped: {dist}"
             );
         }
     }

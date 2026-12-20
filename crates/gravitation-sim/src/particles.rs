@@ -2,7 +2,7 @@
 //! and symplectic kick-drift-kick Verlet free debris (Roche streams & merger ejecta).
 #![allow(clippy::cast_possible_truncation)]
 
-use gravitation_core::units::{km_to_au, G, SATURN_RADIUS_AU};
+use gravitation_core::units::{km_to_au, G, SATURN_RADIUS_AU, URANUS_RADIUS_AU};
 use gravitation_core::{Body, Vec3};
 
 /// Number of `f32` values packed per massless ring/debris particle in `render_f32`.
@@ -12,8 +12,11 @@ pub const PARTICLE_STRIDE: usize = 4;
 /// Default maximum particle budget shared between Web WASM and native engines.
 pub const MAX_DEFAULT_PARTICLES: usize = 8_000;
 
-/// Saturn's axial tilt in radians (26.7 degrees).
-pub const SATURN_AXIAL_TILT_RAD: f64 = 0.466;
+/// Saturn's axial tilt in radians (26.73 degrees).
+pub const SATURN_AXIAL_TILT_RAD: f64 = 0.466_527;
+
+/// Uranus's axial tilt in radians (97.77 degrees — vertical pole-to-pole rings).
+pub const URANUS_AXIAL_TILT_RAD: f64 = 1.706_408;
 
 /// Deterministic xorshift64 PRNG so particle rings & ejecta need zero external crates.
 #[derive(Debug, Clone)]
@@ -180,24 +183,44 @@ impl TestParticleCloud {
         let mu = G * parent_mass;
         let two_pi = 2.0 * std::f64::consts::PI;
         let (sin_tilt, cos_tilt) = tilt_rad.sin_cos();
-        let cassini_lo = SATURN_RADIUS_AU * 1.95;
-        let cassini_hi = SATURN_RADIUS_AU * 2.04;
+        let cassini_lo = SATURN_RADIUS_AU * 1.94;
+        let cassini_hi = SATURN_RADIUS_AU * 2.06;
+        let encke_lo = SATURN_RADIUS_AU * 2.22;
+        let encke_hi = SATURN_RADIUS_AU * 2.26;
+        let _ = (inner_r, outer_r, temp);
 
         for _ in 0..to_spawn {
             let mut r = inner_r;
-            for _ in 0..6 {
+            let mut band_tint = 0.16_f32;
+            // Realistic Saturn radial distribution with completely empty Cassini Division & Encke Gap.
+            for _ in 0..16 {
+                let pick = rng.next_f64();
+                let (lo, hi, tint) = if pick < 0.10 {
+                    // C Ring (faint crepe ring)
+                    (SATURN_RADIUS_AU * 1.24, SATURN_RADIUS_AU * 1.52, 0.05)
+                } else if pick < 0.62 {
+                    // B Ring (brightest, densest icy ring)
+                    (SATURN_RADIUS_AU * 1.53, cassini_lo, 0.18)
+                } else if pick < 0.87 {
+                    // A Ring inner (beyond empty Cassini Division)
+                    (cassini_hi, encke_lo, 0.12)
+                } else {
+                    // A Ring outer + F Ring (beyond empty Encke Gap)
+                    (encke_hi, SATURN_RADIUS_AU * 2.35, 0.10)
+                };
                 let u = rng.next_f64();
-                let candidate =
-                    (inner_r * inner_r + u * (outer_r * outer_r - inner_r * inner_r)).sqrt();
-                if candidate < cassini_lo || candidate > cassini_hi || rng.next_f64() < 0.1 {
+                let candidate = (lo * lo + u * (hi * hi - lo * lo)).sqrt();
+                if (candidate < cassini_lo || candidate > cassini_hi)
+                    && (candidate < encke_lo || candidate > encke_hi)
+                {
                     r = candidate;
+                    band_tint = tint;
                     break;
                 }
-                r = candidate;
             }
             let theta = rng.next_f64() * two_pi;
             let (sin_t, cos_t) = theta.sin_cos();
-            let z_jitter = (rng.next_f64() - 0.5) * inner_r * 0.008;
+            let z_jitter = (rng.next_f64() - 0.5) * SATURN_RADIUS_AU * 0.004;
             let omega = (mu / (r * r * r)).sqrt();
             let v_circ = r * omega;
 
@@ -219,15 +242,76 @@ impl TestParticleCloud {
             self.vel.push(center_vel.y + lvy * cos_tilt);
             self.vel.push(center_vel.z + lvy * sin_tilt);
 
-            // Subtle icy radial albedo variation (B-ring brighter than C/A rings).
-            let band_tint = if r < cassini_lo && r > SATURN_RADIUS_AU * 1.55 {
-                0.08
+            self.temp_norm
+                .push((band_tint + rng.next_f64() as f32 * 0.04).clamp(0.04, 0.24));
+
+            self.host_id.push(host_id);
+            self.ring_r.push(r);
+            self.ring_theta.push(theta);
+            self.ring_z.push(z_jitter);
+            self.ring_omega.push(omega);
+            self.ring_tilt.push(tilt_rad);
+        }
+        self.render_f32.resize(self.len() * PARTICLE_STRIDE, 0.0);
+    }
+
+    /// Spawn Uranus's narrow, faint, pole-to-pole vertical ice rings tilted at 97.77 deg.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_uranus_rings(
+        &mut self,
+        host_id: u64,
+        center_pos: Vec3,
+        center_vel: Vec3,
+        parent_mass: f64,
+        tilt_rad: f64,
+        count: usize,
+        seed: u64,
+    ) {
+        if parent_mass <= 0.0 {
+            return;
+        }
+        let room = self.max_particles.saturating_sub(self.len());
+        let to_spawn = count.min(room);
+        let mut rng = Xorshift64::new(seed);
+        let mu = G * parent_mass;
+        let two_pi = 2.0 * std::f64::consts::PI;
+        let (sin_tilt, cos_tilt) = tilt_rad.sin_cos();
+
+        for _ in 0..to_spawn {
+            let (lo, hi) = if rng.next_f64() < 0.42 {
+                (URANUS_RADIUS_AU * 1.62, URANUS_RADIUS_AU * 1.78)
             } else {
-                0.22
+                (URANUS_RADIUS_AU * 1.90, URANUS_RADIUS_AU * 2.02)
             };
-            self.temp_norm.push(
-                (temp * 0.5 + band_tint * 0.5 + rng.next_f64() as f32 * 0.06).clamp(0.05, 0.35),
-            );
+            let u = rng.next_f64();
+            let r = (lo * lo + u * (hi * hi - lo * lo)).sqrt();
+            let theta = rng.next_f64() * two_pi;
+            let (sin_t, cos_t) = theta.sin_cos();
+            let z_jitter = (rng.next_f64() - 0.5) * URANUS_RADIUS_AU * 0.003;
+            let omega = (mu / (r * r * r)).sqrt();
+            let v_circ = r * omega;
+
+            let lx = r * cos_t;
+            let ly = r * sin_t;
+            let lz = z_jitter;
+            let rx = lx;
+            let ry = ly * cos_tilt - lz * sin_tilt;
+            let rz = ly * sin_tilt + lz * cos_tilt;
+
+            let lvx = -v_circ * sin_t;
+            let lvy = v_circ * cos_t;
+
+            self.pos.push(center_pos.x + rx);
+            self.pos.push(center_pos.y + ry);
+            self.pos.push(center_pos.z + rz);
+
+            self.vel.push(center_vel.x + lvx);
+            self.vel.push(center_vel.y + lvy * cos_tilt);
+            self.vel.push(center_vel.z + lvy * sin_tilt);
+
+            // Ultra-cool marker (0.03..0.07) tints Uranus rings pale cyan-silver in shader.
+            self.temp_norm
+                .push((0.03 + rng.next_f64() as f32 * 0.04).clamp(0.02, 0.07));
 
             self.host_id.push(host_id);
             self.ring_r.push(r);
@@ -418,7 +502,11 @@ impl TestParticleCloud {
             if let Some(host) = bodies.iter().find(|b| b.id == hid) {
                 let r = self.ring_r[i];
                 let omega = self.ring_omega[i];
-                let theta = (self.ring_theta[i] + omega * dt_days).rem_euclid(two_pi);
+                // Keep exact physical Keplerian omega for velocities, but gently clamp per-step
+                // visual angular advance so rings never strobe/spin wildly at high time warp.
+                let raw_dtheta = omega * dt_days;
+                let dtheta = raw_dtheta / (1.0 + raw_dtheta.abs() / 0.016);
+                let theta = (self.ring_theta[i] + dtheta).rem_euclid(two_pi);
                 self.ring_theta[i] = theta;
                 let (sin_t, cos_t) = theta.sin_cos();
                 let (sin_tilt, cos_tilt) = self.ring_tilt[i].sin_cos();

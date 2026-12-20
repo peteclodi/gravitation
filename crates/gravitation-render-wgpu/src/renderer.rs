@@ -12,7 +12,6 @@ use gravitation_sim::gravitation_core::units::G;
 use gravitation_sim::gravitation_core::{BodyKind, SimEvent, Vec3 as SimVec3};
 use gravitation_sim::{
     catalog_entry, compute_exhibit_radius_au, encode_body_kind, BodyCategory, SimRuntime,
-    SATURN_AXIAL_TILT_RAD,
 };
 use wgpu::util::DeviceExt;
 
@@ -84,9 +83,9 @@ impl Default for SpectacleSlot {
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct SkyUniforms {
-    inv_view_proj: [[f32; 4]; 4],
-    time_sec: f32,
-    _pad: [f32; 3],
+    forward: [f32; 4], // xyz = forward, w = tan_half_fov
+    right: [f32; 4],   // xyz = right, w = aspect
+    up: [f32; 4],      // xyz = up, w = time_sec
 }
 
 #[repr(C)]
@@ -114,6 +113,7 @@ struct BodyInstanceUniform {
     color_emissive: [f32; 4],
     params: [f32; 4],
     extra: [f32; 4],
+    orientation: [f32; 4], // x = precession_rad
 }
 
 #[repr(C)]
@@ -411,6 +411,7 @@ pub struct GravitationRenderer {
     post_pipeline: wgpu::RenderPipeline,
 
     selected_body_id: Option<u64>,
+    visual_spin_phases: HashMap<u64, f64>,
     trails: HashMap<u64, Vec<SimVec3>>,
     trail_scratch: Vec<LineVertex>,
     preview_points_world: Vec<SimVec3>,
@@ -987,6 +988,7 @@ impl GravitationRenderer {
             post_bgl,
             post_pipeline,
             selected_body_id: None,
+            visual_spin_phases: HashMap::new(),
             trails: HashMap::new(),
             trail_scratch: Vec::with_capacity(2_048),
             preview_points_world: Vec::new(),
@@ -1243,16 +1245,27 @@ impl GravitationRenderer {
         let bodies = runtime.bodies();
         let origin = camera.origin_au;
         let view_proj_arr = camera.view_proj.to_cols_array_2d();
-        let inv_vp_arr = camera.inv_view_proj.to_cols_array_2d();
+        let frame_dt_sec = f64::from((sim_time_sec - self.last_time_sec).clamp(0.0, 0.1));
 
-        // 1. Skybox uniform.
+        // 1. Skybox uniform (direct orthonormal camera basis — zero matrix inversion, NaN-free).
+        let tan_half_fov = (camera.fov_y_rad * 0.5).tan().max(0.01);
         queue.write_buffer(
             &self.sky_uniform_buf,
             0,
             bytemuck::bytes_of(&SkyUniforms {
-                inv_view_proj: inv_vp_arr,
-                time_sec: sim_time_sec,
-                _pad: [0.0; 3],
+                forward: [
+                    camera.forward.x,
+                    camera.forward.y,
+                    camera.forward.z,
+                    tan_half_fov,
+                ],
+                right: [
+                    camera.right.x,
+                    camera.right.y,
+                    camera.right.z,
+                    camera.aspect,
+                ],
+                up: [camera.up.x, camera.up.y, camera.up.z, sim_time_sec],
             }),
         );
 
@@ -1263,6 +1276,7 @@ impl GravitationRenderer {
         }; 4];
         let mut star_count = 0_u32;
         let mut saturn_pos_rad = [0.0_f32; 4];
+        let mut uranus_pos_rad = [0.0_f32; 4];
         let mut lenses = [LensEntry { uv_radii: [0.0; 4] }; 8];
         let mut lens_count = 0_u32;
 
@@ -1276,6 +1290,8 @@ impl GravitationRenderer {
 
             if b.kind == BodyKind::Saturn {
                 saturn_pos_rad = [rel[0], rel[1], rel[2], display_r];
+            } else if b.kind == BodyKind::Uranus {
+                uranus_pos_rad = [rel[0], rel[1], rel[2], display_r];
             }
             if matches!(
                 entry.category,
@@ -1328,16 +1344,24 @@ impl GravitationRenderer {
                 }
             }
 
-            let spin_phase = if b.spin_period_days > 0.0 {
-                ((runtime.time_days() / b.spin_period_days).fract() * std::f64::consts::TAU) as f32
+            // Calm visual spin capped so planets never strobe at 1d/s–12d/s while preserving order.
+            let spin_phase = if b.spin_period_days.abs() > 1e-9 && dt_days > 0.0 {
+                let raw_omega = std::f64::consts::TAU * (dt_days / b.spin_period_days);
+                let max_dtheta = 0.60 * frame_dt_sec;
+                let damped = if max_dtheta > 0.0 {
+                    raw_omega / (1.0 + raw_omega.abs() / max_dtheta)
+                } else {
+                    0.0
+                };
+                let entry_phase = self.visual_spin_phases.entry(b.id).or_insert(0.0);
+                *entry_phase = (*entry_phase + damped).rem_euclid(std::f64::consts::TAU);
+                *entry_phase as f32
             } else {
-                0.0
+                *self.visual_spin_phases.get(&b.id).unwrap_or(&0.0) as f32
             };
-            let tilt = if b.kind == BodyKind::Saturn {
-                SATURN_AXIAL_TILT_RAD as f32
-            } else {
-                0.0
-            };
+            let tilt = b.axial_tilt_rad as f32;
+            let precession = ((runtime.time_days() * b.precession_rate_rad_per_day)
+                .rem_euclid(std::f64::consts::TAU)) as f32;
             let tex_idx = PlanetTextureId::from_texture_key(entry.texture_key) as f32;
             let body_u = BodyInstanceUniform {
                 pos_radius: [rel[0], rel[1], rel[2], display_r],
@@ -1363,6 +1387,7 @@ impl GravitationRenderer {
                     b.magnetic_tilt_rad as f32,
                     b.luminosity_solar as f32,
                 ],
+                orientation: [precession, 0.0, 0.0, 0.0],
             };
             queue.write_buffer(
                 &self.body_instance_buf,
@@ -1414,7 +1439,20 @@ impl GravitationRenderer {
                     );
                     (disp / sat.radius.max(1e-9)) as f32
                 });
+        let uranus_scale_ratio =
+            bodies
+                .iter()
+                .find(|b| b.kind == BodyKind::Uranus)
+                .map_or(1.0_f32, |ura| {
+                    let disp = compute_exhibit_radius_au(
+                        ura.kind,
+                        ura.radius,
+                        camera.reference_distance_au,
+                    );
+                    (disp / ura.radius.max(1e-9)) as f32
+                });
         let saturn_rel = GlVec3::new(saturn_pos_rad[0], saturn_pos_rad[1], saturn_pos_rad[2]);
+        let uranus_rel = GlVec3::new(uranus_pos_rad[0], uranus_pos_rad[1], uranus_pos_rad[2]);
 
         for i in 0..p_count {
             let b = i * 4;
@@ -1422,15 +1460,28 @@ impl GravitationRenderer {
             let mut py = src_particles[b + 1];
             let mut pz = src_particles[b + 2];
             let temp = src_particles[b + 3];
-            // Scale cold Saturn ring particles proportionally with Saturn's Exhibit display radius.
-            if self.quality.show_saturn_rings && saturn_pos_rad[3] > 0.0 && temp < 0.36 {
+            // Scale cold Saturn & Uranus ring particles proportionally with their Exhibit display radii.
+            if self.quality.show_saturn_rings && temp < 0.36 {
                 let p = GlVec3::new(px, py, pz);
-                let delta = p - saturn_rel;
-                if delta.length() < (saturn_pos_rad[3] / saturn_scale_ratio.max(1e-4)) * 3.0 {
-                    let scaled = saturn_rel + delta * saturn_scale_ratio;
-                    px = scaled.x;
-                    py = scaled.y;
-                    pz = scaled.z;
+                let mut scaled_done = false;
+                if saturn_pos_rad[3] > 0.0 {
+                    let delta = p - saturn_rel;
+                    if delta.length() < (saturn_pos_rad[3] / saturn_scale_ratio.max(1e-4)) * 3.0 {
+                        let scaled = saturn_rel + delta * saturn_scale_ratio;
+                        px = scaled.x;
+                        py = scaled.y;
+                        pz = scaled.z;
+                        scaled_done = true;
+                    }
+                }
+                if !scaled_done && uranus_pos_rad[3] > 0.0 {
+                    let delta = p - uranus_rel;
+                    if delta.length() < (uranus_pos_rad[3] / uranus_scale_ratio.max(1e-4)) * 2.6 {
+                        let scaled = uranus_rel + delta * uranus_scale_ratio;
+                        px = scaled.x;
+                        py = scaled.y;
+                        pz = scaled.z;
+                    }
                 }
             }
             self.particle_scratch.push([px, py, pz, temp]);

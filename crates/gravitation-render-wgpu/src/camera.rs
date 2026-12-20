@@ -210,7 +210,7 @@ impl CameraRenderView {
 }
 
 fn dynamic_clip_planes(reference_distance_au: f64) -> (f32, f32) {
-    let near = (reference_distance_au * 1e-4).clamp(1e-7, 1e-2) as f32;
-    let far = (reference_distance_au * 400.0).max(500.0) as f32;
+    let near = (reference_distance_au * 2e-3).clamp(1e-6, 0.25) as f32;
+    let far = (reference_distance_au * 200.0).max(120.0) as f32;
     (near, far)
 }

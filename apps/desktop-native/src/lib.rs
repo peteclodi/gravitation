@@ -296,4 +296,42 @@ mod tests {
             Some(BodyKind::RedDwarf)
         );
     }
+
+    #[test]
+    fn hidpi_floating_labels_project_in_logical_points_and_sidebar_auto_follows() {
+        let mut session = test_session(NativeQualityTier::High);
+        session.apply_hud_action(HudAction::LoadScenario(ScenarioKind::BlankCosmos));
+        let sun_id = session
+            .runtime
+            .add_preset_body(BodyKind::Sun, Vec3::ZERO, Vec3::ZERO);
+        session.orbit_camera.focus_origin_au = Vec3::ZERO;
+        session.orbit_camera.distance_au = 12.0;
+
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            ..Default::default()
+        };
+        let (mut out, _) = session.step_frame(0.016, 1920, 1080, raw);
+        out.textures_delta.clear();
+        assert_eq!(session.hud.floating_labels.len(), 1);
+        let sun_lbl = &session.hud.floating_labels[0];
+        assert!(
+            (sun_lbl.screen_x - 640.0).abs() < 2.0,
+            "expected logical center x=640, got {}",
+            sun_lbl.screen_x
+        );
+        assert!(
+            (sun_lbl.screen_y - 360.0).abs() < 2.0,
+            "expected logical center y=360, got {}",
+            sun_lbl.screen_y
+        );
+
+        session.apply_hud_action(HudAction::SelectBody(Some(sun_id)));
+        assert_eq!(session.hud.state.selected_body_id, Some(sun_id));
+        assert_eq!(session.orbit_camera.followed_body_id, Some(sun_id));
+        assert_eq!(session.hud.state.followed_body_id, Some(sun_id));
+    }
 }
