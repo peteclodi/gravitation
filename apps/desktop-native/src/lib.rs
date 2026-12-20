@@ -339,4 +339,62 @@ mod tests {
         assert_eq!(session.orbit_camera.followed_body_id, Some(sun_id));
         assert_eq!(session.hud.state.followed_body_id, Some(sun_id));
     }
+
+    #[test]
+    #[allow(clippy::cast_possible_truncation)]
+    fn followed_body_stays_dead_center_at_high_time_warp_and_pinch() {
+        let mut session = test_session(NativeQualityTier::High);
+        let mercury_id = session
+            .runtime
+            .bodies()
+            .iter()
+            .find(|b| b.kind == BodyKind::Mercury)
+            .expect("mercury present")
+            .id;
+
+        session.hud.state.days_per_second = 60.0;
+        session.apply_hud_action(HudAction::FollowBody(Some(mercury_id)));
+
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            ..Default::default()
+        };
+        for _ in 0..15 {
+            let (mut out, _) = session.step_frame(0.05, 1280, 720, raw.clone());
+            out.textures_delta.clear();
+
+            let mercury_pos = session
+                .runtime
+                .bodies()
+                .iter()
+                .find(|b| b.id == mercury_id)
+                .unwrap()
+                .position;
+            assert!(
+                session.orbit_camera.focus_origin_au.distance(mercury_pos) < 1e-12,
+                "focus_origin_au must lock exactly onto followed body"
+            );
+            let cam = session.active_camera_view(1280.0 / 720.0);
+            let rel_d = mercury_pos - cam.origin_au;
+            let ndc = cam
+                .project_rel(glam::Vec3::new(
+                    rel_d.x as f32,
+                    rel_d.y as f32,
+                    rel_d.z as f32,
+                ))
+                .expect("mercury visible");
+            assert!(ndc[0].abs() < 1e-5 && ndc[1].abs() < 1e-5);
+        }
+
+        // Two-finger pinch must zoom without breaking follow lock or drifting off center.
+        let origin_before = session.orbit_camera.focus_origin_au;
+        session.on_touch(1, 500.0, 360.0, TouchPhaseKind::Started, 1280.0, 720.0);
+        session.on_touch(2, 700.0, 360.0, TouchPhaseKind::Started, 1280.0, 720.0);
+        session.on_touch(2, 860.0, 380.0, TouchPhaseKind::Moved, 1280.0, 720.0);
+        assert_eq!(session.orbit_camera.followed_body_id, Some(mercury_id));
+        assert!(session.orbit_camera.focus_origin_au.distance(origin_before) < 1e-12);
+    }
 }

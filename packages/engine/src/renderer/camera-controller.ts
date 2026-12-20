@@ -229,9 +229,11 @@ export class CameraController {
         if (this.lastPinchDistance > 10 && dist > 10) {
           this.zoomByFactor(this.lastPinchDistance / dist);
         }
-        // Subtle 2-finger pan + vertical tilt.
+        // Subtle 2-finger pan + vertical tilt (keep locked/centered when following a body).
         const ySign = this.invertControls ? -1 : 1;
-        this.panByPixels(dMidX * 0.85, 0);
+        if (this.followedBodyId === null) {
+          this.panByPixels(dMidX * 0.85, 0);
+        }
         this.pitchRad = Math.min(
           MAX_PITCH_RAD,
           Math.max(MIN_PITCH_RAD, this.pitchRad + ySign * dMidY * 0.0045),

@@ -249,4 +249,22 @@ describe('CameraController (mouse & multi-touch gestures)', () => {
     expect(zoomedOut.far).toBeGreaterThanOrEqual(3600);
     expect(zoomedOut.far / zoomedOut.near).toBeLessThanOrEqual(25_000);
   });
+
+  it('keeps followedBodyId locked and centered during 2-finger pinch gestures', () => {
+    const target = new MockPointerTarget();
+    const controller = new CameraController(target as unknown as HTMLElement, {});
+    controller.setState({ focusOriginAu: { x: 5.2, y: 1.4, z: -0.3 }, distanceAu: 10 });
+    controller.followBody(7);
+
+    target.dispatch('pointerdown', makePointer(10, 400, 300, 0, 'touch'));
+    target.dispatch('pointerdown', makePointer(11, 600, 300, 0, 'touch'));
+    target.dispatch('pointermove', makePointer(11, 760, 340, 0, 'touch'));
+
+    const state = controller.getState();
+    expect(state.followedBodyId).toBe(7);
+    expect(state.focusOriginAu).toEqual({ x: 5.2, y: 1.4, z: -0.3 });
+    expect(state.distanceAu).toBeLessThan(10);
+
+    controller.dispose();
+  });
 });

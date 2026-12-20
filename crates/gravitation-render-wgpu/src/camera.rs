@@ -79,9 +79,7 @@ impl OrbitCamera {
 
     pub fn step(&mut self, dt_sec: f64, followed_pos: Option<SimVec3>) {
         if let Some(target_pos) = followed_pos {
-            let alpha = (dt_sec * 8.0).clamp(0.0, 1.0);
-            self.focus_origin_au =
-                self.focus_origin_au + (target_pos - self.focus_origin_au) * alpha;
+            self.focus_origin_au = target_pos;
         }
         if let Some(target_dist) = self.zoom_target_au {
             let alpha = (dt_sec * 6.5).clamp(0.0, 1.0);

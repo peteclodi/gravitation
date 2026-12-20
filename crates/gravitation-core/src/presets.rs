@@ -52,22 +52,136 @@ fn place_circular_child(parent: &Body, id: u64, kind: BodyKind, r_au: f64, angle
     child
 }
 
+#[allow(clippy::too_many_arguments)]
+fn place_keplerian_child(
+    parent: &Body,
+    id: u64,
+    kind: BodyKind,
+    semi_major_au: f64,
+    eccentricity: f64,
+    inclination_deg: f64,
+    perihelion_angle_rad: f64,
+    ascending_node_rad: f64,
+) -> Body {
+    let mut child = Body::from_preset(id, kind, parent.position, Vec3::ZERO);
+    let r_peri = semi_major_au * (1.0 - eccentricity);
+    let v_peri = (G * (parent.mass + child.mass) * (1.0 + eccentricity) / r_peri).sqrt();
+
+    let (sin_w, cos_w) = perihelion_angle_rad.sin_cos();
+    let (sin_i, cos_i) = inclination_deg.to_radians().sin_cos();
+    let (sin_n, cos_n) = ascending_node_rad.sin_cos();
+
+    let rotate = |x: f64, y: f64| -> Vec3 {
+        let y_inc = y * cos_i;
+        let z_inc = y * sin_i;
+        Vec3::new(x * cos_n - y_inc * sin_n, x * sin_n + y_inc * cos_n, z_inc)
+    };
+
+    let rel_pos = rotate(r_peri * cos_w, r_peri * sin_w);
+    let rel_vel = rotate(-v_peri * sin_w, v_peri * cos_w);
+    child.position = parent.position + rel_pos;
+    child.velocity = parent.velocity + rel_vel;
+    child
+}
+
 /// Construct initial bodies for a built-in scenario preset.
 pub fn build_scenario(kind: ScenarioKind) -> Vec<Body> {
     let mut bodies = match kind {
         ScenarioKind::BlankCosmos => Vec::new(),
 
+        // NASA/JPL J2000 Keplerian elements (semi-major axis AU, eccentricity, inclination deg).
         ScenarioKind::OurSolarSystem => {
             let sun = Body::from_preset(1, BodyKind::Sun, Vec3::ZERO, Vec3::ZERO);
-            let mercury = place_circular_child(&sun, 2, BodyKind::Mercury, 0.387_098_93, 0.4);
-            let venus = place_circular_child(&sun, 3, BodyKind::Venus, 0.723_332, 1.7);
-            let earth = place_circular_child(&sun, 4, BodyKind::Earth, 1.0, 0.0);
-            let moon = place_circular_child(&earth, 5, BodyKind::Moon, km_to_au(384_400.0), 1.2);
-            let mars = place_circular_child(&sun, 6, BodyKind::Mars, 1.523_679, 3.1);
-            let jupiter = place_circular_child(&sun, 7, BodyKind::Jupiter, 5.204, 2.2);
-            let saturn = place_circular_child(&sun, 8, BodyKind::Saturn, 9.582, 4.1);
-            let uranus = place_circular_child(&sun, 9, BodyKind::Uranus, 19.191, 5.2);
-            let neptune = place_circular_child(&sun, 10, BodyKind::Neptune, 30.069, 0.9);
+            let mercury = place_keplerian_child(
+                &sun,
+                2,
+                BodyKind::Mercury,
+                0.387_098_93,
+                0.205_630_69,
+                7.004_87,
+                0.4,
+                0.843,
+            );
+            let venus = place_keplerian_child(
+                &sun,
+                3,
+                BodyKind::Venus,
+                0.723_331_99,
+                0.006_773_23,
+                3.394_71,
+                1.7,
+                1.338,
+            );
+            let earth = place_keplerian_child(
+                &sun,
+                4,
+                BodyKind::Earth,
+                1.000_000_11,
+                0.016_710_22,
+                0.0,
+                0.0,
+                0.0,
+            );
+            let moon = place_keplerian_child(
+                &earth,
+                5,
+                BodyKind::Moon,
+                km_to_au(384_400.0),
+                0.054_9,
+                5.145,
+                1.2,
+                2.18,
+            );
+            let mars = place_keplerian_child(
+                &sun,
+                6,
+                BodyKind::Mars,
+                1.523_662_31,
+                0.093_412_33,
+                1.850_61,
+                3.1,
+                0.865,
+            );
+            let jupiter = place_keplerian_child(
+                &sun,
+                7,
+                BodyKind::Jupiter,
+                5.203_363_01,
+                0.048_392_66,
+                1.305_30,
+                2.2,
+                1.755,
+            );
+            let saturn = place_keplerian_child(
+                &sun,
+                8,
+                BodyKind::Saturn,
+                9.537_070_32,
+                0.054_150_60,
+                2.484_46,
+                4.1,
+                1.985,
+            );
+            let uranus = place_keplerian_child(
+                &sun,
+                9,
+                BodyKind::Uranus,
+                19.191_263_93,
+                0.047_167_71,
+                0.769_86,
+                5.2,
+                1.292,
+            );
+            let neptune = place_keplerian_child(
+                &sun,
+                10,
+                BodyKind::Neptune,
+                30.068_963_48,
+                0.008_585_87,
+                1.769_17,
+                0.9,
+                2.299,
+            );
             vec![
                 sun, mercury, venus, earth, moon, mars, jupiter, saturn, uranus, neptune,
             ]
@@ -157,4 +271,53 @@ pub fn build_scenario(kind: ScenarioKind) -> Vec<Body> {
     zero_barycenter_momentum(&mut bodies);
     update_radiative_temperatures(&mut bodies);
     bodies
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn eccentricity_and_inclination_deg(body: &Body, parent: &Body) -> (f64, f64) {
+        let r = body.position - parent.position;
+        let v = body.velocity - parent.velocity;
+        let mu = G * (parent.mass + body.mass);
+        let h = r.cross(v);
+        let e_vec = v.cross(h) / mu - r / r.norm();
+        let e = e_vec.norm();
+        let h_norm = h.norm();
+        let inc_deg = (h.z / h_norm).clamp(-1.0, 1.0).acos().to_degrees();
+        (e, inc_deg)
+    }
+
+    #[test]
+    fn solar_system_planets_have_real_keplerian_eccentricities_and_inclinations() {
+        let bodies = build_scenario(ScenarioKind::OurSolarSystem);
+        let sun = bodies.iter().find(|b| b.kind == BodyKind::Sun).unwrap();
+        let earth = bodies.iter().find(|b| b.kind == BodyKind::Earth).unwrap();
+
+        let expected = [
+            (BodyKind::Mercury, sun, 0.2056, 7.005),
+            (BodyKind::Venus, sun, 0.0068, 3.395),
+            (BodyKind::Earth, sun, 0.0167, 0.0),
+            (BodyKind::Moon, earth, 0.0549, 5.145),
+            (BodyKind::Mars, sun, 0.0934, 1.851),
+            (BodyKind::Jupiter, sun, 0.0484, 1.305),
+            (BodyKind::Saturn, sun, 0.0542, 2.484),
+            (BodyKind::Uranus, sun, 0.0472, 0.770),
+            (BodyKind::Neptune, sun, 0.0086, 1.769),
+        ];
+
+        for (kind, parent, exp_e, exp_i) in expected {
+            let body = bodies.iter().find(|b| b.kind == kind).unwrap();
+            let (e, inc_deg) = eccentricity_and_inclination_deg(body, parent);
+            assert!(
+                (e - exp_e).abs() < 5e-3,
+                "{kind:?} eccentricity expected ~{exp_e}, got {e}"
+            );
+            assert!(
+                (inc_deg - exp_i).abs() < 0.05,
+                "{kind:?} inclination expected ~{exp_i}°, got {inc_deg}°"
+            );
+        }
+    }
 }

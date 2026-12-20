@@ -496,6 +496,9 @@ impl AppSession {
             HudAction::SelectBody(id) => {
                 self.hud.state.selected_body_id = id;
                 if let Some(body_id) = id {
+                    if let Some(body) = self.runtime.bodies().iter().find(|b| b.id == body_id) {
+                        self.orbit_camera.focus_origin_au = body.position;
+                    }
                     self.orbit_camera.followed_body_id = Some(body_id);
                     self.hud.state.followed_body_id = Some(body_id);
                 }
@@ -517,6 +520,11 @@ impl AppSession {
                 }
             }
             HudAction::FollowBody(id) => {
+                if let Some(body_id) = id {
+                    if let Some(body) = self.runtime.bodies().iter().find(|b| b.id == body_id) {
+                        self.orbit_camera.focus_origin_au = body.position;
+                    }
+                }
                 self.orbit_camera.followed_body_id = id;
                 self.hud.state.followed_body_id = id;
             }
@@ -901,8 +909,10 @@ impl AppSession {
                 if self.touch_tracker.active_count() >= 2 {
                     if let Some(pinch) = self.touch_tracker.on_move(id, x, y) {
                         self.orbit_camera.zoom_scroll(pinch.zoom_scroll_delta);
-                        self.orbit_camera
-                            .pan_delta(pinch.pan_dx, pinch.pan_dy, viewport_h);
+                        if self.orbit_camera.followed_body_id.is_none() {
+                            self.orbit_camera
+                                .pan_delta(pinch.pan_dx, pinch.pan_dy, viewport_h);
+                        }
                     }
                 } else {
                     self.touch_tracker.on_move(id, x, y);

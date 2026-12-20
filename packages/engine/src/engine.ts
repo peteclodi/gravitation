@@ -1369,6 +1369,7 @@ export class GravitationEngine {
 
   public followBody(id: number | null): void {
     this.camera.followBody(id);
+    this.updateFollowedOrigin();
     this.emitTelemetry(true);
   }
 
