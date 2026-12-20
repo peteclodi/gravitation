@@ -1,5 +1,13 @@
 {
   "projects": {
     "default": "gravitation-8f550"
+  },
+  "targets": {
+    "gravitation-8f550": {
+      "hosting": {
+        "web": ["gravitation-8f550"],
+        "downloads": ["gravitation-8f550-downloads"]
+      }
+    }
   }
 }

@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { FlightMode, PlacementMode, ScenarioKind, VisualScaleMode } from '@gravitation/engine';
 import { GravitationStore } from '../state/gravitation.store';
 import { SCENARIO_OPTIONS } from '../state/telemetry-format';
@@ -7,6 +8,7 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
   selector: 'app-top-bar',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [RouterLink],
   template: `
     @if (store.telemetry(); as t) {
       <header class="top-bar desktop-bar" role="toolbar" aria-label="Simulation controls">
@@ -117,6 +119,7 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
           >
             {{ t.audioEnabled ? 'Audio On' : 'Audio Off' }}
           </button>
+          <a routerLink="/downloads" class="hud-btn link-btn">Downloads</a>
         </div>
 
         <div class="hud-panel gpu-badge mono" aria-live="polite">
@@ -294,6 +297,9 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
               >
                 {{ t.audioEnabled ? 'Audio On' : 'Audio Off' }}
               </button>
+              <a routerLink="/downloads" class="hud-btn link-btn" (click)="store.closeControls()">
+                Native Apps
+              </a>
             </div>
           </div>
 
@@ -349,6 +355,10 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
         font-size: 11px;
         color: var(--text-secondary);
         pointer-events: auto;
+      }
+
+      .link-btn {
+        text-decoration: none;
       }
 
       .mobile-bar {
