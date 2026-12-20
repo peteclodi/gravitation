@@ -13,7 +13,7 @@ pub use mesh::{
 };
 pub use renderer::{
     GravitationRenderer, BLOOM_WGSL, BODY_PBR_WGSL, LENSING_TONEMAP_WGSL, LINES_WGSL,
-    PARTICLES_WGSL, PARTICLE_COMPUTE_WGSL, SKYBOX_WGSL, SPACETIME_GRID_WGSL,
+    PARTICLES_WGSL, PARTICLE_COMPUTE_WGSL, SKYBOX_WGSL, SPACETIME_GRID_WGSL, SPECTACLE_WGSL,
 };
 pub use textures::{
     decode_all_atlas_layers, generate_mipmaps_rgba8, MipLevel, PlanetTextureAtlas, PlanetTextureId,
@@ -39,6 +39,7 @@ mod tests {
             ("particle_compute.wgsl", PARTICLE_COMPUTE_WGSL),
             ("spacetime_grid.wgsl", SPACETIME_GRID_WGSL),
             ("lines.wgsl", LINES_WGSL),
+            ("spectacle.wgsl", SPECTACLE_WGSL),
             ("bloom.wgsl", BLOOM_WGSL),
             ("lensing_tonemap.wgsl", LENSING_TONEMAP_WGSL),
         ];
@@ -176,9 +177,24 @@ mod tests {
         .expect("renderer init on noop backend");
 
         let mut runtime = SimRuntime::new(ScenarioKind::OurSolarSystem);
+        runtime.add_preset_body(
+            gravitation_sim::gravitation_core::BodyKind::BlackHole,
+            SimVec3::new(0.0, 0.0, 0.0),
+            SimVec3::ZERO,
+        );
         runtime.step(1.0);
         runtime.update_spacetime_grid(SimVec3::ZERO, 18.0, 64, 1.0);
         renderer.record_trails(&runtime);
+        renderer.trigger_event(
+            &gravitation_sim::gravitation_core::SimEvent::Merger {
+                survivor_id: 1,
+                absorbed_id: 2,
+                position: SimVec3::new(1.0, 0.0, 0.0),
+                impact_energy: 0.02,
+                ejecta_mass: 0.001,
+            },
+            18.0,
+        );
 
         let cam = OrbitCamera::new(18.0).to_render_view(320.0 / 180.0);
         let target = device.create_texture(&wgpu::TextureDescriptor {

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3 as GlVec3;
 use gravitation_sim::gravitation_core::units::G;
-use gravitation_sim::gravitation_core::{BodyKind, Vec3 as SimVec3};
+use gravitation_sim::gravitation_core::{BodyKind, SimEvent, Vec3 as SimVec3};
 use gravitation_sim::{
     catalog_entry, compute_exhibit_radius_au, encode_body_kind, BodyCategory, SimRuntime,
     SATURN_AXIAL_TILT_RAD,
@@ -29,6 +29,7 @@ pub const PARTICLES_WGSL: &str = include_str!("shaders/particles.wgsl");
 pub const PARTICLE_COMPUTE_WGSL: &str = include_str!("shaders/particle_compute.wgsl");
 pub const SPACETIME_GRID_WGSL: &str = include_str!("shaders/spacetime_grid.wgsl");
 pub const LINES_WGSL: &str = include_str!("shaders/lines.wgsl");
+pub const SPECTACLE_WGSL: &str = include_str!("shaders/spectacle.wgsl");
 pub const BLOOM_WGSL: &str = include_str!("shaders/bloom.wgsl");
 pub const LENSING_TONEMAP_WGSL: &str = include_str!("shaders/lensing_tonemap.wgsl");
 
@@ -36,6 +37,49 @@ const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const MAX_TRAIL_POINTS: usize = 160;
 const BLOOM_MIPS: usize = 4;
+const SPECTACLE_POOL_SIZE: usize = 24;
+const MAX_SPECTACLE_INSTANCES: usize = 192;
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct SpectacleFrameUniforms {
+    view_proj: [[f32; 4]; 4],
+    eye_rel_time: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct SpectacleInstance {
+    center_mode: [f32; 4],
+    axis_u_p0: [f32; 4],
+    axis_v_p1: [f32; 4],
+    color_boost: [f32; 4],
+}
+
+#[derive(Copy, Clone, Debug)]
+struct SpectacleSlot {
+    active: bool,
+    is_roche: bool,
+    age_sec: f32,
+    duration_sec: f32,
+    base_radius_au: f32,
+    max_radius_au: f32,
+    world_pos: SimVec3,
+}
+
+impl Default for SpectacleSlot {
+    fn default() -> Self {
+        Self {
+            active: false,
+            is_roche: false,
+            age_sec: 0.0,
+            duration_sec: 1.5,
+            base_radius_au: 0.05,
+            max_radius_au: 0.4,
+            world_pos: SimVec3::ZERO,
+        }
+    }
+}
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -312,6 +356,15 @@ pub struct GravitationRenderer {
     line_capacity: usize,
     line_bg: wgpu::BindGroup,
     line_pipeline: wgpu::RenderPipeline,
+
+    spectacle_uniform_buf: wgpu::Buffer,
+    spectacle_instance_buf: wgpu::Buffer,
+    spectacle_bg: wgpu::BindGroup,
+    spectacle_pipeline: wgpu::RenderPipeline,
+    spectacle_slots: Vec<SpectacleSlot>,
+    spectacle_cursor: usize,
+    spectacle_scratch: Vec<SpectacleInstance>,
+    last_time_sec: f32,
 
     bloom_bgl: wgpu::BindGroupLayout,
     bloom_down_pipeline: wgpu::RenderPipeline,
@@ -680,6 +733,42 @@ impl GravitationRenderer {
         let line_pipeline =
             create_line_pipeline(device, &line_shader, &line_bgl, quality.msaa_samples);
 
+        // --- Kerr Black Hole Accretion Disk, Relativistic Jets & Collision Fireballs ---
+        let spectacle_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("spectacle_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(SPECTACLE_WGSL.into()),
+        });
+        let spectacle_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("spectacle_uniform_buf"),
+            size: std::mem::size_of::<SpectacleFrameUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let spectacle_instance_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("spectacle_instance_buf"),
+            size: (MAX_SPECTACLE_INSTANCES * std::mem::size_of::<SpectacleInstance>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let spectacle_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("spectacle_bgl"),
+            entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+        });
+        let spectacle_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("spectacle_bg"),
+            layout: &spectacle_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: spectacle_uniform_buf.as_entire_binding(),
+            }],
+        });
+        let spectacle_pipeline = create_spectacle_pipeline(
+            device,
+            &spectacle_shader,
+            &spectacle_bgl,
+            quality.msaa_samples,
+        );
+
         // --- Dual-Kawase HDR Bloom ---
         let bloom_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("bloom_wgsl"),
@@ -804,6 +893,14 @@ impl GravitationRenderer {
             line_capacity,
             line_bg,
             line_pipeline,
+            spectacle_uniform_buf,
+            spectacle_instance_buf,
+            spectacle_bg,
+            spectacle_pipeline,
+            spectacle_slots: vec![SpectacleSlot::default(); SPECTACLE_POOL_SIZE],
+            spectacle_cursor: 0,
+            spectacle_scratch: Vec::with_capacity(MAX_SPECTACLE_INSTANCES),
+            last_time_sec: 0.0,
             bloom_bgl,
             bloom_down_pipeline,
             bloom_up_pipeline,
@@ -942,6 +1039,67 @@ impl GravitationRenderer {
             });
             self.line_pipeline =
                 create_line_pipeline(device, &line_shader, &line_bgl, self.quality.msaa_samples);
+
+            let spectacle_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("spectacle_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(SPECTACLE_WGSL.into()),
+            });
+            let spectacle_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("spectacle_bgl"),
+                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+            });
+            self.spectacle_pipeline = create_spectacle_pipeline(
+                device,
+                &spectacle_shader,
+                &spectacle_bgl,
+                self.quality.msaa_samples,
+            );
+        }
+    }
+
+    pub fn trigger_event(&mut self, event: &SimEvent, camera_distance_au: f64) {
+        let display_scale = (camera_distance_au * 0.045).max(1e-4) as f32;
+        let idx = self.spectacle_cursor;
+        self.spectacle_cursor = (self.spectacle_cursor + 1) % self.spectacle_slots.len();
+        match *event {
+            SimEvent::Merger {
+                position,
+                impact_energy,
+                ..
+            } => {
+                let energy_factor = (1.0 + impact_energy.max(0.0).sqrt() * 12.0).min(2.2) as f32;
+                self.spectacle_slots[idx] = SpectacleSlot {
+                    active: true,
+                    is_roche: false,
+                    age_sec: 0.0,
+                    duration_sec: 1.85,
+                    base_radius_au: (display_scale * 0.28).max(1e-4),
+                    max_radius_au: (display_scale * 3.0 * energy_factor).max(2e-3),
+                    world_pos: position,
+                };
+            }
+            SimEvent::RocheDisruption {
+                position,
+                roche_radius_au,
+                ..
+            } => {
+                let rr = roche_radius_au as f32;
+                self.spectacle_slots[idx] = SpectacleSlot {
+                    active: true,
+                    is_roche: true,
+                    age_sec: 0.0,
+                    duration_sec: 1.25,
+                    base_radius_au: (rr * 1.1).max(display_scale * 0.22).max(1e-4),
+                    max_radius_au: (rr * 3.8).max(display_scale * 1.75).max(1e-3),
+                    world_pos: position,
+                };
+            }
+        }
+    }
+
+    pub fn clear_spectacles(&mut self) {
+        for slot in &mut self.spectacle_slots {
+            slot.active = false;
         }
     }
 
@@ -1330,6 +1488,158 @@ impl GravitationRenderer {
             }
         }
 
+        // 5b. Populate Kerr Black Hole disks, relativistic jets, deep indigo coronas, and fireballs.
+        let dt_sec = (sim_time_sec - self.last_time_sec).clamp(0.0, 0.1);
+        self.last_time_sec = sim_time_sec;
+        self.spectacle_scratch.clear();
+        let bh_rot = glam::Quat::from_euler(glam::EulerRot::XYZ, 0.46, 0.28, 0.0);
+        let bh_u_dir = bh_rot * GlVec3::X;
+        let bh_v_dir = bh_rot * GlVec3::Y;
+        let bh_jet_dir = (bh_rot * GlVec3::Z).normalize();
+
+        for b in bodies {
+            if b.kind != BodyKind::BlackHole {
+                continue;
+            }
+            if self.spectacle_scratch.len() + 4 > MAX_SPECTACLE_INSTANCES {
+                break;
+            }
+            let rel_d = b.position - origin;
+            let center = [rel_d.x as f32, rel_d.y as f32, rel_d.z as f32];
+            let display_r =
+                compute_exhibit_radius_au(b.kind, b.radius, camera.reference_distance_au) as f32;
+            let mass = b.mass.max(1.0);
+            let mass_scale = (mass / 10.0).powf(0.32).clamp(0.75, 2.6) as f32;
+            let intensity = (0.95 + mass.log10() * 0.45).min(2.2) as f32;
+            let r_scaled = display_r * mass_scale;
+
+            // Mode 2: Deep sapphire-indigo corona + Einstein ring billboard.
+            let corona_half = r_scaled * 5.25;
+            self.spectacle_scratch.push(SpectacleInstance {
+                center_mode: [center[0], center[1], center[2], 2.0],
+                axis_u_p0: [
+                    camera.right.x * corona_half,
+                    camera.right.y * corona_half,
+                    camera.right.z * corona_half,
+                    0.0,
+                ],
+                axis_v_p1: [
+                    camera.up.x * corona_half,
+                    camera.up.y * corona_half,
+                    camera.up.z * corona_half,
+                    0.0,
+                ],
+                color_boost: [1.0, 1.0, 1.0, intensity],
+            });
+
+            // Mode 0: World-space tilted Kerr accretion disk.
+            let disk_half = r_scaled * 6.75;
+            self.spectacle_scratch.push(SpectacleInstance {
+                center_mode: [center[0], center[1], center[2], 0.0],
+                axis_u_p0: [
+                    bh_u_dir.x * disk_half,
+                    bh_u_dir.y * disk_half,
+                    bh_u_dir.z * disk_half,
+                    0.0,
+                ],
+                axis_v_p1: [
+                    bh_v_dir.x * disk_half,
+                    bh_v_dir.y * disk_half,
+                    bh_v_dir.z * disk_half,
+                    0.0,
+                ],
+                color_boost: [1.0, 1.0, 1.0, intensity],
+            });
+
+            // Mode 1: Twin camera-aligned electric-cyan relativistic polar jets.
+            let view_dir = (GlVec3::from_array(center) - camera.eye_rel).normalize_or_zero();
+            let raw_side = bh_jet_dir.cross(view_dir);
+            let side = if raw_side.length_squared() > 1e-5 {
+                raw_side.normalize()
+            } else {
+                bh_u_dir
+            };
+            let jet_half_len = r_scaled * 10.0;
+            let jet_half_w = r_scaled * 0.95;
+            for sign in [1.0_f32, -1.0_f32] {
+                let dir = bh_jet_dir * sign;
+                let mid = GlVec3::from_array(center) + dir * jet_half_len;
+                self.spectacle_scratch.push(SpectacleInstance {
+                    center_mode: [mid.x, mid.y, mid.z, 1.0],
+                    axis_u_p0: [
+                        side.x * jet_half_w,
+                        side.y * jet_half_w,
+                        side.z * jet_half_w,
+                        0.0,
+                    ],
+                    axis_v_p1: [
+                        dir.x * jet_half_len,
+                        dir.y * jet_half_len,
+                        dir.z * jet_half_len,
+                        0.0,
+                    ],
+                    color_boost: [1.0, 1.0, 1.0, intensity],
+                });
+            }
+        }
+
+        let min_vis_r = (camera.reference_distance_au * 0.04).max(1e-4) as f32;
+        for slot in &mut self.spectacle_slots {
+            if !slot.active {
+                continue;
+            }
+            slot.age_sec += dt_sec;
+            if slot.age_sec >= slot.duration_sec {
+                slot.active = false;
+                continue;
+            }
+            if self.spectacle_scratch.len() >= MAX_SPECTACLE_INSTANCES {
+                break;
+            }
+            let progress = (slot.age_sec / slot.duration_sec).clamp(0.0, 1.0);
+            let ease_out = 1.0 - (1.0 - progress).powf(2.2);
+            let raw_r = slot.base_radius_au + (slot.max_radius_au - slot.base_radius_au) * ease_out;
+            let half_r = raw_r.max(min_vis_r * (0.6 + ease_out * 2.2));
+            let rel_d = slot.world_pos - origin;
+            self.spectacle_scratch.push(SpectacleInstance {
+                center_mode: [rel_d.x as f32, rel_d.y as f32, rel_d.z as f32, 3.0],
+                axis_u_p0: [
+                    camera.right.x * half_r,
+                    camera.right.y * half_r,
+                    camera.right.z * half_r,
+                    progress,
+                ],
+                axis_v_p1: [
+                    camera.up.x * half_r,
+                    camera.up.y * half_r,
+                    camera.up.z * half_r,
+                    if slot.is_roche { 1.0 } else { 0.0 },
+                ],
+                color_boost: [1.0, 1.0, 1.0, 1.0],
+            });
+        }
+
+        if !self.spectacle_scratch.is_empty() {
+            queue.write_buffer(
+                &self.spectacle_uniform_buf,
+                0,
+                bytemuck::bytes_of(&SpectacleFrameUniforms {
+                    view_proj: view_proj_arr,
+                    eye_rel_time: [
+                        camera.eye_rel.x,
+                        camera.eye_rel.y,
+                        camera.eye_rel.z,
+                        sim_time_sec,
+                    ],
+                }),
+            );
+            queue.write_buffer(
+                &self.spectacle_instance_buf,
+                0,
+                bytemuck::cast_slice(&self.spectacle_scratch),
+            );
+        }
+
         // --- Pass 2: HDR Scene Pass (with optional MSAA resolve) ---
         {
             let (color_view, resolve_target) = match &self.targets.msaa_view {
@@ -1393,6 +1703,14 @@ impl GravitationRenderer {
                     rpass.set_bind_group(0, &self.body_frame_bg, &[offset]);
                     rpass.draw_indexed(0..self.sphere_index_count, 0, 0..1);
                 }
+            }
+
+            // Kerr Black Hole accretion disks, twin electric-cyan jets, coronas, & collision fireballs.
+            if !self.spectacle_scratch.is_empty() {
+                rpass.set_pipeline(&self.spectacle_pipeline);
+                rpass.set_bind_group(0, &self.spectacle_bg, &[]);
+                rpass.set_vertex_buffer(0, self.spectacle_instance_buf.slice(..));
+                rpass.draw(0..6, 0..self.spectacle_scratch.len() as u32);
             }
 
             // Instanced particles (Saturn rings, Roche streams, merger ejecta).
@@ -1922,6 +2240,89 @@ fn create_line_pipeline(
         }),
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::LineList,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: msaa_samples,
+            ..Default::default()
+        },
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn create_spectacle_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    bgl: &wgpu::BindGroupLayout,
+    msaa_samples: u32,
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("spectacle_pl"),
+        bind_group_layouts: &[Some(bgl)],
+        immediate_size: 0,
+    });
+    let inst_layout = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<SpectacleInstance>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &[
+            wgpu::VertexAttribute {
+                offset: 0,
+                shader_location: 0,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 16,
+                shader_location: 1,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 32,
+                shader_location: 2,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 48,
+                shader_location: 3,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+        ],
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("spectacle_pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(inst_layout)],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: HDR_FORMAT,
+                blend: Some(wgpu::BlendState {
+                    color: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::One,
+                        dst_factor: wgpu::BlendFactor::One,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                    alpha: wgpu::BlendComponent::OVER,
+                }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState {
+            cull_mode: None,
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {

@@ -252,14 +252,14 @@ impl SimRuntime {
                         impact_energy,
                         ejecta_mass,
                     ]);
-                    let spread_speed = (impact_energy.sqrt() * 0.25).clamp(0.004, 0.06);
-                    let ejecta_count = (self.particles.max_particles() / 10).clamp(180, 1_200);
+                    let spread_speed = (impact_energy.sqrt() * 0.35).clamp(0.008, 0.095);
+                    let ejecta_count = (self.particles.max_particles() / 6).clamp(320, 1_600);
                     self.particles.spawn_debris_burst(
                         position,
                         surv_vel,
                         spread_speed,
                         ejecta_count,
-                        0.98,
+                        1.0,
                         self.event_seed,
                     );
                 }

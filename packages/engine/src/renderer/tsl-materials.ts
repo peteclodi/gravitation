@@ -1,9 +1,11 @@
 import {
   abs,
   add,
+  atan,
   attribute,
   clamp,
   cos,
+  div,
   dot,
   float,
   max,
@@ -406,17 +408,26 @@ export function createLensHaloMaterial(
 
   if (isBlackHole) {
     const boost = lensingBoostUniform ?? createFloatUniform(1.0);
-    // Sharp Einstein ring peaking near normalized radius 0.36; magnifies when c is lowered.
+    // Sharp golden Einstein ring framing the event horizon shadow + deep sapphire-indigo outer corona.
     const ringBand = pow(
-      clamp(sub(float(1.0), mul(abs(sub(dist, float(0.36))), float(5.5))), float(0.0), float(1.0)),
-      float(2.2),
+      clamp(sub(float(1.0), mul(abs(sub(dist, float(0.28))), float(7.5))), float(0.0), float(1.0)),
+      float(2.0),
     );
-    const outerGlow = mul(
-      pow(clamp(sub(float(1.0), dist), float(0.0), float(1.0)), float(3.2)),
-      float(0.42),
+    const innerBlue = mul(
+      pow(clamp(sub(float(1.0), mul(dist, float(1.2))), float(0.0), float(1.0)), float(2.2)),
+      float(0.62),
     );
-    mat.colorNode = mul(add(mul(rgb('#ffd8a8'), ringBand), mul(rgb('#ff7a2e'), outerGlow)), boost);
-    mat.opacityNode = clamp(mul(add(ringBand, outerGlow), boost), float(0.0), float(0.95));
+    const outerIndigo = mul(
+      pow(clamp(sub(float(1.0), dist), float(0.0), float(1.0)), float(2.4)),
+      float(0.52),
+    );
+    const corona = add(mul(rgb('#ffd89a'), ringBand), mul(rgb('#1d5eff'), innerBlue));
+    mat.colorNode = mul(add(corona, mul(rgb('#0c28a8'), outerIndigo)), boost);
+    mat.opacityNode = clamp(
+      mul(add(add(ringBand, innerBlue), outerIndigo), boost),
+      float(0.0),
+      float(0.95),
+    );
   } else {
     const glow = pow(clamp(sub(float(1.0), dist), float(0.0), float(1.0)), float(2.8));
     mat.colorNode = mul(rgb(hexColor), mul(glow, float(0.85)));
@@ -457,11 +468,12 @@ export function createSpacetimeFabricMaterial(): MeshBasicNodeMaterial {
 }
 
 /**
- * Single-pass additive billboard material for expanding merger flashes and Roche pulses.
+ * Swirling relativistic Kerr Black Hole accretion disk with Keplerian differential shear,
+ * multi-band turbulent plasma filaments, and Doppler beaming on the approaching limb.
  */
-export function createShockwaveMaterial(
-  progressUniform: FloatUniformNode,
-  isRocheUniform: FloatUniformNode,
+export function createBlackHoleDiskMaterial(
+  timeUniform: FloatUniformNode,
+  intensityUniform: FloatUniformNode,
 ): MeshBasicNodeMaterial {
   const mat = new MeshBasicNodeMaterial();
   mat.transparent = true;
@@ -469,26 +481,169 @@ export function createShockwaveMaterial(
   mat.blending = AdditiveBlending;
   mat.side = DoubleSide;
 
-  const centered = sub(uv(), float(0.5));
-  const dist = mul(
-    pow(add(mul(centered.x, centered.x), mul(centered.y, centered.y)), float(0.5)),
-    float(2.0),
+  const centered = mul(sub(uv(), float(0.5)), float(2.0));
+  const r = pow(add(mul(centered.x, centered.x), mul(centered.y, centered.y)), float(0.5));
+  const theta = atan(centered.y, centered.x);
+
+  const innerEdge = smoothstep(float(0.14), float(0.24), r);
+  const outerEdge = pow(clamp(sub(float(1.0), r), float(0.0), float(1.0)), float(1.35));
+  const envelope = mul(innerEdge, outerEdge);
+
+  // Differential Keplerian shear: inner plasma whips around much faster than outer wisps.
+  const omega = div(float(2.2), pow(max(r, float(0.16)), float(1.1)));
+  const twist = mul(div(float(1.0), add(r, float(0.18))), float(3.2));
+  const phi = sub(add(theta, twist), mul(timeUniform, omega));
+
+  const w1 = sin(add(mul(phi, float(3.0)), mul(r, float(10.0))));
+  const w2 = cos(sub(mul(phi, float(7.0)), mul(r, float(20.0))));
+  const w3 = sin(
+    add(mul(phi, float(11.0)), sub(mul(r, float(28.0)), mul(timeUniform, float(2.4)))),
   );
-  const fade = pow(clamp(sub(float(1.0), progressUniform), float(0.0), float(1.0)), float(1.6));
-  const ringPos = add(float(0.18), mul(progressUniform, float(0.72)));
-  const ring = pow(
-    clamp(sub(float(1.0), mul(abs(sub(dist, ringPos)), float(9.0))), float(0.0), float(1.0)),
-    float(2.0),
-  );
-  const coreFlash = mul(
-    pow(clamp(sub(float(1.0), dist), float(0.0), float(1.0)), float(3.0)),
-    pow(clamp(sub(float(1.0), progressUniform), float(0.0), float(1.0)), float(2.8)),
+  const filament = clamp(
+    add(
+      float(0.68),
+      mul(add(add(mul(w1, float(0.45)), mul(w2, float(0.35))), mul(w3, float(0.28))), float(0.62)),
+    ),
+    float(0.25),
+    float(1.35),
   );
 
-  const mergerColor = add(mul(rgb('#fff3d1'), coreFlash), mul(rgb('#ff6a2b'), ring));
-  const rocheColor = add(mul(rgb('#9ef9ff'), coreFlash), mul(rgb('#ffbe55'), ring));
-  mat.colorNode = mul(mix(mergerColor, rocheColor, isRocheUniform), mul(fade, float(1.4)));
-  mat.opacityNode = clamp(mul(add(ring, coreFlash), fade), float(0.0), float(0.95));
+  // Relativistic Doppler beaming brightens the approaching (+x) limb.
+  const doppler = clamp(
+    add(float(0.88), mul(div(centered.x, max(r, float(0.12))), float(0.52))),
+    float(0.38),
+    float(1.55),
+  );
+
+  const heat = clamp(
+    add(
+      mul(sub(float(1.0), smoothstep(float(0.16), float(0.78), r)), float(0.88)),
+      mul(filament, float(0.38)),
+    ),
+    float(0.0),
+    float(1.0),
+  );
+  const outerCrimson = mix(
+    rgb('#8f1206'),
+    rgb('#ff5a0e'),
+    smoothstep(float(0.05), float(0.42), heat),
+  );
+  const midGold = mix(outerCrimson, rgb('#ffab2e'), smoothstep(float(0.38), float(0.72), heat));
+  const diskColor = mix(midGold, rgb('#fff8e6'), smoothstep(float(0.72), float(0.98), heat));
+
+  const brightness = mul(mul(envelope, filament), mul(doppler, intensityUniform));
+  mat.colorNode = mul(diskColor, mul(brightness, float(1.75)));
+  mat.opacityNode = clamp(mul(brightness, float(1.05)), float(0.0), float(0.96));
+  return mat;
+}
+
+/**
+ * Twin electric-cyan relativistic polar jets launched along a Kerr Black Hole's spin axis.
+ */
+export function createBlackHoleJetMaterial(
+  timeUniform: FloatUniformNode,
+  intensityUniform: FloatUniformNode,
+): MeshBasicNodeMaterial {
+  const mat = new MeshBasicNodeMaterial();
+  mat.transparent = true;
+  mat.depthWrite = false;
+  mat.blending = AdditiveBlending;
+  mat.side = DoubleSide;
+
+  const coord = uv();
+  const baseFade = smoothstep(float(0.0), float(0.06), coord.y);
+  const tipFade = pow(clamp(sub(float(1.0), coord.y), float(0.0), float(1.0)), float(1.35));
+  const axial = mul(baseFade, tipFade);
+
+  // Streaming outward relativistic plasma knots.
+  const pulse = add(
+    float(0.75),
+    mul(sin(sub(mul(coord.y, float(26.0)), mul(timeUniform, float(14.0)))), float(0.25)),
+  );
+  const coreMix = smoothstep(float(0.0), float(0.38), sub(float(1.0), coord.y));
+  const jetBase = mix(rgb('#0e6bff'), rgb('#28dcff'), coreMix);
+  const jetCol = mix(jetBase, rgb('#e8ffff'), mul(coreMix, float(0.55)));
+
+  const alpha = mul(mul(axial, pulse), intensityUniform);
+  mat.colorNode = mul(jetCol, mul(alpha, float(1.85)));
+  mat.opacityNode = clamp(mul(alpha, float(0.88)), float(0.0), float(0.95));
+  return mat;
+}
+
+/**
+ * Single-pass additive billboard material for multi-stage merger fireballs, shockwaves,
+ * and Roche tidal disruption pulses.
+ */
+export function createShockwaveMaterial(
+  progressUniform: FloatUniformNode,
+  isRocheUniform: FloatUniformNode,
+  timeUniform?: FloatUniformNode,
+): MeshBasicNodeMaterial {
+  const mat = new MeshBasicNodeMaterial();
+  mat.transparent = true;
+  mat.depthWrite = false;
+  mat.blending = AdditiveBlending;
+  mat.side = DoubleSide;
+
+  const tNode = timeUniform ?? createFloatUniform(0);
+  const centered = mul(sub(uv(), float(0.5)), float(2.0));
+  const dist = pow(add(mul(centered.x, centered.x), mul(centered.y, centered.y)), float(0.5));
+  const ang = atan(centered.y, centered.x);
+
+  // Stage 1: blinding white-hot ignition core flash (0..0.35).
+  const flashFade = pow(
+    clamp(sub(float(1.0), mul(progressUniform, float(2.6))), float(0.0), float(1.0)),
+    float(1.8),
+  );
+  const coreFlash = mul(
+    pow(clamp(sub(float(1.0), dist), float(0.0), float(1.0)), float(2.8)),
+    flashFade,
+  );
+
+  // Stage 2: turbulent billowing orange-gold plasma fireball (0..0.92).
+  const lobe = add(
+    mul(sin(add(mul(ang, float(7.0)), mul(tNode, float(3.0)))), float(0.09)),
+    mul(cos(sub(mul(ang, float(11.0)), mul(dist, float(14.0)))), float(0.07)),
+  );
+  const fbRadius = add(float(0.15), mul(progressUniform, float(0.57)));
+  const fbEdge = sub(fbRadius, add(dist, lobe));
+  const fbMask = smoothstep(float(-0.18), float(0.22), fbEdge);
+  const fbHeat = clamp(div(fbEdge, max(fbRadius, float(0.12))), float(0.0), float(1.0));
+  const fbFade = pow(
+    clamp(sub(float(1.0), div(progressUniform, float(0.92))), float(0.0), float(1.0)),
+    float(1.25),
+  );
+  const fbColorBase = mix(
+    rgb('#c22408'),
+    rgb('#ff8a1f'),
+    smoothstep(float(0.08), float(0.55), fbHeat),
+  );
+  const fbColor = mix(fbColorBase, rgb('#fff4c4'), smoothstep(float(0.58), float(0.95), fbHeat));
+
+  // Stage 3: crisp expanding outer blast shockwave ring (0.18..0.96).
+  const ringFade = pow(clamp(sub(float(1.0), progressUniform), float(0.0), float(1.0)), float(1.5));
+  const ringPos = add(float(0.18), mul(progressUniform, float(0.78)));
+  const ring = pow(
+    clamp(sub(float(1.0), mul(abs(sub(dist, ringPos)), float(8.0))), float(0.0), float(1.0)),
+    float(2.0),
+  );
+
+  const mergerColor = add(
+    add(
+      mul(rgb('#ffffff'), mul(coreFlash, float(2.2))),
+      mul(fbColor, mul(fbMask, mul(fbFade, float(1.95)))),
+    ),
+    mul(rgb('#ff8433'), mul(ring, mul(ringFade, float(1.5)))),
+  );
+  const rocheColor = add(
+    mul(rgb('#9ef9ff'), mul(coreFlash, float(1.8))),
+    mul(rgb('#ffbe55'), mul(ring, mul(ringFade, float(1.4)))),
+  );
+  const mergerAlpha = add(add(coreFlash, mul(fbMask, fbFade)), mul(ring, ringFade));
+  const rocheAlpha = add(coreFlash, mul(ring, ringFade));
+
+  mat.colorNode = mix(mergerColor, rocheColor, isRocheUniform);
+  mat.opacityNode = clamp(mix(mergerAlpha, rocheAlpha, isRocheUniform), float(0.0), float(0.96));
   return mat;
 }
 

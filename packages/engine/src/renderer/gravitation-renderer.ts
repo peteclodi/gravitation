@@ -3,6 +3,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   ConeGeometry,
+  CylinderGeometry,
   DirectionalLight,
   Group,
   Line,
@@ -47,6 +48,8 @@ import {
 } from './planet-textures.js';
 import { SpectacleEffects } from './spectacle-effects.js';
 import {
+  createBlackHoleDiskMaterial,
+  createBlackHoleJetMaterial,
   createBodyMaterial,
   createFloatUniform,
   createLensHaloMaterial,
@@ -69,6 +72,8 @@ interface BodyVisual {
   readonly lensingBoostUniform: FloatUniformNode;
   readonly lensHalo: Mesh | null;
   readonly pulsarRig: Group | null;
+  readonly bhRig: Group | null;
+  readonly bhIntensityUniform: FloatUniformNode | null;
   readonly starLight: PointLight | null;
   readonly trailLine: Line;
   readonly trailPositions: Float32Array;
@@ -93,6 +98,8 @@ export class GravitationRenderer implements RendererPort {
   private sharedSphereGeo = new SphereGeometry(1, 32, 24);
   private sharedHaloGeo = new PlaneGeometry(1, 1);
   private sharedBeamGeo = new ConeGeometry(0.18, 1.0, 20, 1, true);
+  private sharedDiskGeo = new PlaneGeometry(1, 1);
+  private sharedJetGeo = new CylinderGeometry(0.08, 0.22, 1.0, 16, 1, true);
   private sharedSelectionGeo = new RingGeometry(1.18, 1.32, 48);
   private selectionRing: Mesh;
 
@@ -149,6 +156,8 @@ export class GravitationRenderer implements RendererPort {
 
     // Move cone apex to origin so twin pulsar beams radiate cleanly outward from poles.
     this.sharedBeamGeo.translate(0, 0.5, 0);
+    // Move cylinder base to origin so twin Black Hole jets radiate outward from poles.
+    this.sharedJetGeo.translate(0, 0.5, 0);
 
     const selMat = new LineBasicMaterial({ color: 0x56f0ff });
     this.selectionRing = new Mesh(this.sharedSelectionGeo, selMat);
@@ -217,7 +226,7 @@ export class GravitationRenderer implements RendererPort {
     const baseUrl = typeof document !== 'undefined' ? document.baseURI : 'http://localhost/';
     this.planetTextures = loadPlanetTextureSet(baseUrl, this.profile.tier);
     this.initParticleBatch(this.profile.budget.maxParticles);
-    this.spectacles = new SpectacleEffects((mesh) => this.scene.add(mesh));
+    this.spectacles = new SpectacleEffects((mesh) => this.scene.add(mesh), this.timeUniform);
 
     if (
       this.profile.backend === GraphicsBackend.WebGPU &&
@@ -488,6 +497,44 @@ export class GravitationRenderer implements RendererPort {
       group.add(pulsarRig);
     }
 
+    let bhRig: Group | null = null;
+    let bhIntensityUniform: FloatUniformNode | null = null;
+    if (kind === BodyKind.BlackHole) {
+      bhRig = new Group();
+      bhRig.rotation.set(0.46, 0.28, 0.0);
+      bhIntensityUniform = createFloatUniform(1.0);
+
+      const diskMat = createBlackHoleDiskMaterial(this.timeUniform, bhIntensityUniform);
+      const diskMesh = new Mesh(this.sharedDiskGeo, diskMat);
+      diskMesh.scale.setScalar(13.5);
+      diskMesh.renderOrder = 3;
+      bhRig.add(diskMesh);
+
+      const jetMat = createBlackHoleJetMaterial(this.timeUniform, bhIntensityUniform);
+      const jetNorth = new Mesh(this.sharedJetGeo, jetMat);
+      jetNorth.rotation.x = Math.PI / 2;
+      jetNorth.scale.set(0.9, 20.0, 0.9);
+      jetNorth.renderOrder = 4;
+
+      const jetSouth = new Mesh(this.sharedJetGeo, jetMat);
+      jetSouth.rotation.x = -Math.PI / 2;
+      jetSouth.scale.set(0.9, 20.0, 0.9);
+      jetSouth.renderOrder = 4;
+
+      const jetNorthCore = new Mesh(this.sharedJetGeo, jetMat);
+      jetNorthCore.rotation.x = Math.PI / 2;
+      jetNorthCore.scale.set(0.36, 22.0, 0.36);
+      jetNorthCore.renderOrder = 4;
+
+      const jetSouthCore = new Mesh(this.sharedJetGeo, jetMat);
+      jetSouthCore.rotation.x = -Math.PI / 2;
+      jetSouthCore.scale.set(0.36, 22.0, 0.36);
+      jetSouthCore.renderOrder = 4;
+
+      bhRig.add(jetNorth, jetSouth, jetNorthCore, jetSouthCore);
+      group.add(bhRig);
+    }
+
     let starLight: PointLight | null = null;
     if (kind === BodyKind.BlueGiant || kind === BodyKind.Sun || kind === BodyKind.RedDwarf) {
       const intensity = kind === BodyKind.BlueGiant ? 28 : kind === BodyKind.Sun ? 14 : 6;
@@ -521,6 +568,8 @@ export class GravitationRenderer implements RendererPort {
       lensingBoostUniform,
       lensHalo,
       pulsarRig,
+      bhRig,
+      bhIntensityUniform,
       starLight,
       trailLine,
       trailPositions,
@@ -537,6 +586,21 @@ export class GravitationRenderer implements RendererPort {
     visual.material.dispose();
     if (visual.lensHalo !== null) {
       (visual.lensHalo.material as Material).dispose();
+    }
+    const extraMaterials = new Set<Material>();
+    for (const rig of [visual.pulsarRig, visual.bhRig]) {
+      if (rig === null) {
+        continue;
+      }
+      for (const child of rig.children) {
+        const mat = (child as Mesh).material;
+        if (mat !== undefined && !Array.isArray(mat)) {
+          extraMaterials.add(mat);
+        }
+      }
+    }
+    for (const mat of extraMaterials) {
+      mat.dispose();
     }
     visual.trailLine.geometry.dispose();
     (visual.trailLine.material as Material).dispose();
@@ -732,6 +796,7 @@ export class GravitationRenderer implements RendererPort {
       const ry = input.bodiesBuffer[base + 1] ?? 0;
       const rz = input.bodiesBuffer[base + 2] ?? 0;
       const physRadius = input.bodiesBuffer[base + 3] ?? 0.01;
+      const massSolar = input.bodiesBuffer[base + 7] ?? 1.0;
       const tempK = input.bodiesBuffer[base + 8] ?? 288;
       const properTimeRate = input.bodiesBuffer[base + 9] ?? 1.0;
       const kind = Math.round(input.bodiesBuffer[base + 11] ?? 13) as BodyKind;
@@ -747,6 +812,11 @@ export class GravitationRenderer implements RendererPort {
         input.cameraDistanceAu,
       );
 
+      const bhMassScale =
+        kind === BodyKind.BlackHole
+          ? Math.min(2.6, Math.max(0.75, Math.pow(Math.max(massSolar, 1.0) / 10.0, 0.32)))
+          : 1.0;
+
       visual.group.position.set(rx, ry, rz);
       visual.sphere.scale.setScalar(displayR);
       visual.sphere.rotation.z = spinPhase;
@@ -756,7 +826,8 @@ export class GravitationRenderer implements RendererPort {
 
       if (visual.lensHalo !== null) {
         visual.lensHalo.visible = input.overlays.showLensing;
-        const haloScale = kind === BodyKind.BlackHole ? displayR * 6.8 : displayR * 4.4;
+        const haloScale =
+          kind === BodyKind.BlackHole ? displayR * 10.5 * bhMassScale : displayR * 4.4;
         visual.lensHalo.scale.setScalar(haloScale);
         visual.lensHalo.quaternion.copy(this.camera.quaternion);
       }
@@ -764,6 +835,14 @@ export class GravitationRenderer implements RendererPort {
       if (visual.pulsarRig !== null) {
         visual.pulsarRig.rotation.set(magTilt, 0, spinPhase);
         visual.pulsarRig.scale.setScalar(displayR * 11.0);
+      }
+
+      if (visual.bhRig !== null && visual.bhIntensityUniform !== null) {
+        visual.bhRig.scale.setScalar(displayR * bhMassScale);
+        visual.bhIntensityUniform.value = Math.min(
+          2.2,
+          0.95 + Math.log10(Math.max(1.0, massSolar)) * 0.45,
+        );
       }
 
       // Append trail point in camera-relative coordinates.
@@ -892,6 +971,8 @@ export class GravitationRenderer implements RendererPort {
     this.sharedSphereGeo.dispose();
     this.sharedHaloGeo.dispose();
     this.sharedBeamGeo.dispose();
+    this.sharedDiskGeo.dispose();
+    this.sharedJetGeo.dispose();
     this.sharedSelectionGeo.dispose();
     this.previewGeometry.dispose();
     this.previewMaterial.dispose();

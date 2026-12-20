@@ -87,6 +87,7 @@ pub struct AppSession {
     pub quality_dirty: bool,
     pub cleared_trail_body: Option<u64>,
     pub cleared_all_trails: bool,
+    pub pending_visual_events: Vec<SimEvent>,
     pub sim_time_sec: f32,
 }
 
@@ -151,6 +152,7 @@ impl AppSession {
             quality_dirty: false,
             cleared_trail_body: None,
             cleared_all_trails: false,
+            pending_visual_events: Vec::new(),
             sim_time_sec: 0.0,
         }
     }
@@ -224,6 +226,7 @@ impl AppSession {
                         .push_toast("Roche Tidal Disruption — Debris Ring Formed!", 3.5);
                 }
             }
+            self.pending_visual_events.push(ev);
         }
 
         let aspect = viewport_w.max(1) as f32 / viewport_h.max(1) as f32;
@@ -325,6 +328,7 @@ impl AppSession {
                 self.auto_orbit_anchor_au = None;
                 self.slingshot_anchor_au = None;
                 self.preview_line = None;
+                self.pending_visual_events.clear();
                 self.cleared_all_trails = true;
                 self.perf_guard.notify_scene_reset();
                 if self.hud.state.flight_mode == FlightMode::Spaceship {

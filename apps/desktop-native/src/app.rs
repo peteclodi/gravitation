@@ -200,6 +200,7 @@ impl DesktopApp {
         }
         if gpu.session.cleared_all_trails {
             gpu.renderer.clear_trails();
+            gpu.renderer.clear_spectacles();
             gpu.session.cleared_all_trails = false;
         }
         if let Some(id) = gpu.session.cleared_trail_body.take() {
@@ -237,6 +238,10 @@ impl DesktopApp {
 
         let aspect = width.max(1) as f32 / height.max(1) as f32;
         let camera = gpu.session.active_camera_view(aspect);
+        for ev in gpu.session.pending_visual_events.drain(..) {
+            gpu.renderer
+                .trigger_event(&ev, camera.reference_distance_au);
+        }
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {

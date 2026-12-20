@@ -41,10 +41,10 @@ interface SpectaclePoolItem {
   readonly state: SpectacleSlotState;
 }
 
-const POOL_SIZE = 12;
+const POOL_SIZE = 24;
 
 /**
- * Pre-allocated additive billboard pool for transient cosmic merger flashes
+ * Pre-allocated additive billboard pool for transient cosmic merger fireballs
  * and Roche tidal disruption pulses (zero runtime allocations or GC spikes).
  */
 export class SpectacleEffects {
@@ -52,11 +52,11 @@ export class SpectacleEffects {
   private readonly items: SpectaclePoolItem[] = [];
   private cursor = 0;
 
-  public constructor(sceneAdd: (mesh: Mesh) => void) {
+  public constructor(sceneAdd: (mesh: Mesh) => void, timeUniform?: FloatUniformNode) {
     for (let i = 0; i < POOL_SIZE; i += 1) {
       const progressUniform = createFloatUniform(0);
       const isRocheUniform = createFloatUniform(0);
-      const mat = createShockwaveMaterial(progressUniform, isRocheUniform);
+      const mat = createShockwaveMaterial(progressUniform, isRocheUniform, timeUniform);
       const mesh = new ThreeMesh(this.sharedGeo, mat);
       mesh.visible = false;
       mesh.frustumCulled = false;
@@ -94,9 +94,9 @@ export class SpectacleEffects {
     slot.state.active = true;
     slot.state.isRoche = false;
     slot.state.ageSec = 0;
-    slot.state.durationSec = 1.5;
-    slot.state.baseRadiusAu = Math.max(displayScale * 0.25, 1e-4);
-    slot.state.maxRadiusAu = Math.max(displayScale * 2.1 * energyFactor, 1e-3);
+    slot.state.durationSec = 1.85;
+    slot.state.baseRadiusAu = Math.max(displayScale * 0.28, 1e-4);
+    slot.state.maxRadiusAu = Math.max(displayScale * 3.0 * energyFactor, 2e-3);
     slot.state.worldX = worldPos.x;
     slot.state.worldY = worldPos.y;
     slot.state.worldZ = worldPos.z;
