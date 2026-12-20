@@ -450,6 +450,16 @@ fn handle_key_input(gpu: &mut GpuState, key_ev: &winit::event::KeyEvent, consume
             gpu.session
                 .apply_hud_action(HudAction::SetShowSpacetimeGrid(next));
         }
+        KeyCode::KeyH => {
+            let next = !gpu.session.quality.show_habitable_zone;
+            gpu.session
+                .apply_hud_action(HudAction::SetShowHabitableZone(next));
+        }
+        KeyCode::KeyT => {
+            let next = !gpu.session.quality.show_floating_labels;
+            gpu.session
+                .apply_hud_action(HudAction::SetShowFloatingLabels(next));
+        }
         KeyCode::KeyF | KeyCode::KeyZ => gpu.session.zoom_selected_shortcut(),
         KeyCode::Escape => gpu.session.cancel_or_exit_shortcut(),
         KeyCode::F11 => {

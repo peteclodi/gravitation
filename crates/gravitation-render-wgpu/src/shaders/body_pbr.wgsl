@@ -169,14 +169,29 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         albedo = textureSample(planet_tex, planet_samp, in.uv, tex_idx).rgb;
     }
 
-    // Earth cloud layer & subtle shadow modulation.
+    // Earth climate state (Frozen < 273 K, Living 273-373 K, Molten Lava > 373 K) & clouds.
     var cloud_alpha = 0.0;
+    var freeze_factor = 0.0;
+    var boil_factor = 0.0;
+    var lava_emit = vec3<f32>(0.0);
     if (kind_code == 5) {
+        let temp_k = body.extra.x;
+        freeze_factor = 1.0 - smoothstep(235.0, 273.0, temp_k);
+        boil_factor = smoothstep(355.0, 430.0, temp_k);
         // Subtract time offset so cloud features advance toward increasing u (west -> east).
         let cloud_uv = vec2<f32>(in.uv.x - time * 0.0025, in.uv.y);
         let clouds = textureSample(planet_tex, planet_samp, cloud_uv, 3).rgb;
-        cloud_alpha = smoothstep(0.28, 0.78, clouds.r) * 0.78;
+        cloud_alpha = smoothstep(0.28, 0.78, clouds.r) * 0.78 * (1.0 - boil_factor);
+        albedo = mix(albedo, vec3<f32>(0.86, 0.93, 1.0), freeze_factor * 0.84);
+        albedo = mix(albedo, vec3<f32>(0.16, 0.08, 0.06), boil_factor * 0.88);
         albedo = mix(albedo * (1.0 - cloud_alpha * 0.25), vec3<f32>(0.94, 0.96, 1.0), cloud_alpha);
+
+        let crack_a = abs(sin(in.local_pos.x * 13.0 + sin(in.local_pos.y * 9.0 + time * 0.18) * 1.4));
+        let crack_b = abs(cos(in.local_pos.z * 15.0 + cos(in.local_pos.x * 11.0) * 1.2));
+        let vein = smoothstep(0.08, 0.0, crack_a * crack_b);
+        lava_emit = mix(vec3<f32>(1.0, 0.33, 0.05), vec3<f32>(1.0, 0.82, 0.40), vein)
+            * vein * boil_factor * 2.2
+            + vec3<f32>(1.0, 0.30, 0.07) * boil_factor * 0.22;
     }
 
     // Accumulate lighting from up to 4 stars in the system.
@@ -202,18 +217,22 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         lit += (albedo * ndotl * 1.15 + vec3<f32>(spec)) * s.color_pad.rgb * lum_boost;
     }
 
-    // Earth night-side city lights & warm twilight terminator.
+    // Earth night-side city lights, lava emission, & warm twilight terminator.
     if (kind_code == 5) {
         let night = smoothstep(0.12, -0.18, primary_ndotl);
-        let city_mask = smoothstep(0.84, 0.96, noise2(in.uv * 85.0)) * (1.0 - cloud_alpha * 0.8);
+        let city_mask = smoothstep(0.84, 0.96, noise2(in.uv * 85.0))
+            * (1.0 - cloud_alpha * 0.8)
+            * (1.0 - boil_factor);
         lit += vec3<f32>(1.0, 0.72, 0.36) * night * city_mask * 0.35;
         let twilight = exp(-pow(primary_ndotl * 6.0, 2.0)) * pow(1.0 - ndotv, 2.2);
-        lit += vec3<f32>(0.95, 0.42, 0.22) * twilight * 0.28;
+        lit += vec3<f32>(0.95, 0.42, 0.22) * twilight * 0.28 * (1.0 - freeze_factor * 0.6);
+        lit += lava_emit;
     }
 
     // Atmospheric Rayleigh Fresnel rim.
     if (kind_code == 5) {
-        lit += vec3<f32>(0.28, 0.62, 1.0) * pow(1.0 - ndotv, 3.2) * (0.28 + 0.72 * primary_ndotl) * 0.85;
+        let atmo_col = mix(vec3<f32>(0.28, 0.62, 1.0), vec3<f32>(0.68, 0.92, 1.0), freeze_factor);
+        lit += atmo_col * pow(1.0 - ndotv, 3.2) * (0.28 + 0.72 * primary_ndotl) * 0.85 * (1.0 - boil_factor * 0.7);
     } else if (kind_code == 11) {
         lit += vec3<f32>(0.96, 0.82, 0.52) * pow(1.0 - ndotv, 3.4) * (0.25 + 0.75 * primary_ndotl) * 0.55;
     } else if (kind_code == 4) {

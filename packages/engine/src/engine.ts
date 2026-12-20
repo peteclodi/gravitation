@@ -151,6 +151,8 @@ export class GravitationEngine {
     showTrails: true,
     showVectors: false,
     showConservationHud: true,
+    showHabitableZone: true,
+    showFloatingLabels: true,
     gwRippleAmplitude: 1.0,
   };
 
@@ -996,6 +998,10 @@ export class GravitationEngine {
       performanceAutoAdjusted: this.performanceAutoAdjusted,
       performanceGuardReason: this.performanceGuardReason,
       invertControls: this.invertControls,
+      projectedLabels:
+        this.overlays.showFloatingLabels && this.flightMode !== FlightMode.Spaceship
+          ? this.renderer.projectBodyLabels(this.sim.getBodyBufferView(), this.sim.getBodyIdsView())
+          : [],
     };
     for (const listener of this.listeners) {
       listener(snapshot);

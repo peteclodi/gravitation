@@ -1404,8 +1404,8 @@ impl GravitationRenderer {
                         }
                         let p0 = pts[pair_i] - origin;
                         let p1 = pts[pair_i + 1] - origin;
-                        let a0 = (pair_i as f32 / denom) * 0.55;
-                        let a1 = ((pair_i + 1) as f32 / denom) * 0.55;
+                        let a0 = (pair_i as f32 / denom) * 0.85;
+                        let a1 = ((pair_i + 1) as f32 / denom) * 0.85;
                         self.trail_scratch.push(LineVertex {
                             pos: [p0.x as f32, p0.y as f32, p0.z as f32],
                             color: [rgb[0], rgb[1], rgb[2], a0],
@@ -1498,6 +1498,19 @@ impl GravitationRenderer {
         let bh_jet_dir = (bh_rot * GlVec3::Z).normalize();
 
         for b in bodies {
+            if self.quality.show_habitable_zone
+                && b.luminosity_solar > 1e-4
+                && self.spectacle_scratch.len() < MAX_SPECTACLE_INSTANCES
+            {
+                let rel_d = b.position - origin;
+                let r_outer = (1.37 * b.luminosity_solar.sqrt()) as f32;
+                self.spectacle_scratch.push(SpectacleInstance {
+                    center_mode: [rel_d.x as f32, rel_d.y as f32, rel_d.z as f32, 4.0],
+                    axis_u_p0: [r_outer, 0.0, 0.0, 0.0],
+                    axis_v_p1: [0.0, r_outer, 0.0, 0.0],
+                    color_boost: [1.0, 1.0, 1.0, 1.0],
+                });
+            }
             if b.kind != BodyKind::BlackHole {
                 continue;
             }

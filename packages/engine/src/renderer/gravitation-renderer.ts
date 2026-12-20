@@ -1,7 +1,9 @@
 import {
+  AdditiveBlending,
   AmbientLight,
   BufferAttribute,
   BufferGeometry,
+  Color,
   ConeGeometry,
   CylinderGeometry,
   DirectionalLight,
@@ -36,6 +38,7 @@ import {
   BODY_BUFFER_STRIDE,
   PARTICLE_BUFFER_STRIDE,
   type GpuProfile,
+  type ProjectedBodyLabel,
   type SimEventData,
   type Vec3Data,
 } from '../domain/types.js';
@@ -52,7 +55,9 @@ import {
   createBlackHoleJetMaterial,
   createBodyMaterial,
   createFloatUniform,
+  createHabitableZoneMaterial,
   createLensHaloMaterial,
+  createNebulaBackdropMaterial,
   createPulsarBeamMaterial,
   createSpacetimeFabricMaterial,
   createStarfield,
@@ -74,9 +79,13 @@ interface BodyVisual {
   readonly pulsarRig: Group | null;
   readonly bhRig: Group | null;
   readonly bhIntensityUniform: FloatUniformNode | null;
+  readonly habitableRing: Mesh | null;
   readonly starLight: PointLight | null;
   readonly trailLine: Line;
-  readonly trailPositions: Float32Array;
+  readonly trailRingPositions: Float32Array;
+  readonly trailOrderedPositions: Float32Array;
+  readonly trailOrderedColors: Float32Array;
+  readonly trailColorRgb: readonly [number, number, number];
   trailHead: number;
   trailCount: number;
 }
@@ -104,6 +113,7 @@ export class GravitationRenderer implements RendererPort {
   private selectionRing: Mesh;
 
   private starfield: Points | null = null;
+  private nebulaBackdrop: Mesh | null = null;
   private spacetimeMesh: Mesh | null = null;
   private spacetimeGeometry: PlaneGeometry | null = null;
   private spacetimeRippleAttr: BufferAttribute | null = null;
@@ -221,6 +231,10 @@ export class GravitationRenderer implements RendererPort {
       throw new Error('Unable to initialize WebGPU or WebGL2 graphics context on this device.');
     }
 
+    this.nebulaBackdrop = new Mesh(new SphereGeometry(320, 32, 20), createNebulaBackdropMaterial());
+    this.nebulaBackdrop.frustumCulled = false;
+    this.nebulaBackdrop.renderOrder = -10;
+    this.scene.add(this.nebulaBackdrop);
     this.starfield = createStarfield(this.profile.budget.starfieldCount, 240);
     this.scene.add(this.starfield);
     const baseUrl = typeof document !== 'undefined' ? document.baseURI : 'http://localhost/';
@@ -535,21 +549,33 @@ export class GravitationRenderer implements RendererPort {
       group.add(bhRig);
     }
 
+    let habitableRing: Mesh | null = null;
     let starLight: PointLight | null = null;
     if (kind === BodyKind.BlueGiant || kind === BodyKind.Sun || kind === BodyKind.RedDwarf) {
       const intensity = kind === BodyKind.BlueGiant ? 28 : kind === BodyKind.Sun ? 14 : 6;
       starLight = new PointLight(entry.accentHex, intensity, 0, 1.5);
       group.add(starLight);
+      habitableRing = new Mesh(this.sharedDiskGeo, createHabitableZoneMaterial());
+      habitableRing.renderOrder = 1;
+      habitableRing.visible = false;
+      group.add(habitableRing);
     }
 
-    const trailPositions = new Float32Array(TRAIL_CAPACITY * 3);
+    const trailRingPositions = new Float32Array(TRAIL_CAPACITY * 3);
+    const trailOrderedPositions = new Float32Array(TRAIL_CAPACITY * 3);
+    const trailOrderedColors = new Float32Array(TRAIL_CAPACITY * 3);
+    const accent = new Color(entry.accentHex);
+    const trailColorRgb: readonly [number, number, number] = [accent.r, accent.g, accent.b];
     const trailGeo = new BufferGeometry();
-    trailGeo.setAttribute('position', new BufferAttribute(trailPositions, 3));
+    trailGeo.setAttribute('position', new BufferAttribute(trailOrderedPositions, 3));
+    trailGeo.setAttribute('color', new BufferAttribute(trailOrderedColors, 3));
     trailGeo.setDrawRange(0, 0);
     const trailMat = new LineBasicMaterial({
-      color: entry.accentHex,
+      vertexColors: true,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.85,
+      blending: AdditiveBlending,
+      depthWrite: false,
     });
     const trailLine = new Line(trailGeo, trailMat);
     trailLine.frustumCulled = false;
@@ -570,9 +596,13 @@ export class GravitationRenderer implements RendererPort {
       pulsarRig,
       bhRig,
       bhIntensityUniform,
+      habitableRing,
       starLight,
       trailLine,
-      trailPositions,
+      trailRingPositions,
+      trailOrderedPositions,
+      trailOrderedColors,
+      trailColorRgb,
       trailHead: 0,
       trailCount: 0,
     };
@@ -586,6 +616,9 @@ export class GravitationRenderer implements RendererPort {
     visual.material.dispose();
     if (visual.lensHalo !== null) {
       (visual.lensHalo.material as Material).dispose();
+    }
+    if (visual.habitableRing !== null) {
+      (visual.habitableRing.material as Material).dispose();
     }
     const extraMaterials = new Set<Material>();
     for (const rig of [visual.pulsarRig, visual.bhRig]) {
@@ -799,6 +832,7 @@ export class GravitationRenderer implements RendererPort {
       const massSolar = input.bodiesBuffer[base + 7] ?? 1.0;
       const tempK = input.bodiesBuffer[base + 8] ?? 288;
       const properTimeRate = input.bodiesBuffer[base + 9] ?? 1.0;
+      const luminositySolar = input.bodiesBuffer[base + 10] ?? 0;
       const kind = Math.round(input.bodiesBuffer[base + 11] ?? 13) as BodyKind;
       const spinPhase = input.bodiesBuffer[base + 12] ?? 0;
       const magTilt = input.bodiesBuffer[base + 13] ?? 0;
@@ -845,18 +879,44 @@ export class GravitationRenderer implements RendererPort {
         );
       }
 
-      // Append trail point in camera-relative coordinates.
+      if (visual.habitableRing !== null) {
+        const showHz = input.overlays.showHabitableZone && luminositySolar > 1e-4;
+        visual.habitableRing.visible = showHz;
+        if (showHz) {
+          const rOuterAu = 1.37 * Math.sqrt(luminositySolar);
+          visual.habitableRing.scale.setScalar(rOuterAu * 2.0);
+        }
+      }
+
+      // Append trail point into ring buffer, then emit ordered oldest -> newest with tapered glow.
       const idx = visual.trailHead;
-      visual.trailPositions[idx * 3] = rx;
-      visual.trailPositions[idx * 3 + 1] = ry;
-      visual.trailPositions[idx * 3 + 2] = rz;
+      visual.trailRingPositions[idx * 3] = rx;
+      visual.trailRingPositions[idx * 3 + 1] = ry;
+      visual.trailRingPositions[idx * 3 + 2] = rz;
       visual.trailHead = (idx + 1) % TRAIL_CAPACITY;
       if (visual.trailCount < TRAIL_CAPACITY) {
         visual.trailCount += 1;
       }
+      const count = visual.trailCount;
+      const oldest = (visual.trailHead - count + TRAIL_CAPACITY) % TRAIL_CAPACITY;
+      const denom = Math.max(1, count - 1);
+      const [cr, cg, cb] = visual.trailColorRgb;
+      for (let k = 0; k < count; k += 1) {
+        const src = ((oldest + k) % TRAIL_CAPACITY) * 3;
+        const dst = k * 3;
+        visual.trailOrderedPositions[dst] = visual.trailRingPositions[src] ?? 0;
+        visual.trailOrderedPositions[dst + 1] = visual.trailRingPositions[src + 1] ?? 0;
+        visual.trailOrderedPositions[dst + 2] = visual.trailRingPositions[src + 2] ?? 0;
+        const fade = Math.pow(k / denom, 1.45);
+        visual.trailOrderedColors[dst] = cr * fade;
+        visual.trailOrderedColors[dst + 1] = cg * fade;
+        visual.trailOrderedColors[dst + 2] = cb * fade;
+      }
       const trailAttr = visual.trailLine.geometry.getAttribute('position') as BufferAttribute;
+      const trailColorAttr = visual.trailLine.geometry.getAttribute('color') as BufferAttribute;
       trailAttr.needsUpdate = true;
-      visual.trailLine.geometry.setDrawRange(0, visual.trailCount);
+      trailColorAttr.needsUpdate = true;
+      visual.trailLine.geometry.setDrawRange(0, count);
       visual.trailLine.visible = input.overlays.showTrails;
 
       if (input.selectedBodyId === id) {
@@ -963,6 +1023,65 @@ export class GravitationRenderer implements RendererPort {
     return this.renderer.info.render.calls;
   }
 
+  public projectBodyLabels(bodiesBuffer: Float32Array, bodyIds: Uint32Array): ProjectedBodyLabel[] {
+    if (this.canvas === null) {
+      return [];
+    }
+    const w = this.width;
+    const h = this.height;
+    if (w <= 0 || h <= 0) {
+      return [];
+    }
+    const bodyCount = Math.floor(bodiesBuffer.length / BODY_BUFFER_STRIDE);
+    const items: Array<{ distSq: number; label: ProjectedBodyLabel }> = [];
+
+    for (let i = 0; i < bodyCount; i += 1) {
+      const base = i * BODY_BUFFER_STRIDE;
+      const rx = bodiesBuffer[base] ?? 0;
+      const ry = bodiesBuffer[base + 1] ?? 0;
+      const rz = bodiesBuffer[base + 2] ?? 0;
+      const massSolar = bodiesBuffer[base + 7] ?? 0;
+      const tempK = bodiesBuffer[base + 8] ?? 0;
+      const kind = Math.round(bodiesBuffer[base + 11] ?? 13) as BodyKind;
+
+      this.tempVec.set(rx, ry, rz);
+      const distSq = this.tempVec.distanceToSquared(this.camera.position);
+      this.tempVec.project(this.camera);
+      if (this.tempVec.z < -1 || this.tempVec.z > 1) {
+        continue;
+      }
+      const xPx = (this.tempVec.x * 0.5 + 0.5) * w;
+      const yPx = (-this.tempVec.y * 0.5 + 0.5) * h;
+      if (xPx < 24 || xPx > w - 24 || yPx < 56 || yPx > h - 96) {
+        continue;
+      }
+      const entry = getCatalogEntry(kind);
+      const massLabel =
+        massSolar >= 0.01
+          ? `${massSolar.toFixed(1)} M☉`
+          : massSolar > 0
+            ? `${(massSolar / 3.003_489_6e-6).toFixed(1)} M⊕`
+            : 'probe';
+      items.push({
+        distSq,
+        label: {
+          id: bodyIds[i] ?? i,
+          name: entry.name,
+          shortName: entry.shortName,
+          massLabel,
+          tempK: Math.round(tempK),
+          accentHex: entry.accentHex,
+          habitable: kind === BodyKind.Earth && tempK >= 273 && tempK <= 373,
+          xPx,
+          yPx,
+        },
+      });
+    }
+
+    items.sort((a, b) => a.distSq - b.distSq);
+    return items.slice(0, 16).map((item) => item.label);
+  }
+
   public dispose(): void {
     for (const visual of this.bodyVisuals.values()) {
       this.disposeVisual(visual);
@@ -987,6 +1106,11 @@ export class GravitationRenderer implements RendererPort {
     disposePlanetTextureSet(this.planetTextures);
     this.planetTextures = {};
     this.starfield?.geometry.dispose();
+    if (this.nebulaBackdrop !== null) {
+      this.nebulaBackdrop.geometry.dispose();
+      (this.nebulaBackdrop.material as Material).dispose();
+      this.nebulaBackdrop = null;
+    }
     void this.renderer?.dispose();
     if (
       this.canvas !== null &&

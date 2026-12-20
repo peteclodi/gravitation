@@ -68,6 +68,8 @@ pub enum HudAction {
     SetRocheEnabled(bool),
     SetShowSpacetimeGrid(bool),
     SetShowOrbitTrails(bool),
+    SetShowHabitableZone(bool),
+    SetShowFloatingLabels(bool),
     SetInvertControls(bool),
     SetAudioMuted(bool),
     SetQualityTier(NativeQualityTier),
@@ -507,6 +509,16 @@ fn draw_relativity_lab_contents(
     let mut trails = quality.show_orbit_trails;
     if ui.checkbox(&mut trails, "Orbit Trails").changed() {
         actions.push(HudAction::SetShowOrbitTrails(trails));
+    }
+
+    let mut hz = quality.show_habitable_zone;
+    if ui.checkbox(&mut hz, "Habitable Zone Rings (H)").changed() {
+        actions.push(HudAction::SetShowHabitableZone(hz));
+    }
+
+    let mut labels = quality.show_floating_labels;
+    if ui.checkbox(&mut labels, "Floating Labels (T)").changed() {
+        actions.push(HudAction::SetShowFloatingLabels(labels));
     }
 
     let mut invert = state.invert_controls;

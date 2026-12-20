@@ -145,7 +145,21 @@ export interface OverlaySettings {
   readonly showTrails: boolean;
   readonly showVectors: boolean;
   readonly showConservationHud: boolean;
+  readonly showHabitableZone: boolean;
+  readonly showFloatingLabels: boolean;
   readonly gwRippleAmplitude: number;
+}
+
+export interface ProjectedBodyLabel {
+  readonly id: number;
+  readonly name: string;
+  readonly shortName: string;
+  readonly massLabel: string;
+  readonly tempK: number;
+  readonly accentHex: string;
+  readonly habitable: boolean;
+  readonly xPx: number;
+  readonly yPx: number;
 }
 
 export interface CameraState {
@@ -235,4 +249,5 @@ export interface EngineTelemetry {
   readonly performanceAutoAdjusted: boolean;
   readonly performanceGuardReason: string | null;
   readonly invertControls: boolean;
+  readonly projectedLabels: readonly ProjectedBodyLabel[];
 }

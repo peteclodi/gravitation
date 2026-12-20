@@ -260,6 +260,56 @@ impl AppSession {
         };
         self.runtime.sync_render_buffers(origin);
 
+        // Project floating in-world labels for Orbit mode.
+        self.hud.floating_labels.clear();
+        if self.quality.show_floating_labels && self.hud.state.flight_mode == FlightMode::Orbit {
+            let cam = self.active_camera_view(aspect);
+            let vw = viewport_w.max(1) as f32;
+            let vh = viewport_h.max(1) as f32;
+            let mut projected: Vec<(f32, gravitation_hud::ProjectedHudLabel)> = Vec::new();
+            for b in self.runtime.bodies() {
+                let rel_d = b.position - cam.origin_au;
+                let rel_f = glam::Vec3::new(rel_d.x as f32, rel_d.y as f32, rel_d.z as f32);
+                let Some(ndc) = cam.project_rel(rel_f) else {
+                    continue;
+                };
+                let sx = (ndc[0] * 0.5 + 0.5) * vw;
+                let sy = (0.5 - ndc[1] * 0.5) * vh;
+                if sx < 24.0 || sx > vw - 24.0 || sy < 56.0 || sy > vh - 96.0 {
+                    continue;
+                }
+                let entry = gravitation_sim::catalog_entry(b.kind);
+                let mass_str = if b.mass >= 0.01 {
+                    format!("{:.1} M☉", b.mass)
+                } else if b.mass > 0.0 {
+                    format!("{:.1} M⊕", b.mass / 3.003_489_6e-6)
+                } else {
+                    "probe".to_owned()
+                };
+                #[allow(clippy::cast_sign_loss)]
+                let temp_k = b.effective_temp_k.clamp(0.0, f64::from(u32::MAX)) as u32;
+                let habitable =
+                    b.kind == BodyKind::Earth && (273.0..=373.0).contains(&b.effective_temp_k);
+                let dist_sq = (rel_f - cam.eye_rel).length_squared();
+                projected.push((
+                    dist_sq,
+                    gravitation_hud::ProjectedHudLabel {
+                        short_name: entry.short_name.to_owned(),
+                        mass_str,
+                        temp_k,
+                        accent_rgb: entry.accent_rgb,
+                        habitable,
+                        screen_x: sx,
+                        screen_y: sy,
+                    },
+                ));
+            }
+            projected.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, lbl) in projected.into_iter().take(16) {
+                self.hud.floating_labels.push(lbl);
+            }
+        }
+
         // Run HUD frame and capture virtual touch thrust.
         let fps = self.perf_guard.fps();
         let hud_out = self.hud.run_frame(
@@ -432,6 +482,14 @@ impl AppSession {
                 self.quality.show_orbit_trails = show;
                 self.save_settings();
             }
+            HudAction::SetShowHabitableZone(show) => {
+                self.quality.show_habitable_zone = show;
+                self.save_settings();
+            }
+            HudAction::SetShowFloatingLabels(show) => {
+                self.quality.show_floating_labels = show;
+                self.save_settings();
+            }
             HudAction::SetInvertControls(invert) => {
                 self.hud.state.invert_controls = invert;
                 self.orbit_camera.invert_controls = invert;
@@ -447,6 +505,8 @@ impl AppSession {
                 let mut next = RenderQualitySettings::for_tier(tier);
                 next.show_spacetime_grid = self.quality.show_spacetime_grid;
                 next.show_orbit_trails = self.quality.show_orbit_trails;
+                next.show_habitable_zone = self.quality.show_habitable_zone;
+                next.show_floating_labels = self.quality.show_floating_labels;
                 self.quality = next;
                 self.runtime.set_max_particles(self.quality.max_particles);
                 self.perf_guard.set_auto_downgraded(false);

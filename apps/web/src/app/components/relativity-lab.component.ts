@@ -172,6 +172,22 @@ import { GravitationStore } from '../state/gravitation.store';
             <button
               type="button"
               class="hud-btn"
+              [class.active]="t.overlays.showHabitableZone"
+              (click)="store.toggleOverlay('showHabitableZone')"
+            >
+              Habitable Zone (H)
+            </button>
+            <button
+              type="button"
+              class="hud-btn"
+              [class.active]="t.overlays.showFloatingLabels"
+              (click)="store.toggleOverlay('showFloatingLabels')"
+            >
+              Labels (T)
+            </button>
+            <button
+              type="button"
+              class="hud-btn"
               [class.active]="t.overlays.showConservationHud"
               (click)="store.toggleOverlay('showConservationHud')"
             >

@@ -43,10 +43,23 @@ impl std::fmt::Debug for HudFrameOutput {
     }
 }
 
+/// Projected in-world label drawn as a crisp dark-glass micro-pill over a visible body.
+#[derive(Debug, Clone)]
+pub struct ProjectedHudLabel {
+    pub short_name: String,
+    pub mass_str: String,
+    pub temp_k: u32,
+    pub accent_rgb: [f32; 3],
+    pub habitable: bool,
+    pub screen_x: f32,
+    pub screen_y: f32,
+}
+
 /// Platform-agnostic native HUD controller owning the `egui::Context` and UI state.
 pub struct GravitationHud {
     ctx: egui::Context,
     pub state: HudState,
+    pub floating_labels: Vec<ProjectedHudLabel>,
 }
 
 impl std::fmt::Debug for GravitationHud {
@@ -70,6 +83,7 @@ impl GravitationHud {
         Self {
             ctx,
             state: HudState::default(),
+            floating_labels: Vec::new(),
         }
     }
 
@@ -97,6 +111,9 @@ impl GravitationHud {
             if self.state.flight_mode == FlightMode::Spaceship {
                 touch_thrust = draw_spaceship_cockpit(&ui_ctx, ship_telemetry, &mut actions);
             } else {
+                if quality.show_floating_labels && !self.floating_labels.is_empty() {
+                    draw_floating_labels(&ui_ctx, &self.floating_labels);
+                }
                 panels::draw_object_roster(ui, &mut self.state, runtime, &mut actions);
                 panels::draw_right_panels(ui, &mut self.state, runtime, quality, &mut actions);
                 panels::draw_celestial_dock(ui, &mut self.state, &mut actions);
@@ -115,6 +132,53 @@ impl GravitationHud {
             wants_pointer,
             wants_keyboard,
         }
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn draw_floating_labels(ctx: &egui::Context, labels: &[ProjectedHudLabel]) {
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Background,
+        egui::Id::unique("floating_body_labels"),
+    ));
+    let font_id = egui::FontId::monospace(10.0);
+    for lbl in labels {
+        let dot_col = egui::Color32::from_rgb(
+            (lbl.accent_rgb[0].clamp(0.0, 1.0) * 255.0) as u8,
+            (lbl.accent_rgb[1].clamp(0.0, 1.0) * 255.0) as u8,
+            (lbl.accent_rgb[2].clamp(0.0, 1.0) * 255.0) as u8,
+        );
+        let text = if lbl.habitable {
+            format!("{}  {}  {}K  HZ", lbl.short_name, lbl.mass_str, lbl.temp_k)
+        } else if lbl.temp_k > 0 {
+            format!("{}  {}  {}K", lbl.short_name, lbl.mass_str, lbl.temp_k)
+        } else {
+            format!("{}  {}", lbl.short_name, lbl.mass_str)
+        };
+        let galley = painter.layout_no_wrap(
+            text,
+            font_id.clone(),
+            egui::Color32::from_rgb(228, 240, 255),
+        );
+        let pos = egui::pos2(lbl.screen_x + 12.0, lbl.screen_y + 10.0);
+        let pill = egui::Rect::from_min_size(
+            egui::pos2(pos.x - 10.0, pos.y - 2.0),
+            egui::vec2(galley.size().x + 22.0, galley.size().y + 4.0),
+        );
+        let stroke_col = if lbl.habitable {
+            egui::Color32::from_rgba_unmultiplied(77, 255, 158, 185)
+        } else {
+            egui::Color32::from_rgba_unmultiplied(120, 175, 240, 80)
+        };
+        painter.rect(
+            pill,
+            egui::CornerRadius::same(10),
+            egui::Color32::from_rgba_unmultiplied(6, 12, 26, 182),
+            egui::Stroke::new(1.0, stroke_col),
+            egui::StrokeKind::Inside,
+        );
+        painter.circle_filled(egui::pos2(pos.x - 3.0, pill.center().y), 3.0, dot_col);
+        painter.galley(egui::pos2(pos.x + 5.0, pos.y), galley, egui::Color32::WHITE);
     }
 }
 

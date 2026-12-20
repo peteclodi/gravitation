@@ -26,6 +26,7 @@ import {
 } from 'three/tsl';
 import {
   AdditiveBlending,
+  BackSide,
   BufferAttribute,
   BufferGeometry,
   Color,
@@ -146,15 +147,33 @@ export function createBodyMaterial(
       mat.metalness = 0.1;
 
       // Live radiative climate shift from Stefan-Boltzmann temperature uniform.
-      const freezeFactor = sub(float(1.0), smoothstep(float(235.0), float(268.0), tempUniform));
+      const freezeFactor = sub(float(1.0), smoothstep(float(235.0), float(273.0), tempUniform));
       const boilFactor = smoothstep(float(355.0), float(430.0), tempUniform);
+
+      // Animated molten lava fissure veins visible when Earth overheats (> 373 K).
+      const crackA = abs(
+        sin(
+          add(
+            mul(p.x, float(13.0)),
+            mul(sin(add(mul(p.y, float(9.0)), mul(timeUniform, float(0.18)))), float(1.4)),
+          ),
+        ),
+      );
+      const crackB = abs(
+        cos(add(mul(p.z, float(15.0)), mul(cos(mul(p.x, float(11.0))), float(1.2)))),
+      );
+      const lavaVein = smoothstep(float(0.08), float(0.0), mul(crackA, crackB));
+      const lavaEmit = mul(
+        mix(rgb('#ff550d'), rgb('#ffd066'), smoothstep(float(0.3), float(0.95), lavaVein)),
+        mul(lavaVein, mul(boilFactor, float(2.1))),
+      );
 
       if (textures?.earth !== undefined) {
         const earthRgb = texture(textures.earth, uv()).rgb;
         const baseClimate = mix(
-          mix(earthRgb, rgb('#dceeff'), mul(freezeFactor, float(0.8))),
-          rgb('#a63916'),
-          mul(boilFactor, float(0.75)),
+          mix(earthRgb, rgb('#dceeff'), mul(freezeFactor, float(0.84))),
+          rgb('#2a1410'),
+          mul(boilFactor, float(0.88)),
         );
         if (textures.earthClouds !== undefined) {
           // Subtract time offset so cloud features advance toward increasing u (west -> east).
@@ -168,9 +187,10 @@ export function createBodyMaterial(
         } else {
           mat.colorNode = baseClimate;
         }
+        const atmoColor = mix(rgb('#4ca8ff'), rgb('#a8e8ff'), freezeFactor);
         mat.emissiveNode = add(
-          mul(rgb('#4ca8ff'), mul(fresnel, mul(sub(float(1.0), boilFactor), float(1.1)))),
-          mul(rgb('#ff551a'), mul(boilFactor, float(0.85))),
+          mul(atmoColor, mul(fresnel, mul(sub(float(1.0), boilFactor), float(1.15)))),
+          add(lavaEmit, mul(rgb('#ff4d12'), mul(boilFactor, float(0.32)))),
         );
         return mat;
       }
@@ -217,12 +237,13 @@ export function createBodyMaterial(
         rgb('#f5f9ff'),
         mul(clouds, mul(sub(float(1.0), boilFactor), float(0.72))),
       );
-      const withHeat = mix(withClouds, rgb('#df4f1a'), mul(boilFactor, float(0.68)));
+      const withHeat = mix(withClouds, rgb('#2a1410'), mul(boilFactor, float(0.88)));
 
       mat.colorNode = withHeat;
+      const procAtmo = mix(rgb('#4ca8ff'), rgb('#a8e8ff'), freezeFactor);
       mat.emissiveNode = add(
-        mul(rgb('#4ca8ff'), mul(fresnel, mul(sub(float(1.0), boilFactor), float(1.15)))),
-        mul(rgb('#ff551a'), mul(boilFactor, float(0.85))),
+        mul(procAtmo, mul(fresnel, mul(sub(float(1.0), boilFactor), float(1.15)))),
+        add(lavaEmit, mul(rgb('#ff4d12'), mul(boilFactor, float(0.32)))),
       );
       return mat;
     }
@@ -713,6 +734,74 @@ export function createStarfield(starCount: number, radiusAu: number): Points {
   const points = new Points(geometry, material);
   points.frustumCulled = false;
   return points;
+}
+
+/**
+ * Translucent emerald Habitable Zone ("Goldilocks") annulus around luminous stars.
+ * Normalized outer radius 1.0 corresponds to `1.37 * sqrt(L)` AU; inner edge 0.693 = `0.95 * sqrt(L)` AU.
+ */
+export function createHabitableZoneMaterial(): MeshBasicNodeMaterial {
+  const mat = new MeshBasicNodeMaterial();
+  mat.transparent = true;
+  mat.depthWrite = false;
+  mat.blending = AdditiveBlending;
+  mat.side = DoubleSide;
+
+  const centered = mul(sub(uv(), float(0.5)), float(2.0));
+  const r = pow(add(mul(centered.x, centered.x), mul(centered.y, centered.y)), float(0.5));
+  const innerFade = smoothstep(float(0.66), float(0.71), r);
+  const outerFade = sub(float(1.0), smoothstep(float(0.96), float(1.0), r));
+  const band = mul(innerFade, outerFade);
+
+  const innerEdge = pow(
+    clamp(sub(float(1.0), mul(abs(sub(r, float(0.693))), float(26.0))), float(0.0), float(1.0)),
+    float(2.0),
+  );
+  const outerEdge = pow(
+    clamp(sub(float(1.0), mul(abs(sub(r, float(0.985))), float(26.0))), float(0.0), float(1.0)),
+    float(2.0),
+  );
+  const rims = add(innerEdge, outerEdge);
+
+  mat.colorNode = add(
+    mul(rgb('#1ee880'), mul(band, float(0.32))),
+    mul(rgb('#62ffaa'), mul(rims, float(0.55))),
+  );
+  mat.opacityNode = clamp(
+    add(mul(band, float(0.18)), mul(rims, float(0.38))),
+    float(0.0),
+    float(0.55),
+  );
+  return mat;
+}
+
+/**
+ * Procedural deep sapphire-indigo Milky Way nebula dome giving the Web cosmos depth
+ * matching the native `skybox.wgsl` backdrop.
+ */
+export function createNebulaBackdropMaterial(): MeshBasicNodeMaterial {
+  const mat = new MeshBasicNodeMaterial();
+  mat.side = BackSide;
+  mat.depthWrite = false;
+
+  const dir = positionLocal;
+  const band = pow(
+    clamp(
+      sub(float(1.0), abs(mul(add(dir.y, mul(dir.z, float(0.55))), float(0.005)))),
+      float(0.0),
+      float(1.0),
+    ),
+    float(3.2),
+  );
+  const dust = add(
+    float(0.5),
+    mul(add(sin(mul(dir.x, float(0.015))), cos(mul(add(dir.y, dir.z), float(0.018)))), float(0.25)),
+  );
+  const deepSpace = rgb('#040816');
+  const indigoBand = mul(rgb('#112255'), mul(band, add(float(0.55), mul(dust, float(0.5)))));
+  const warmCore = mul(rgb('#26181e'), mul(pow(band, float(2.2)), float(0.38)));
+  mat.colorNode = add(add(deepSpace, indigoBand), warmCore);
+  return mat;
 }
 
 /**

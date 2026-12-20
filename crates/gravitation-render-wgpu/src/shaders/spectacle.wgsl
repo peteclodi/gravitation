@@ -123,6 +123,25 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(out_c, alpha);
     }
 
+    // Mode 4: Habitable Zone ("Goldilocks") Annulus around luminous stars.
+    // Normalized outer radius 1.0 = 1.37 * sqrt(L) AU; inner edge 0.693 = 0.95 * sqrt(L) AU.
+    if (in.mode >= 3.5) {
+        let r = length(p);
+        if (r > 1.0 || r < 0.64) {
+            discard;
+        }
+        let inner_fade = smoothstep(0.66, 0.71, r);
+        let outer_fade = 1.0 - smoothstep(0.96, 1.0, r);
+        let band = inner_fade * outer_fade;
+        let inner_rim = pow(clamp(1.0 - abs(r - 0.693) * 26.0, 0.0, 1.0), 2.0);
+        let outer_rim = pow(clamp(1.0 - abs(r - 0.985) * 26.0, 0.0, 1.0), 2.0);
+        let rims = inner_rim + outer_rim;
+        let out_c = vec3<f32>(0.12, 0.91, 0.50) * (band * 0.34)
+            + vec3<f32>(0.38, 1.0, 0.67) * (rims * 0.62);
+        let alpha = clamp(band * 0.18 + rims * 0.38, 0.0, 0.55);
+        return vec4<f32>(out_c * boost, alpha);
+    }
+
     // Mode 3: Multi-Stage Collision Fireball & Shockwave (p0 = progress [0, 1], p1 = is_roche [0/1])
     let progress = clamp(in.p0, 0.0, 1.0);
     let is_roche = in.p1;

@@ -12,6 +12,7 @@ import { BodyKind, FlightMode } from '@gravitation/engine';
 import { BodyInspectorComponent } from './components/body-inspector.component';
 import { CelestialDockComponent } from './components/celestial-dock.component';
 import { ConservationHudComponent } from './components/conservation-hud.component';
+import { FloatingLabelsComponent } from './components/floating-labels.component';
 import { ObjectRosterComponent } from './components/object-roster.component';
 import { RelativityLabComponent } from './components/relativity-lab.component';
 import { SpaceshipHudComponent } from './components/spaceship-hud.component';
@@ -40,6 +41,7 @@ const SHORTCUT_KINDS: Readonly<Record<string, BodyKind>> = {
     BodyInspectorComponent,
     RelativityLabComponent,
     ConservationHudComponent,
+    FloatingLabelsComponent,
   ],
   template: `
     <main class="shell">
@@ -65,6 +67,7 @@ const SHORTCUT_KINDS: Readonly<Record<string, BodyKind>> = {
 
       @if (!store.loading() && store.errorMessage() === null) {
         <app-top-bar />
+        <app-floating-labels />
         @if (store.telemetry()?.recentEvent; as ev) {
           <div class="hud-panel event-toast" role="status" aria-live="polite">
             <span class="event-title">{{ ev.title }}</span>
@@ -236,6 +239,12 @@ export class AppComponent implements OnDestroy {
         break;
       case 'l':
         this.store.toggleOverlay('showLensing');
+        break;
+      case 'h':
+        this.store.toggleOverlay('showHabitableZone');
+        break;
+      case 't':
+        this.store.toggleOverlay('showFloatingLabels');
         break;
       case 'f':
         this.store.followSelected();

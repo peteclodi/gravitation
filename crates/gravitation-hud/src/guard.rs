@@ -11,6 +11,10 @@ const WARMUP_SEC: f32 = 2.0;
 const SUSTAINED_LOW_SEC: f32 = 3.0;
 const COOLDOWN_SEC: f32 = 3.5;
 
+fn default_true() -> bool {
+    true
+}
+
 /// User & auto-tuned native settings persisted as JSON to OS app-data storage.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::struct_excessive_bools)]
@@ -22,6 +26,10 @@ pub struct PersistedNativeSettings {
     pub max_particles: usize,
     pub show_spacetime_grid: bool,
     pub show_orbit_trails: bool,
+    #[serde(default = "default_true")]
+    pub show_habitable_zone: bool,
+    #[serde(default = "default_true")]
+    pub show_floating_labels: bool,
     pub invert_controls: bool,
     pub audio_muted: bool,
     pub auto_downgraded: bool,
@@ -49,6 +57,8 @@ impl PersistedNativeSettings {
             max_particles: quality.max_particles,
             show_spacetime_grid: quality.show_spacetime_grid,
             show_orbit_trails: quality.show_orbit_trails,
+            show_habitable_zone: quality.show_habitable_zone,
+            show_floating_labels: quality.show_floating_labels,
             invert_controls,
             audio_muted,
             auto_downgraded,
@@ -71,6 +81,8 @@ impl PersistedNativeSettings {
         quality.max_particles = self.max_particles.clamp(2_000, 250_000);
         quality.show_spacetime_grid = self.show_spacetime_grid;
         quality.show_orbit_trails = self.show_orbit_trails;
+        quality.show_habitable_zone = self.show_habitable_zone;
+        quality.show_floating_labels = self.show_floating_labels;
     }
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
