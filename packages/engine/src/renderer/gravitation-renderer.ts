@@ -57,6 +57,7 @@ import {
   createFloatUniform,
   createHabitableZoneMaterial,
   createLensHaloMaterial,
+  createMagnetarBeamMaterial,
   createNebulaBackdropMaterial,
   createPulsarBeamMaterial,
   createSpacetimeFabricMaterial,
@@ -485,6 +486,7 @@ export class GravitationRenderer implements RendererPort {
       kind === BodyKind.WhiteDwarf ||
       kind === BodyKind.NeutronStar ||
       kind === BodyKind.Pulsar ||
+      kind === BodyKind.Magnetar ||
       kind === BodyKind.BlackHole;
 
     let lensHalo: Mesh | null = null;
@@ -500,9 +502,12 @@ export class GravitationRenderer implements RendererPort {
     }
 
     let pulsarRig: Group | null = null;
-    if (kind === BodyKind.Pulsar) {
+    if (kind === BodyKind.Pulsar || kind === BodyKind.Magnetar) {
       pulsarRig = new Group();
-      const beamMat = createPulsarBeamMaterial(this.timeUniform);
+      const beamMat =
+        kind === BodyKind.Magnetar
+          ? createMagnetarBeamMaterial(this.timeUniform)
+          : createPulsarBeamMaterial(this.timeUniform);
       const beamNorth = new Mesh(this.sharedBeamGeo, beamMat);
       const beamSouth = new Mesh(this.sharedBeamGeo, beamMat);
       beamSouth.rotation.x = Math.PI;
@@ -726,6 +731,10 @@ export class GravitationRenderer implements RendererPort {
           this.gpuParticles !== null
         ) {
           this.gpuParticles.spawnEjectaBurst(ev.position, ev.velocity, ev.value1);
+        }
+      } else if (ev.kind === SimEventKind.StellarEvolution) {
+        if (ev.velocity.z > 0.5) {
+          this.spectacles?.triggerMergerFlash(ev.position, 0.14, displayScale * 2.0);
         }
       } else {
         this.spectacles?.triggerRochePulse(ev.position, ev.value2, displayScale);

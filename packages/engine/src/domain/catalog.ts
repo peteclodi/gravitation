@@ -161,6 +161,19 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     shortcutKey: '',
     exhibitRadiusAu: 0.015,
   },
+  {
+    kind: BodyKind.Magnetar,
+    tab: CatalogTab.CompactAndRelativistic,
+    name: 'Magnetar',
+    shortName: 'Magnetar',
+    massLabel: '1.8 M☉',
+    radiusLabel: '12 km',
+    factCard:
+      'Ultra-magnetized neutron star with 10¹⁵ G twisted dipole fields and starquake flares.',
+    accentHex: '#d946ef',
+    shortcutKey: '',
+    exhibitRadiusAu: 0.036,
+  },
 ];
 
 const CATALOG_BY_KIND = new Map<BodyKind, CatalogEntry>(

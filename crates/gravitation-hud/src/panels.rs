@@ -62,6 +62,7 @@ pub enum HudAction {
     RemoveBody(u64),
     StartPlacement(BodyKind),
     SetPlacementMode(SpawnPlacementMode),
+    SetRapidFirePlacement(bool),
     SetRelativityMode(RelativityMode),
     SetSpeedOfLightScale(f64),
     SetCollisionsEnabled(bool),
@@ -94,6 +95,7 @@ pub struct HudState {
     pub days_per_second: f64,
     pub flight_mode: FlightMode,
     pub placement_mode: SpawnPlacementMode,
+    pub rapid_fire_placement: bool,
     pub pending_place_kind: Option<BodyKind>,
     pub selected_body_id: Option<u64>,
     pub followed_body_id: Option<u64>,
@@ -119,6 +121,7 @@ impl Default for HudState {
             days_per_second: 12.0,
             flight_mode: FlightMode::Orbit,
             placement_mode: SpawnPlacementMode::AutoOrbit,
+            rapid_fire_placement: false,
             pending_place_kind: None,
             selected_body_id: None,
             followed_body_id: None,
@@ -606,6 +609,13 @@ pub fn draw_celestial_dock(ui: &mut egui::Ui, state: &mut HudState, actions: &mu
             {
                 state.placement_mode = SpawnPlacementMode::Slingshot;
                 actions.push(HudAction::SetPlacementMode(SpawnPlacementMode::Slingshot));
+            }
+            if ui
+                .selectable_label(state.rapid_fire_placement, "Rapid-Fire")
+                .clicked()
+            {
+                state.rapid_fire_placement = !state.rapid_fire_placement;
+                actions.push(HudAction::SetRapidFirePlacement(state.rapid_fire_placement));
             }
         });
 

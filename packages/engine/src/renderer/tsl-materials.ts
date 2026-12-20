@@ -346,6 +346,26 @@ export function createBodyMaterial(
       return mat;
     }
 
+    case BodyKind.Magnetar: {
+      const mat = new MeshBasicNodeMaterial();
+      const poles = pow(abs(p.z), float(3.2));
+      const flare = pow(
+        add(float(0.5), mul(sin(mul(timeUniform, float(5.0))), float(0.5))),
+        float(6.0),
+      );
+      const bands = abs(sin(add(mul(p.x, float(9.0)), mul(p.z, float(6.0)))));
+      const base = mix(
+        rgb('#d946ef'),
+        rgb('#f5d0fe'),
+        clamp(add(poles, mul(bands, float(0.35))), float(0.0), float(1.0)),
+      );
+      mat.colorNode = add(
+        mul(base, add(float(1.1), mul(flare, float(1.4)))),
+        mul(rgb('#c026d3'), mul(fresnel, float(2.8))),
+      );
+      return mat;
+    }
+
     case BodyKind.BlackHole: {
       const mat = new MeshBasicNodeMaterial();
       // Pitch-black event horizon with Doppler-brightened asymmetric 1.5 r_s photon ring.
@@ -403,6 +423,34 @@ export function createPulsarBeamMaterial(timeUniform: FloatUniformNode): MeshBas
   );
   mat.colorNode = mul(rgb('#66f2ff'), mul(fadeAlong, shimmer));
   mat.opacityNode = mul(fadeAlong, float(0.55));
+  return mat;
+}
+
+/**
+ * Additive violet-magenta dipole flare cones pulsing on Magnetars.
+ */
+export function createMagnetarBeamMaterial(timeUniform: FloatUniformNode): MeshBasicNodeMaterial {
+  const mat = new MeshBasicNodeMaterial();
+  mat.transparent = true;
+  mat.depthWrite = false;
+  mat.blending = AdditiveBlending;
+  mat.side = DoubleSide;
+
+  const coord = uv();
+  const fadeAlong = pow(sub(float(1.0), coord.y), float(1.5));
+  const quake = add(
+    float(0.65),
+    mul(
+      pow(add(float(0.5), mul(sin(mul(timeUniform, float(5.5))), float(0.5))), float(4.0)),
+      float(0.85),
+    ),
+  );
+  const pulse = add(
+    float(0.78),
+    mul(sin(sub(mul(coord.y, float(20.0)), mul(timeUniform, float(16.0)))), float(0.22)),
+  );
+  mat.colorNode = mul(rgb('#e879f9'), mul(fadeAlong, mul(quake, pulse)));
+  mat.opacityNode = clamp(mul(fadeAlong, mul(quake, float(0.62))), float(0.0), float(0.92));
   return mat;
 }
 

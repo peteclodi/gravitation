@@ -1,8 +1,8 @@
 use crate::body::{Body, BodyKind};
 use crate::config::PhysicsConfig;
 use crate::units::{
-    schwarzschild_radius_au, AU_METERS, CMB_TEMP_K, SOLAR_LUMINOSITY_W, SOLAR_MASS_KG,
-    STEFAN_BOLTZMANN_SI,
+    km_to_au, schwarzschild_radius_au, AU_METERS, CMB_TEMP_K, SOLAR_LUMINOSITY_W, SOLAR_MASS_KG,
+    SOLAR_RADIUS_AU, STEFAN_BOLTZMANN_SI,
 };
 use crate::vec3::Vec3;
 
@@ -24,6 +24,81 @@ pub enum SimEvent {
         mass: f64,
         roche_radius_au: f64,
     },
+    StellarEvolution {
+        body_id: u64,
+        from_kind: BodyKind,
+        to_kind: BodyKind,
+        position: Vec3,
+        mass_solar: f64,
+        is_supernova: bool,
+    },
+}
+
+/// Evaluate astrophysical evolution thresholds after a merger (Planet -> Red Dwarf -> Sun ->
+/// Blue Giant -> Supernova -> Magnetar / Black Hole at Chandrasekhar & TOV mass limits).
+fn maybe_evolve_body(body: &mut Body, c: f64) -> Option<(BodyKind, BodyKind, bool)> {
+    let from = body.kind;
+    let m = body.mass;
+
+    let (to_kind, is_supernova) = match from {
+        BodyKind::Earth
+        | BodyKind::Jupiter
+        | BodyKind::Saturn
+        | BodyKind::Moon
+        | BodyKind::Mercury
+        | BodyKind::Custom
+            if m >= 0.08 =>
+        {
+            (BodyKind::RedDwarf, false)
+        }
+        BodyKind::RedDwarf if m >= 0.6 => (BodyKind::Sun, false),
+        BodyKind::Sun if m >= 4.5 => (BodyKind::BlueGiant, false),
+        BodyKind::WhiteDwarf if m >= 2.5 => (BodyKind::BlackHole, true),
+        BodyKind::WhiteDwarf if m >= 1.44 => (BodyKind::Magnetar, true),
+        BodyKind::NeutronStar | BodyKind::Pulsar | BodyKind::Magnetar if m >= 2.5 => {
+            (BodyKind::BlackHole, true)
+        }
+        BodyKind::BlueGiant if m >= 20.0 => (BodyKind::BlackHole, true),
+        _ => return None,
+    };
+
+    body.kind = to_kind;
+    body.name = to_kind.default_name().to_string();
+    match to_kind {
+        BodyKind::RedDwarf => {
+            body.luminosity_solar = 0.008;
+            body.effective_temp_k = 3_100.0;
+            body.radius = (0.27 * SOLAR_RADIUS_AU).max(body.radius);
+            body.is_fluid = true;
+        }
+        BodyKind::Sun => {
+            body.luminosity_solar = m.powf(3.5).clamp(0.2, 40.0);
+            body.effective_temp_k = 5_778.0;
+            body.is_fluid = true;
+        }
+        BodyKind::BlueGiant => {
+            body.luminosity_solar = (m.powf(3.0) * 10.0).min(50_000.0);
+            body.effective_temp_k = 24_000.0;
+            body.is_fluid = true;
+        }
+        BodyKind::Magnetar => {
+            body.radius = km_to_au(12.0);
+            body.luminosity_solar = 0.004;
+            body.effective_temp_k = 1_200_000.0;
+            body.spin_period_days = 0.000_07;
+            body.magnetic_tilt_rad = 0.55;
+            body.is_fluid = false;
+        }
+        BodyKind::BlackHole => {
+            body.radius = schwarzschild_radius_au(m, c);
+            body.luminosity_solar = 0.0;
+            body.effective_temp_k = 0.0;
+            body.spin_period_days = 0.0;
+            body.is_fluid = false;
+        }
+        _ => {}
+    }
+    Some((from, to_kind, is_supernova))
 }
 
 /// Compute the tidal disruption (Roche) limit distance in AU between a massive primary
@@ -116,6 +191,19 @@ pub fn resolve_interactions(
                             impact_energy,
                             ejecta_mass: m2 * 0.01,
                         });
+
+                        if let Some((from_kind, to_kind, is_supernova)) =
+                            maybe_evolve_body(merged, c)
+                        {
+                            events.push(SimEvent::StellarEvolution {
+                                body_id: merged.id,
+                                from_kind,
+                                to_kind,
+                                position: merged.position,
+                                mass_solar: merged.mass,
+                                is_supernova,
+                            });
+                        }
 
                         bodies.remove(absorbed_idx);
                         mutated = true;

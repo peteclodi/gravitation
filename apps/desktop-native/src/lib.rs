@@ -257,4 +257,36 @@ mod tests {
         out3.textures_delta.clear();
         assert!((session.runtime.time_days() - time_before_drag).abs() < 1e-12);
     }
+
+    #[test]
+    fn rapid_fire_mode_keeps_sim_live_and_armed() {
+        let mut session = test_session(NativeQualityTier::High);
+        session.apply_hud_action(HudAction::LoadScenario(ScenarioKind::BlankCosmos));
+        session
+            .runtime
+            .add_preset_body(BodyKind::Sun, Vec3::ZERO, Vec3::ZERO);
+        session.hud.state.pending_place_kind = Some(BodyKind::RedDwarf);
+        session.hud.state.rapid_fire_placement = true;
+
+        let t0 = session.runtime.time_days();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            ..Default::default()
+        };
+        let (mut out, _) = session.step_frame(0.05, 1280, 720, raw);
+        out.textures_delta.clear();
+        assert!(session.runtime.time_days() > t0);
+
+        let before = session.runtime.body_count();
+        session.cursor_px = (860.0, 360.0);
+        session.on_mouse_button(true, false, true, 1280.0, 720.0);
+        assert_eq!(session.runtime.body_count(), before + 1);
+        assert_eq!(
+            session.hud.state.pending_place_kind,
+            Some(BodyKind::RedDwarf)
+        );
+    }
 }

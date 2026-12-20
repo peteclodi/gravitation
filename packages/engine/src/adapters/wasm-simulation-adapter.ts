@@ -239,7 +239,12 @@ export class WasmSimulationAdapter implements SimulationPort {
     const events: SimEventData[] = [];
     for (let i = 0; i + EVENT_BUFFER_STRIDE <= len; i += EVENT_BUFFER_STRIDE) {
       const kindCode = view[i] ?? 0;
-      const kind = kindCode === 2 ? SimEventKind.RocheDisruption : SimEventKind.Merger;
+      const kind =
+        kindCode === 2
+          ? SimEventKind.RocheDisruption
+          : kindCode === 3
+            ? SimEventKind.StellarEvolution
+            : SimEventKind.Merger;
       events.push({
         kind,
         id1: view[i + 1] ?? 0,

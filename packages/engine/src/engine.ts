@@ -129,6 +129,7 @@ export class GravitationEngine {
   private placementMode: PlacementMode = PlacementMode.AutoOrbit;
   private retrogradePlacement = false;
   private balanceRecoil = true;
+  private rapidFirePlacement = false;
   private selectedBodyId: number | null = null;
   private pendingPlaceKind: BodyKind | null = null;
   private activePreview: OrbitPreviewData | null = null;
@@ -183,7 +184,7 @@ export class GravitationEngine {
 
     this.camera = new CameraController(container, {
       onPrimaryHover: (x, y) => this.handlePrimaryHover(x, y),
-      onPrimaryDown: (x, y) => this.handlePrimaryDown(x, y),
+      onPrimaryDown: (x, y, shift) => this.handlePrimaryDown(x, y, shift),
       onPrimaryMove: (x, y) => this.handlePrimaryMove(x, y),
       onPrimaryUp: (x, y) => this.handlePrimaryUp(x, y),
       onPrimaryCancel: () => this.handlePrimaryCancel(),
@@ -395,11 +396,26 @@ export class GravitationEngine {
     this.updateAutoOrbitPreview(clientX, clientY, false);
   }
 
-  private handlePrimaryDown(clientX: number, clientY: number): void {
+  private handlePrimaryDown(clientX: number, clientY: number, shiftKey = false): void {
     const camState = this.camera.getState();
     if (this.pendingPlaceKind !== null) {
       const worldPos = this.renderer.screenToOrbitalPlane(clientX, clientY, camState.focusOriginAu);
       if (worldPos === null) {
+        return;
+      }
+
+      if (this.rapidFirePlacement || shiftKey) {
+        this.selectedBodyId = this.sim.addBodyAutoOrbit(
+          this.pendingPlaceKind,
+          worldPos,
+          this.retrogradePlacement,
+          this.balanceRecoil,
+        );
+        if (this.pendingPlaceKind === BodyKind.Saturn) {
+          this.seedGpuSaturnForId(this.selectedBodyId);
+        }
+        this.audio.playPlacementChime(true);
+        this.emitTelemetry(true);
         return;
       }
 
@@ -748,7 +764,10 @@ export class GravitationEngine {
       this.applyPerformanceSettings(guardStep.settings, true);
     }
 
-    const simSuspended = this.paused || this.dragActive || this.pendingPlaceKind !== null;
+    const simSuspended =
+      this.paused ||
+      this.dragActive ||
+      (this.pendingPlaceKind !== null && !this.rapidFirePlacement);
     const dtDays = simSuspended ? 0 : dtSec * this.daysPerSecond;
     let events: SimEventData[] = [];
     if (!simSuspended) {
@@ -765,6 +784,24 @@ export class GravitationEngine {
             kind: ev.kind,
             title: 'Cosmic Merger',
             detail: 'Inelastic collision conserved linear momentum & emitted GW ringdown.',
+            timestampMs: nowMs,
+          };
+          this.nextEventBannerId += 1;
+        } else if (ev.kind === SimEventKind.StellarEvolution) {
+          const toKind = Math.round(ev.velocity.x) as BodyKind;
+          const massSolar = ev.velocity.y;
+          const isSupernova = ev.velocity.z > 0.5;
+          const entry = getCatalogEntry(toKind);
+          if (isSupernova) {
+            this.audio.playMergerCue(Math.min(1, massSolar * 0.01));
+          } else {
+            this.audio.playPlacementChime(true);
+          }
+          this.recentEvent = {
+            id: this.nextEventBannerId,
+            kind: ev.kind,
+            title: isSupernova ? 'Supernova Core Collapse!' : 'Stellar Ignition!',
+            detail: `Evolved into ${entry.name} (${massSolar.toFixed(1)} M☉).`,
             timestampMs: nowMs,
           };
           this.nextEventBannerId += 1;
@@ -998,6 +1035,7 @@ export class GravitationEngine {
       performanceAutoAdjusted: this.performanceAutoAdjusted,
       performanceGuardReason: this.performanceGuardReason,
       invertControls: this.invertControls,
+      rapidFirePlacement: this.rapidFirePlacement,
       projectedLabels:
         this.overlays.showFloatingLabels && this.flightMode !== FlightMode.Spaceship
           ? this.renderer.projectBodyLabels(this.sim.getBodyBufferView(), this.sim.getBodyIdsView())
@@ -1096,6 +1134,11 @@ export class GravitationEngine {
 
   public setBalanceRecoil(balance: boolean): void {
     this.balanceRecoil = balance;
+    this.emitTelemetry(true);
+  }
+
+  public setRapidFirePlacement(enabled: boolean): void {
+    this.rapidFirePlacement = enabled;
     this.emitTelemetry(true);
   }
 

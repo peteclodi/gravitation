@@ -22,6 +22,7 @@ pub enum BodyKind {
     Saturn,
     AtomicClockProbe,
     Custom,
+    Magnetar,
 }
 
 impl BodyKind {
@@ -41,6 +42,7 @@ impl BodyKind {
             Self::Saturn => "Saturn",
             Self::AtomicClockProbe => "Atomic Clock Probe",
             Self::Custom => "Custom Body",
+            Self::Magnetar => "Magnetar",
         }
     }
 
@@ -51,7 +53,7 @@ impl BodyKind {
     pub const fn is_compact(self) -> bool {
         matches!(
             self,
-            Self::WhiteDwarf | Self::NeutronStar | Self::Pulsar | Self::BlackHole
+            Self::WhiteDwarf | Self::NeutronStar | Self::Pulsar | Self::BlackHole | Self::Magnetar
         )
     }
 }
@@ -224,6 +226,15 @@ impl Body {
                 body.albedo = 0.5;
                 body.greenhouse_factor = 1.0;
                 body.spin_period_days = 0.0;
+                body.is_fluid = false;
+            }
+            BodyKind::Magnetar => {
+                body.mass = 1.8;
+                body.radius = km_to_au(12.0);
+                body.luminosity_solar = 0.004;
+                body.effective_temp_k = 1_200_000.0;
+                body.spin_period_days = 0.000_07;
+                body.magnetic_tilt_rad = 0.55;
                 body.is_fluid = false;
             }
         }

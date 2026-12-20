@@ -406,6 +406,13 @@ export class GravitationStore {
     }
   }
 
+  public toggleRapidFire(): void {
+    const t = this.telemetry();
+    if (t !== null) {
+      this.engine?.setRapidFirePlacement(!t.rapidFirePlacement);
+    }
+  }
+
   public followSelected(): void {
     const t = this.telemetry();
     if (t === null || t.selectedBodyId === null) {

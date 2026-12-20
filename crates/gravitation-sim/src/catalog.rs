@@ -45,7 +45,7 @@ pub struct ScenarioDescriptor {
     pub default_c_scale: f64,
 }
 
-const CATALOG_ENTRIES: [BodyCatalogEntry; 14] = [
+const CATALOG_ENTRIES: [BodyCatalogEntry; 15] = [
     BodyCatalogEntry {
         kind: BodyKind::BlueGiant,
         name: "Blue Giant",
@@ -257,6 +257,23 @@ const CATALOG_ENTRIES: [BodyCatalogEntry; 14] = [
         dock_primary: false,
     },
     BodyCatalogEntry {
+        kind: BodyKind::Magnetar,
+        name: "Magnetar",
+        short_name: "Magnetar",
+        category: BodyCategory::CompactRemnant,
+        mass_label: "1.8 M☉",
+        radius_label: "12 km",
+        fact_card:
+            "Ultra-magnetized neutron star with 10¹⁵ G twisted dipole fields and starquake flares.",
+        accent_rgb: [0.851, 0.275, 0.937],
+        texture_key: None,
+        has_clouds: false,
+        has_rings: false,
+        emissive_strength: 3.4,
+        exhibit_radius_au: 0.036,
+        dock_primary: false,
+    },
+    BodyCatalogEntry {
         kind: BodyKind::Custom,
         name: "Custom Body",
         short_name: "Custom",
@@ -350,7 +367,7 @@ pub fn catalog_entry(kind: BodyKind) -> &'static BodyCatalogEntry {
 
 /// All spawnable catalog entries (excludes `Custom`).
 pub fn dock_catalog() -> &'static [BodyCatalogEntry] {
-    &CATALOG_ENTRIES[..13]
+    &CATALOG_ENTRIES[..14]
 }
 
 /// All 7 built-in scenario descriptors.

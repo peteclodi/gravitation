@@ -16,6 +16,7 @@ export enum BodyKind {
   Saturn = 11,
   AtomicClockProbe = 12,
   Custom = 13,
+  Magnetar = 14,
 }
 
 /**
@@ -66,6 +67,7 @@ export enum OrbitClassification {
 export enum SimEventKind {
   Merger = 1,
   RocheDisruption = 2,
+  StellarEvolution = 3,
 }
 
 /**

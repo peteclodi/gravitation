@@ -249,5 +249,6 @@ export interface EngineTelemetry {
   readonly performanceAutoAdjusted: boolean;
   readonly performanceGuardReason: string | null;
   readonly invertControls: boolean;
+  readonly rapidFirePlacement: boolean;
   readonly projectedLabels: readonly ProjectedBodyLabel[];
 }

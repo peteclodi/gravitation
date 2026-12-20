@@ -201,7 +201,8 @@ impl AppSession {
 
         let sim_suspended = self.hud.state.paused
             || self.dragging_body_id.is_some()
-            || self.hud.state.pending_place_kind.is_some();
+            || (self.hud.state.pending_place_kind.is_some()
+                && !self.hud.state.rapid_fire_placement);
         let dt_days = if sim_suspended {
             0.0
         } else {
@@ -224,6 +225,25 @@ impl AppSession {
                     self.hud
                         .state
                         .push_toast("Roche Tidal Disruption — Debris Ring Formed!", 3.5);
+                }
+                SimEvent::StellarEvolution {
+                    to_kind,
+                    mass_solar,
+                    is_supernova,
+                    ..
+                } => {
+                    let msg = if is_supernova {
+                        format!(
+                            "Supernova! Collapsed into {} ({mass_solar:.1} M☉)",
+                            to_kind.default_name()
+                        )
+                    } else {
+                        format!(
+                            "Stellar Ignition! Evolved into {} ({mass_solar:.1} M☉)",
+                            to_kind.default_name()
+                        )
+                    };
+                    self.hud.state.push_toast(msg, 4.0);
                 }
             }
             self.pending_visual_events.push(ev);
@@ -462,6 +482,9 @@ impl AppSession {
                 self.slingshot_anchor_au = None;
                 self.preview_line = None;
             }
+            HudAction::SetRapidFirePlacement(enabled) => {
+                self.hud.state.rapid_fire_placement = enabled;
+            }
             HudAction::SetRelativityMode(mode) => {
                 self.runtime.set_relativity_mode(mode);
             }
@@ -579,7 +602,12 @@ impl AppSession {
                     ndc_y,
                     self.orbit_camera.focus_origin_au.z,
                 ) {
-                    if self.hud.state.placement_mode == SpawnPlacementMode::AutoOrbit {
+                    if self.hud.state.rapid_fire_placement || self.held_keys.boost {
+                        let new_id = self
+                            .runtime
+                            .add_body_auto_orbit(place_kind, world_pos, false, true);
+                        self.hud.state.selected_body_id = Some(new_id);
+                    } else if self.hud.state.placement_mode == SpawnPlacementMode::AutoOrbit {
                         // Defer adding the body (and its gravity/recoil) until pointer release.
                         self.auto_orbit_anchor_au = Some(world_pos);
                         self.update_auto_orbit_preview(place_kind, world_pos);

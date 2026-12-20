@@ -99,8 +99,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let c_cobalt = vec3<f32>(0.05, 0.42, 1.0);
         let c_cyan = vec3<f32>(0.16, 0.86, 1.0);
         let c_white = vec3<f32>(0.92, 1.0, 1.0);
-        let jet_c = mix(c_cobalt, c_cyan, smoothstep(0.0, 0.5, radial_sheath)) * radial_sheath
-            + c_white * radial_core * 1.35;
+        let jet_c = (mix(c_cobalt, c_cyan, smoothstep(0.0, 0.5, radial_sheath)) * radial_sheath
+            + c_white * radial_core * 1.35) * in.color_boost.rgb;
 
         let alpha = clamp((radial_core + radial_sheath) * base_fade * tip_fade * pulse * boost, 0.0, 0.96);
         return vec4<f32>(jet_c * base_fade * tip_fade * pulse * boost * 2.1, alpha);

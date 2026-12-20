@@ -13,7 +13,11 @@ import { GravitationStore } from '../state/gravitation.store';
           <div class="hud-panel placement-banner" role="status" aria-live="polite">
             <span class="dot" [style.background]="armed.accentHex"></span>
             <strong>Placing {{ armed.name }}</strong>
-            <span class="suspended-pill mono">Simulation suspended until placed</span>
+            @if (store.telemetry()?.rapidFirePlacement) {
+              <span class="preview-pill mono">Rapid-Fire Live — tap to stream!</span>
+            } @else {
+              <span class="suspended-pill mono">Simulation suspended until placed</span>
+            }
             <span class="fact">{{ armed.factCard }}</span>
             @if (store.previewPill(); as pill) {
               <span
@@ -55,6 +59,16 @@ import { GravitationStore } from '../state/gravitation.store';
               (click)="store.setActiveTab(tabEnum.CompactAndRelativistic)"
             >
               Compact &amp; Relativistic
+            </button>
+            <button
+              type="button"
+              class="hud-btn tab-btn"
+              [class.active]="store.telemetry()?.rapidFirePlacement"
+              [attr.aria-pressed]="store.telemetry()?.rapidFirePlacement"
+              title="Keep body armed and simulation live while clicking (or hold Shift)"
+              (click)="store.toggleRapidFire()"
+            >
+              ⚡ Rapid-Fire
             </button>
           </div>
 

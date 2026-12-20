@@ -244,6 +244,17 @@ impl CosmicAudioEngine {
             match event {
                 SimEvent::Merger { impact_energy, .. } => synth.trigger_merger(*impact_energy),
                 SimEvent::RocheDisruption { .. } => synth.trigger_roche(),
+                SimEvent::StellarEvolution {
+                    is_supernova,
+                    mass_solar,
+                    ..
+                } => {
+                    if *is_supernova {
+                        synth.trigger_merger((*mass_solar * 0.01).clamp(0.05, 1.0));
+                    } else {
+                        synth.trigger_roche();
+                    }
+                }
             }
         }
     }

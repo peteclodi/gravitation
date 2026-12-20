@@ -156,6 +156,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let pole = pow(abs(dot(normalize(in.local_pos), pole_axis)), 18.0);
             out_star += vec3<f32>(1.2, 2.2, 3.2) * pole * 2.5;
         }
+        // Magnetar ultra-magnetized dipole glow & starquake flare pulses.
+        if (kind_code == 14) {
+            let pole_axis = normalize(vec3<f32>(sin(body.extra.z), 0.0, cos(body.extra.z)));
+            let pole = pow(abs(dot(normalize(in.local_pos), pole_axis)), 10.0);
+            let quake = pow(0.5 + 0.5 * sin(time * 5.0), 6.0);
+            out_star += vec3<f32>(2.8, 0.9, 3.6) * (pole * 2.2 + quake * 1.4);
+        }
 
         if (body.extra.y > 0.5) {
             out_star += vec3<f32>(0.3, 0.9, 1.0) * pow(1.0 - ndotv, 3.0) * 0.7;

@@ -299,13 +299,14 @@ mod tests {
             BodyKind::Saturn,
             BodyKind::AtomicClockProbe,
             BodyKind::Custom,
+            BodyKind::Magnetar,
         ];
         for kind in kinds {
             let entry = catalog_entry(kind);
             assert_eq!(entry.kind, kind);
             assert_ne!(entry.name, "");
         }
-        assert_eq!(dock_catalog().len(), 13);
+        assert_eq!(dock_catalog().len(), 14);
 
         let scenarios = [
             ScenarioKind::BlankCosmos,
@@ -384,5 +385,52 @@ mod tests {
                 b.position.x.is_finite() && b.position.y.is_finite() && b.position.z.is_finite()
             );
         }
+    }
+
+    #[test]
+    fn emergent_stellar_evolution_and_magnetar_preset() {
+        use gravitation_core::units::{km_to_au, schwarzschild_radius_au, C_AU_PER_DAY};
+        use gravitation_core::{Body, SimEvent};
+
+        let mag = Body::from_preset(1, BodyKind::Magnetar, Vec3::ZERO, Vec3::ZERO);
+        assert!(mag.is_compact());
+        assert!((mag.mass - 1.8).abs() < 1e-12);
+        assert!((mag.radius - km_to_au(12.0)).abs() < 1e-12);
+
+        // Two 12 M_sun Blue Giants merging cross 20 M_sun -> Black Hole with Supernova.
+        let mut rt_bh = SimRuntime::new(ScenarioKind::BlankCosmos);
+        rt_bh.add_preset_body(BodyKind::BlueGiant, Vec3::ZERO, Vec3::ZERO);
+        rt_bh.add_preset_body(BodyKind::BlueGiant, Vec3::new(0.01, 0.0, 0.0), Vec3::ZERO);
+        rt_bh.step(0.01);
+        assert_eq!(rt_bh.body_count(), 1);
+        let bh = &rt_bh.bodies()[0];
+        assert_eq!(bh.kind, BodyKind::BlackHole);
+        assert!((bh.radius - schwarzschild_radius_au(24.0, C_AU_PER_DAY)).abs() < 1e-12);
+        let evs_bh = rt_bh.drain_recent_events();
+        assert!(evs_bh.iter().any(|e| matches!(
+            e,
+            SimEvent::StellarEvolution {
+                to_kind: BodyKind::BlackHole,
+                is_supernova: true,
+                ..
+            }
+        )));
+
+        // Two 0.8 M_sun White Dwarfs merging cross Chandrasekhar (1.44 M_sun) -> Magnetar.
+        let mut rt_mag = SimRuntime::new(ScenarioKind::BlankCosmos);
+        rt_mag.add_preset_body(BodyKind::WhiteDwarf, Vec3::ZERO, Vec3::ZERO);
+        rt_mag.add_preset_body(BodyKind::WhiteDwarf, Vec3::new(1e-5, 0.0, 0.0), Vec3::ZERO);
+        rt_mag.step(0.01);
+        assert_eq!(rt_mag.body_count(), 1);
+        assert_eq!(rt_mag.bodies()[0].kind, BodyKind::Magnetar);
+        let evs_mag = rt_mag.drain_recent_events();
+        assert!(evs_mag.iter().any(|e| matches!(
+            e,
+            SimEvent::StellarEvolution {
+                to_kind: BodyKind::Magnetar,
+                is_supernova: true,
+                ..
+            }
+        )));
     }
 }

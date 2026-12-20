@@ -1094,6 +1094,23 @@ impl GravitationRenderer {
                     world_pos: position,
                 };
             }
+            SimEvent::StellarEvolution {
+                position,
+                is_supernova,
+                ..
+            } => {
+                if is_supernova {
+                    self.spectacle_slots[idx] = SpectacleSlot {
+                        active: true,
+                        is_roche: false,
+                        age_sec: 0.0,
+                        duration_sec: 2.4,
+                        base_radius_au: (display_scale * 0.4).max(1e-4),
+                        max_radius_au: (display_scale * 5.5).max(5e-3),
+                        world_pos: position,
+                    };
+                }
+            }
         }
     }
 
@@ -1510,6 +1527,44 @@ impl GravitationRenderer {
                     axis_v_p1: [0.0, r_outer, 0.0, 0.0],
                     color_boost: [1.0, 1.0, 1.0, 1.0],
                 });
+            }
+            if b.kind == BodyKind::Magnetar
+                && self.spectacle_scratch.len() + 2 <= MAX_SPECTACLE_INSTANCES
+            {
+                let rel_d = b.position - origin;
+                let center = [rel_d.x as f32, rel_d.y as f32, rel_d.z as f32];
+                let display_r =
+                    compute_exhibit_radius_au(b.kind, b.radius, camera.reference_distance_au)
+                        as f32;
+                let view_dir = (GlVec3::from_array(center) - camera.eye_rel).normalize_or_zero();
+                let raw_side = bh_jet_dir.cross(view_dir);
+                let side = if raw_side.length_squared() > 1e-5 {
+                    raw_side.normalize()
+                } else {
+                    bh_u_dir
+                };
+                let jet_half_len = display_r * 6.5;
+                let jet_half_w = display_r * 0.65;
+                for sign in [1.0_f32, -1.0_f32] {
+                    let dir = bh_jet_dir * sign;
+                    let mid = GlVec3::from_array(center) + dir * jet_half_len;
+                    self.spectacle_scratch.push(SpectacleInstance {
+                        center_mode: [mid.x, mid.y, mid.z, 1.0],
+                        axis_u_p0: [
+                            side.x * jet_half_w,
+                            side.y * jet_half_w,
+                            side.z * jet_half_w,
+                            0.0,
+                        ],
+                        axis_v_p1: [
+                            dir.x * jet_half_len,
+                            dir.y * jet_half_len,
+                            dir.z * jet_half_len,
+                            0.0,
+                        ],
+                        color_boost: [0.95, 0.35, 1.0, 0.85],
+                    });
+                }
             }
             if b.kind != BodyKind::BlackHole {
                 continue;

@@ -304,6 +304,41 @@ impl SimRuntime {
                         );
                     }
                 }
+                SimEvent::StellarEvolution {
+                    body_id,
+                    from_kind,
+                    to_kind,
+                    position,
+                    mass_solar,
+                    is_supernova,
+                } => {
+                    self.events_f64.extend_from_slice(&[
+                        3.0,
+                        body_id as f64,
+                        f64::from(encode_body_kind(from_kind)),
+                        position.x,
+                        position.y,
+                        position.z,
+                        f64::from(encode_body_kind(to_kind)),
+                        mass_solar,
+                        if is_supernova { 1.0 } else { 0.0 },
+                        0.0,
+                        0.0,
+                    ]);
+                    if is_supernova {
+                        self.gw_ringdown_amp = 1.5;
+                        self.gw_ringdown_time = self.sim.time_days();
+                        let burst = (self.particles.max_particles() / 4).clamp(600, 2_400);
+                        self.particles.spawn_debris_burst(
+                            position,
+                            Vec3::ZERO,
+                            0.085,
+                            burst,
+                            1.0,
+                            self.event_seed,
+                        );
+                    }
+                }
             }
             self.recent_events.push(ev);
         }
