@@ -71,7 +71,7 @@ describe('CameraController (mouse & multi-touch gestures)', () => {
     for (let i = 0; i < 120; i += 1) {
       target.dispatch('wheel', { deltaY: 120, preventDefault: vi.fn() });
     }
-    expect(controller.getState().distanceAu).toBe(120);
+    expect(controller.getState().distanceAu).toBe(180);
 
     for (let i = 0; i < 200; i += 1) {
       target.dispatch('wheel', { deltaY: -120, preventDefault: vi.fn() });

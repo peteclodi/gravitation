@@ -9,9 +9,13 @@ const EARTH_CLOUDS_JPG: &[u8] = include_bytes!("../../../assets/textures/earth_c
 const MOON_JPG: &[u8] = include_bytes!("../../../assets/textures/moon.jpg");
 const JUPITER_JPG: &[u8] = include_bytes!("../../../assets/textures/jupiter.jpg");
 const SATURN_JPG: &[u8] = include_bytes!("../../../assets/textures/saturn.jpg");
+const VENUS_JPG: &[u8] = include_bytes!("../../../assets/textures/venus.jpg");
+const MARS_JPG: &[u8] = include_bytes!("../../../assets/textures/mars.jpg");
+const URANUS_JPG: &[u8] = include_bytes!("../../../assets/textures/uranus.jpg");
+const NEPTUNE_JPG: &[u8] = include_bytes!("../../../assets/textures/neptune.jpg");
 
 /// Number of layers in the planetary `texture_2d_array`.
-pub const ATLAS_LAYER_COUNT: u32 = 8;
+pub const ATLAS_LAYER_COUNT: u32 = 12;
 
 /// Layer index inside `PlanetTextureAtlas`.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -24,6 +28,10 @@ pub enum PlanetTextureId {
     Jupiter = 5,
     Saturn = 6,
     FallbackWhite = 7,
+    Venus = 8,
+    Mars = 9,
+    Uranus = 10,
+    Neptune = 11,
 }
 
 impl PlanetTextureId {
@@ -35,6 +43,10 @@ impl PlanetTextureId {
             Some("moon") => Self::Moon as i32,
             Some("jupiter") => Self::Jupiter as i32,
             Some("saturn") => Self::Saturn as i32,
+            Some("venus") => Self::Venus as i32,
+            Some("mars") => Self::Mars as i32,
+            Some("uranus") => Self::Uranus as i32,
+            Some("neptune") => Self::Neptune as i32,
             _ => -1,
         }
     }
@@ -110,7 +122,7 @@ pub fn decode_layer_rgba8(bytes: &[u8], target_w: u32, target_h: u32) -> Result<
     Ok(resized.into_raw())
 }
 
-/// Decode all 7 embedded NASA 2K textures (plus white fallback layer) at `(target_w, target_h)`.
+/// Decode all 11 embedded NASA 2K textures (plus white fallback layer) at `(target_w, target_h)`.
 pub fn decode_all_atlas_layers(target_w: u32, target_h: u32) -> Result<Vec<Vec<u8>>, String> {
     let sources: [&[u8]; 7] = [
         SUN_JPG,
@@ -126,6 +138,9 @@ pub fn decode_all_atlas_layers(target_w: u32, target_h: u32) -> Result<Vec<Vec<u
         layers.push(decode_layer_rgba8(bytes, target_w, target_h)?);
     }
     layers.push(vec![255_u8; (target_w * target_h * 4) as usize]);
+    for bytes in [VENUS_JPG, MARS_JPG, URANUS_JPG, NEPTUNE_JPG] {
+        layers.push(decode_layer_rgba8(bytes, target_w, target_h)?);
+    }
     Ok(layers)
 }
 

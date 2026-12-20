@@ -60,11 +60,17 @@ pub fn build_scenario(kind: ScenarioKind) -> Vec<Body> {
         ScenarioKind::OurSolarSystem => {
             let sun = Body::from_preset(1, BodyKind::Sun, Vec3::ZERO, Vec3::ZERO);
             let mercury = place_circular_child(&sun, 2, BodyKind::Mercury, 0.387_098_93, 0.4);
-            let earth = place_circular_child(&sun, 3, BodyKind::Earth, 1.0, 0.0);
-            let moon = place_circular_child(&earth, 4, BodyKind::Moon, km_to_au(384_400.0), 1.2);
-            let jupiter = place_circular_child(&sun, 5, BodyKind::Jupiter, 5.204, 2.2);
-            let saturn = place_circular_child(&sun, 6, BodyKind::Saturn, 9.582, 4.1);
-            vec![sun, mercury, earth, moon, jupiter, saturn]
+            let venus = place_circular_child(&sun, 3, BodyKind::Venus, 0.723_332, 1.7);
+            let earth = place_circular_child(&sun, 4, BodyKind::Earth, 1.0, 0.0);
+            let moon = place_circular_child(&earth, 5, BodyKind::Moon, km_to_au(384_400.0), 1.2);
+            let mars = place_circular_child(&sun, 6, BodyKind::Mars, 1.523_679, 3.1);
+            let jupiter = place_circular_child(&sun, 7, BodyKind::Jupiter, 5.204, 2.2);
+            let saturn = place_circular_child(&sun, 8, BodyKind::Saturn, 9.582, 4.1);
+            let uranus = place_circular_child(&sun, 9, BodyKind::Uranus, 19.191, 5.2);
+            let neptune = place_circular_child(&sun, 10, BodyKind::Neptune, 30.069, 0.9);
+            vec![
+                sun, mercury, venus, earth, moon, mars, jupiter, saturn, uranus, neptune,
+            ]
         }
 
         ScenarioKind::MassiveVsCompact => {

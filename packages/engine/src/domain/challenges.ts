@@ -83,10 +83,14 @@ function isStarKind(kind: BodyKind): boolean {
 function isPlanetKind(kind: BodyKind): boolean {
   return (
     kind === BodyKind.Mercury ||
+    kind === BodyKind.Venus ||
     kind === BodyKind.Earth ||
     kind === BodyKind.Moon ||
+    kind === BodyKind.Mars ||
     kind === BodyKind.Jupiter ||
-    kind === BodyKind.Saturn
+    kind === BodyKind.Saturn ||
+    kind === BodyKind.Uranus ||
+    kind === BodyKind.Neptune
   );
 }
 

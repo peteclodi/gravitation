@@ -103,9 +103,9 @@ input {
 
 @media (pointer: coarse) {
   .hud-btn {
-    min-height: 46px;
-    padding: 0 14px;
-    font-size: 14px;
+    min-height: 36px;
+    padding: 0 10px;
+    font-size: 12px;
   }
 }
 

@@ -233,10 +233,15 @@ import { GravitationStore } from '../state/gravitation.store';
         }
       }
 
-      @media (max-width: 720px) {
+      @media (max-width: 1024px), (max-height: 540px) {
         .lab {
-          left: max(12px, env(safe-area-inset-left));
-          width: min(300px, calc(100vw - 24px));
+          top: max(56px, calc(env(safe-area-inset-top) + 48px));
+          left: auto;
+          right: max(8px, env(safe-area-inset-right));
+          width: min(320px, calc(100vw - 16px));
+          max-height: calc(100vh - 135px);
+          overflow-y: auto;
+          z-index: 30;
         }
       }
 

@@ -38,6 +38,7 @@ pub enum FlightMode {
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum SpawnPlacementMode {
     AutoOrbit,
+    FreeDrop,
     Slingshot,
 }
 
@@ -232,6 +233,15 @@ pub fn draw_top_bar(
                 actions.push(HudAction::ToggleFlightMode);
             }
 
+            if ui
+                .selectable_label(
+                    state.show_roster,
+                    format!("Objects ({})", runtime.body_count()),
+                )
+                .clicked()
+            {
+                state.show_roster = !state.show_roster;
+            }
             if ui
                 .selectable_label(state.show_relativity_lab, "Relativity Lab")
                 .clicked()
@@ -612,6 +622,13 @@ pub fn draw_celestial_dock(ui: &mut egui::Ui, state: &mut HudState, actions: &mu
             {
                 state.placement_mode = SpawnPlacementMode::AutoOrbit;
                 actions.push(HudAction::SetPlacementMode(SpawnPlacementMode::AutoOrbit));
+            }
+            if ui
+                .selectable_label(state.placement_mode == SpawnPlacementMode::FreeDrop, "Drop")
+                .clicked()
+            {
+                state.placement_mode = SpawnPlacementMode::FreeDrop;
+                actions.push(HudAction::SetPlacementMode(SpawnPlacementMode::FreeDrop));
             }
             if ui
                 .selectable_label(

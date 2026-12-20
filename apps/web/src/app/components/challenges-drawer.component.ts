@@ -113,10 +113,13 @@ import { GravitationStore } from '../state/gravitation.store';
         z-index: 26;
       }
 
-      @media (max-width: 1460px) {
+      @media (max-width: 1024px), (max-height: 540px) {
         .drawer {
-          top: max(112px, calc(env(safe-area-inset-top) + 102px));
-          max-height: calc(100vh - 232px);
+          top: max(56px, calc(env(safe-area-inset-top) + 48px));
+          right: max(8px, env(safe-area-inset-right));
+          width: min(320px, calc(100vw - 16px));
+          max-height: calc(100vh - 135px);
+          z-index: 30;
         }
       }
 

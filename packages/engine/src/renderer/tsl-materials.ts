@@ -333,6 +333,68 @@ export function createBodyMaterial(
       return mat;
     }
 
+    case BodyKind.Venus: {
+      const mat = new MeshStandardNodeMaterial();
+      mat.roughness = 0.78;
+      mat.metalness = 0.02;
+      if (textures?.venus !== undefined) {
+        mat.colorNode = texture(textures.venus, uv()).rgb;
+      } else {
+        const swirl = add(
+          float(0.5),
+          mul(sin(add(mul(p.z, float(8.5)), mul(p.x, float(3.2)))), float(0.28)),
+        );
+        mat.colorNode = mix(rgb('#c89c58'), rgb('#f2dfb6'), swirl);
+      }
+      mat.emissiveNode = mul(rgb('#f0cb84'), mul(fresnel, float(0.32)));
+      return mat;
+    }
+
+    case BodyKind.Mars: {
+      const mat = new MeshStandardNodeMaterial();
+      mat.roughness = 0.9;
+      mat.metalness = 0.0;
+      if (textures?.mars !== undefined) {
+        mat.colorNode = texture(textures.mars, uv()).rgb;
+      } else {
+        const dust = add(
+          float(0.5),
+          mul(sin(add(mul(p.x, float(5.5)), mul(p.z, float(6.2)))), float(0.3)),
+        );
+        mat.colorNode = mix(rgb('#8c3d23'), rgb('#d97a4e'), dust);
+      }
+      mat.emissiveNode = mul(rgb('#e08a5a'), mul(fresnel, float(0.18)));
+      return mat;
+    }
+
+    case BodyKind.Uranus: {
+      const mat = new MeshStandardNodeMaterial();
+      mat.roughness = 0.72;
+      mat.metalness = 0.02;
+      if (textures?.uranus !== undefined) {
+        mat.colorNode = texture(textures.uranus, uv()).rgb;
+      } else {
+        const haze = add(float(0.5), mul(sin(mul(p.z, float(5.0))), float(0.15)));
+        mat.colorNode = mix(rgb('#74cfd9'), rgb('#bceef2'), haze);
+      }
+      mat.emissiveNode = mul(rgb('#9cecf2'), mul(fresnel, float(0.28)));
+      return mat;
+    }
+
+    case BodyKind.Neptune: {
+      const mat = new MeshStandardNodeMaterial();
+      mat.roughness = 0.7;
+      mat.metalness = 0.03;
+      if (textures?.neptune !== undefined) {
+        mat.colorNode = texture(textures.neptune, uv()).rgb;
+      } else {
+        const band = add(float(0.5), mul(sin(mul(p.z, float(10.0))), float(0.22)));
+        mat.colorNode = mix(rgb('#1d44a8'), rgb('#4c85ff'), band);
+      }
+      mat.emissiveNode = mul(rgb('#6da2ff'), mul(fresnel, float(0.34)));
+      return mat;
+    }
+
     case BodyKind.NeutronStar:
     case BodyKind.Pulsar: {
       const mat = new MeshBasicNodeMaterial();

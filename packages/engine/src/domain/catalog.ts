@@ -2,7 +2,7 @@ import { BodyKind, CatalogTab, VisualScaleMode } from './enums.js';
 import { CatalogEntry } from './types.js';
 
 /**
- * Authoritative metadata for all 13 astrophysical catalog presets.
+ * Authoritative metadata for all 18 spawnable astrophysical catalog presets.
  */
 export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
   {
@@ -173,6 +173,54 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     accentHex: '#d946ef',
     shortcutKey: '',
     exhibitRadiusAu: 0.036,
+  },
+  {
+    kind: BodyKind.Venus,
+    tab: CatalogTab.StarsAndWorlds,
+    name: 'Venus',
+    shortName: 'Venus',
+    massLabel: '0.815 M⊕',
+    radiusLabel: '6,052 km',
+    factCard: 'Runaway greenhouse world cloaked in thick sulfuric acid clouds (~735 K).',
+    accentHex: '#e8c98a',
+    shortcutKey: '',
+    exhibitRadiusAu: 0.034,
+  },
+  {
+    kind: BodyKind.Mars,
+    tab: CatalogTab.StarsAndWorlds,
+    name: 'Mars',
+    shortName: 'Mars',
+    massLabel: '0.107 M⊕',
+    radiusLabel: '3,390 km',
+    factCard: 'Cold desert world streaked with iron oxide, Olympus Mons, and Valles Marineris.',
+    accentHex: '#e06f47',
+    shortcutKey: '',
+    exhibitRadiusAu: 0.028,
+  },
+  {
+    kind: BodyKind.Uranus,
+    tab: CatalogTab.StarsAndWorlds,
+    name: 'Uranus',
+    shortName: 'Uranus',
+    massLabel: '14.5 M⊕',
+    radiusLabel: '25,362 km',
+    factCard: 'Pale-cyan ice giant rolling sideways on a dramatic 97.8° axial tilt.',
+    accentHex: '#8fe0e8',
+    shortcutKey: '',
+    exhibitRadiusAu: 0.052,
+  },
+  {
+    kind: BodyKind.Neptune,
+    tab: CatalogTab.StarsAndWorlds,
+    name: 'Neptune',
+    shortName: 'Neptune',
+    massLabel: '17.1 M⊕',
+    radiusLabel: '24,622 km',
+    factCard: 'Deep-azure outermost giant whipped by supersonic methane winds.',
+    accentHex: '#477eff',
+    shortcutKey: '',
+    exhibitRadiusAu: 0.051,
   },
 ];
 

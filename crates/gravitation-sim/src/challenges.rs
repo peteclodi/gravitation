@@ -437,7 +437,15 @@ fn is_star_kind(kind: BodyKind) -> bool {
 fn is_planet_kind(kind: BodyKind) -> bool {
     matches!(
         kind,
-        BodyKind::Mercury | BodyKind::Earth | BodyKind::Moon | BodyKind::Jupiter | BodyKind::Saturn
+        BodyKind::Mercury
+            | BodyKind::Venus
+            | BodyKind::Earth
+            | BodyKind::Moon
+            | BodyKind::Mars
+            | BodyKind::Jupiter
+            | BodyKind::Saturn
+            | BodyKind::Uranus
+            | BodyKind::Neptune
     )
 }
 

@@ -84,6 +84,17 @@ export class GravitationStore {
   public readonly activeTab = signal<CatalogTab>(CatalogTab.StarsAndWorlds);
   public readonly labOpen = signal<boolean>(false);
   public readonly challengesOpen = signal<boolean>(false);
+  public readonly controlsOpen = signal<boolean>(false);
+  public readonly rosterOpen = signal<boolean>(
+    typeof window !== 'undefined' ? window.innerWidth > 1024 && window.innerHeight > 540 : true,
+  );
+  public readonly dockCollapsed = signal<boolean>(false);
+
+  private isCompactViewport(): boolean {
+    return (
+      typeof window !== 'undefined' && (window.innerWidth <= 1024 || window.innerHeight <= 540)
+    );
+  }
 
   public readonly challengesBadge = computed<string>(() => {
     const c = this.telemetry()?.challenges;
@@ -286,6 +297,11 @@ export class GravitationStore {
       const next = !open;
       if (next) {
         this.challengesOpen.set(false);
+        this.controlsOpen.set(false);
+        if (this.isCompactViewport()) {
+          this.rosterOpen.set(false);
+          this.closeInspector();
+        }
       }
       return next;
     });
@@ -300,6 +316,11 @@ export class GravitationStore {
       const next = !open;
       if (next) {
         this.labOpen.set(false);
+        this.controlsOpen.set(false);
+        if (this.isCompactViewport()) {
+          this.rosterOpen.set(false);
+          this.closeInspector();
+        }
       }
       return next;
     });
@@ -307,6 +328,44 @@ export class GravitationStore {
 
   public closeChallenges(): void {
     this.challengesOpen.set(false);
+  }
+
+  public toggleControls(): void {
+    this.controlsOpen.update((open) => {
+      const next = !open;
+      if (next && this.isCompactViewport()) {
+        this.labOpen.set(false);
+        this.challengesOpen.set(false);
+        this.rosterOpen.set(false);
+        this.closeInspector();
+      }
+      return next;
+    });
+  }
+
+  public closeControls(): void {
+    this.controlsOpen.set(false);
+  }
+
+  public toggleRoster(): void {
+    this.rosterOpen.update((open) => {
+      const next = !open;
+      if (next && this.isCompactViewport()) {
+        this.labOpen.set(false);
+        this.challengesOpen.set(false);
+        this.controlsOpen.set(false);
+        this.closeInspector();
+      }
+      return next;
+    });
+  }
+
+  public closeRoster(): void {
+    this.rosterOpen.set(false);
+  }
+
+  public toggleDockCollapsed(): void {
+    this.dockCollapsed.update((collapsed) => !collapsed);
   }
 
   public resetChallenges(): void {
@@ -351,14 +410,20 @@ export class GravitationStore {
     }
   }
 
+  public setPlacementMode(mode: PlacementMode): void {
+    this.engine?.setPlacementMode(mode);
+  }
+
   public togglePlacementMode(): void {
     const t = this.telemetry();
     if (t !== null) {
-      this.engine?.setPlacementMode(
+      const next =
         t.placementMode === PlacementMode.AutoOrbit
-          ? PlacementMode.Slingshot
-          : PlacementMode.AutoOrbit,
-      );
+          ? PlacementMode.FreeDrop
+          : t.placementMode === PlacementMode.FreeDrop
+            ? PlacementMode.Slingshot
+            : PlacementMode.AutoOrbit;
+      this.engine?.setPlacementMode(next);
     }
   }
 
@@ -398,6 +463,9 @@ export class GravitationStore {
 
   public zoomToBody(id: number): void {
     this.engine?.focusAndZoomToBody(id, 1_000_000);
+    if (this.isCompactViewport()) {
+      this.rosterOpen.set(false);
+    }
   }
 
   public zoomSelectedToOneMillionKm(): void {

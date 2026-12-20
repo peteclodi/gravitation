@@ -47,13 +47,13 @@ mod tests {
     #[test]
     fn solar_system_packs_floating_origin_buffers_and_rings() {
         let mut rt = SimRuntime::new(ScenarioKind::OurSolarSystem);
-        assert_eq!(rt.body_count(), 6);
+        assert_eq!(rt.body_count(), 10);
         assert_eq!(rt.particle_count(), 1_200);
-        assert_eq!(rt.render_f32().len(), 6 * BODY_STRIDE);
+        assert_eq!(rt.render_f32().len(), 10 * BODY_STRIDE);
 
-        let earth_pos = rt.bodies()[2].position;
+        let earth_pos = rt.bodies()[3].position;
         rt.sync_render_buffers(earth_pos);
-        let base = 2 * BODY_STRIDE;
+        let base = 3 * BODY_STRIDE;
         assert!(rt.render_f32()[base].abs() < 1e-6);
         assert!(rt.render_f32()[base + 1].abs() < 1e-6);
         assert!(rt.render_f32()[base + 2].abs() < 1e-6);
@@ -304,13 +304,17 @@ mod tests {
             BodyKind::AtomicClockProbe,
             BodyKind::Custom,
             BodyKind::Magnetar,
+            BodyKind::Venus,
+            BodyKind::Mars,
+            BodyKind::Uranus,
+            BodyKind::Neptune,
         ];
         for kind in kinds {
             let entry = catalog_entry(kind);
             assert_eq!(entry.kind, kind);
             assert_ne!(entry.name, "");
         }
-        assert_eq!(dock_catalog().len(), 14);
+        assert_eq!(dock_catalog().len(), 18);
 
         let scenarios = [
             ScenarioKind::BlankCosmos,
@@ -436,5 +440,93 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn mutual_star_gravity_pulls_sun_and_red_dwarf_together_without_tunneling() {
+        let mut rt = SimRuntime::new(ScenarioKind::BlankCosmos);
+        rt.add_preset_body(BodyKind::Sun, Vec3::ZERO, Vec3::ZERO);
+        rt.add_preset_body(BodyKind::RedDwarf, Vec3::new(1.0, 0.0, 0.0), Vec3::ZERO);
+
+        let mut merged = false;
+        for _ in 0..40 {
+            rt.step(6.0);
+            if rt.body_count() == 1 {
+                merged = true;
+                break;
+            }
+            if rt.body_count() == 2 {
+                // Verify exact Newton 3rd law motion: Sun moves +X, Red Dwarf moves -X toward barycenter.
+                assert!(rt.bodies()[0].position.x > 0.0);
+                assert!(rt.bodies()[1].position.x < 1.0);
+            }
+        }
+        assert!(
+            merged,
+            "expected Sun and Red Dwarf to mutually fall together and merge without tunneling"
+        );
+        assert!((rt.bodies()[0].mass - 1.25).abs() < 1e-12);
+    }
+
+    #[test]
+    fn black_hole_dropped_in_solar_system_pulls_sun_and_captures_it() {
+        let mut rt = SimRuntime::new(ScenarioKind::BlankCosmos);
+        let sun_id = rt.add_preset_body(BodyKind::Sun, Vec3::ZERO, Vec3::ZERO);
+        let bh_id =
+            rt.add_body_auto_orbit(BodyKind::BlackHole, Vec3::new(1.2, 0.0, 0.0), false, true);
+
+        let bh_init = rt.bodies().iter().find(|b| b.id == bh_id).unwrap();
+        let sun_init = rt.bodies().iter().find(|b| b.id == sun_id).unwrap();
+        // Heavy 10 M_sun intruder must drop at rest and never kick the Sun sideways.
+        assert!(bh_init.velocity.norm() < 1e-12);
+        assert!(sun_init.velocity.norm() < 1e-12);
+
+        let mut captured = false;
+        for _ in 0..60 {
+            rt.step(2.0);
+            if rt.body_count() == 1 {
+                captured = true;
+                break;
+            }
+        }
+        assert!(
+            captured,
+            "expected Black Hole to pull in and tidally capture the Sun"
+        );
+        assert_eq!(rt.bodies()[0].kind, BodyKind::BlackHole);
+        assert!((rt.bodies()[0].mass - 11.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn our_solar_system_contains_all_eight_planets_and_moon_stably() {
+        let mut rt = SimRuntime::new(ScenarioKind::OurSolarSystem);
+        assert_eq!(rt.body_count(), 10);
+        for kind in [
+            BodyKind::Sun,
+            BodyKind::Mercury,
+            BodyKind::Venus,
+            BodyKind::Earth,
+            BodyKind::Moon,
+            BodyKind::Mars,
+            BodyKind::Jupiter,
+            BodyKind::Saturn,
+            BodyKind::Uranus,
+            BodyKind::Neptune,
+        ] {
+            assert!(
+                rt.bodies().iter().any(|b| b.kind == kind),
+                "missing solar system body: {kind:?}"
+            );
+        }
+        for _ in 0..36 {
+            rt.step(10.0);
+        }
+        rt.sync_render_buffers(Vec3::ZERO);
+        assert_eq!(rt.body_count(), 10);
+        let rel_drift = rt.diagnostics_f64()[14].abs();
+        assert!(
+            rel_drift < 1e-7,
+            "expected tight energy conservation across 1 year, got {rel_drift}"
+        );
     }
 }

@@ -456,6 +456,78 @@ impl Ias15State {
         sign * (target_abs - remaining.max(0.0))
     }
 
+    /// Advance by up to `max_substeps` adaptive IAS15 substeps toward `target_dt`, invoking
+    /// `on_substep` after every accepted substep so collisions, mergers, and Roche disruptions
+    /// never tunnel between frame boundaries.
+    pub fn step_exact_bounded_with_hook<F>(
+        &mut self,
+        bodies: &mut Vec<Body>,
+        config: &PhysicsConfig,
+        target_dt: f64,
+        max_substeps: usize,
+        mut on_substep: F,
+    ) -> f64
+    where
+        F: FnMut(&mut Vec<Body>) -> bool,
+    {
+        let n = bodies.len();
+        if n == 0 || target_dt == 0.0 || max_substeps == 0 {
+            if n > 0 {
+                self.refresh_rates(bodies, config);
+            }
+            return 0.0;
+        }
+        self.ensure_body_count(n);
+
+        let sign = target_dt.signum();
+        let target_abs = target_dt.abs();
+        let mut remaining = target_abs;
+        let saved_initial = if self.dt_recommended > 0.0 {
+            self.dt_recommended
+        } else {
+            Self::estimate_initial_dt(bodies, config)
+        };
+        let mut dt_next = saved_initial;
+        let mut substeps = 0usize;
+
+        while remaining > 0.0 {
+            let mut is_final_remainder = false;
+            let mut dt_try = dt_next.clamp(config.min_dt_days, config.max_dt_days);
+            if dt_try >= remaining {
+                dt_try = remaining;
+                is_final_remainder = true;
+            }
+            let (dt_used, dt_suggested) = self.step_adaptive(bodies, config, sign * dt_try);
+            let used_abs = dt_used.abs();
+            remaining -= used_abs;
+            if remaining <= 1e-15 * target_abs.max(1.0) {
+                remaining = 0.0;
+            }
+            if !is_final_remainder || remaining != 0.0 || used_abs >= dt_next * 0.5 {
+                dt_next = dt_suggested.abs();
+                self.dt_recommended = dt_next;
+            } else {
+                self.first_step = true;
+            }
+
+            if on_substep(bodies) {
+                self.reset_buffers(bodies.len());
+                if bodies.is_empty() {
+                    break;
+                }
+                self.refresh_rates(bodies, config);
+                dt_next = Self::estimate_initial_dt(bodies, config);
+                self.dt_recommended = dt_next;
+            }
+
+            substeps += 1;
+            if substeps >= max_substeps {
+                break;
+            }
+        }
+        sign * (target_abs - remaining.max(0.0))
+    }
+
     /// Advance by a single adaptive IAS15 substep, returning `(dt_used, dt_next_suggested)`.
     fn step_adaptive(
         &mut self,

@@ -635,14 +635,26 @@ impl AppSession {
                     self.orbit_camera.focus_origin_au.z,
                 ) {
                     if self.hud.state.rapid_fire_placement || self.held_keys.boost {
-                        let new_id = self
-                            .runtime
-                            .add_body_auto_orbit(place_kind, world_pos, false, true);
+                        let new_id =
+                            if self.hud.state.placement_mode == SpawnPlacementMode::FreeDrop {
+                                self.runtime
+                                    .add_preset_body(place_kind, world_pos, SimVec3::ZERO)
+                            } else {
+                                self.runtime
+                                    .add_body_auto_orbit(place_kind, world_pos, false, true)
+                            };
                         self.hud.state.selected_body_id = Some(new_id);
-                    } else if self.hud.state.placement_mode == SpawnPlacementMode::AutoOrbit {
+                    } else if matches!(
+                        self.hud.state.placement_mode,
+                        SpawnPlacementMode::AutoOrbit | SpawnPlacementMode::FreeDrop
+                    ) {
                         // Defer adding the body (and its gravity/recoil) until pointer release.
                         self.auto_orbit_anchor_au = Some(world_pos);
-                        self.update_auto_orbit_preview(place_kind, world_pos);
+                        if self.hud.state.placement_mode == SpawnPlacementMode::FreeDrop {
+                            self.update_free_drop_preview(place_kind, world_pos);
+                        } else {
+                            self.update_auto_orbit_preview(place_kind, world_pos);
+                        }
                     } else {
                         self.slingshot_anchor_au = Some(world_pos);
                     }
@@ -664,12 +676,19 @@ impl AppSession {
                 self.auto_orbit_anchor_au.take(),
                 self.hud.state.pending_place_kind,
             ) {
-                if self.hud.state.placement_mode == SpawnPlacementMode::AutoOrbit {
+                if matches!(
+                    self.hud.state.placement_mode,
+                    SpawnPlacementMode::AutoOrbit | SpawnPlacementMode::FreeDrop
+                ) {
                     let final_pos =
                         intersect_horizontal_plane(&cam, ndc_x, ndc_y, anchor.z).unwrap_or(anchor);
-                    let new_id = self
-                        .runtime
-                        .add_body_auto_orbit(place_kind, final_pos, false, true);
+                    let new_id = if self.hud.state.placement_mode == SpawnPlacementMode::FreeDrop {
+                        self.runtime
+                            .add_preset_body(place_kind, final_pos, SimVec3::ZERO)
+                    } else {
+                        self.runtime
+                            .add_body_auto_orbit(place_kind, final_pos, false, true)
+                    };
                     self.hud.state.selected_body_id = Some(new_id);
                     self.hud.state.pending_place_kind = None;
                     self.preview_line = None;
@@ -717,10 +736,12 @@ impl AppSession {
         let cam = self.active_camera_view(aspect);
         let (ndc_x, ndc_y) = screen_to_ndc(x, y, viewport_w, viewport_h);
 
-        // Live auto-orbit preview while positioning (hover or held before release).
+        // Live auto-orbit / free-drop preview while positioning (hover or held before release).
         if let Some(place_kind) = self.hud.state.pending_place_kind {
-            if self.hud.state.placement_mode == SpawnPlacementMode::AutoOrbit
-                && self.slingshot_anchor_au.is_none()
+            if matches!(
+                self.hud.state.placement_mode,
+                SpawnPlacementMode::AutoOrbit | SpawnPlacementMode::FreeDrop
+            ) && self.slingshot_anchor_au.is_none()
             {
                 let plane_z = self
                     .auto_orbit_anchor_au
@@ -729,7 +750,11 @@ impl AppSession {
                     if self.auto_orbit_anchor_au.is_some() {
                         self.auto_orbit_anchor_au = Some(world_pos);
                     }
-                    self.update_auto_orbit_preview(place_kind, world_pos);
+                    if self.hud.state.placement_mode == SpawnPlacementMode::FreeDrop {
+                        self.update_free_drop_preview(place_kind, world_pos);
+                    } else {
+                        self.update_auto_orbit_preview(place_kind, world_pos);
+                    }
                 }
                 if self.auto_orbit_anchor_au.is_some() {
                     return;
@@ -775,9 +800,11 @@ impl AppSession {
                 if let Some(world_pos) =
                     intersect_horizontal_plane(&cam, ndc_x, ndc_y, self.drag_plane_z)
                 {
+                    let auto_reorbit =
+                        self.hud.state.placement_mode == SpawnPlacementMode::AutoOrbit;
                     let _ = self
                         .runtime
-                        .reposition_body(body_id, world_pos, true, false);
+                        .reposition_body(body_id, world_pos, auto_reorbit, false);
                     self.cleared_trail_body = Some(body_id);
                 }
                 return;
@@ -913,6 +940,15 @@ impl AppSession {
             .predict_placement(place_kind, world_pos, vel, 96, found);
         let pts = extract_preview_world_points(&self.runtime);
         let color = preview_color_for_classification(class, found);
+        self.preview_line = Some((pts, color));
+    }
+
+    fn update_free_drop_preview(&mut self, place_kind: BodyKind, world_pos: SimVec3) {
+        let class = self
+            .runtime
+            .predict_placement(place_kind, world_pos, SimVec3::ZERO, 96, false);
+        let pts = extract_preview_world_points(&self.runtime);
+        let color = preview_color_for_classification(class, false);
         self.preview_line = Some((pts, color));
     }
 }

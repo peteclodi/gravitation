@@ -364,7 +364,11 @@ export class GravitationEngine {
   };
 
   private updateAutoOrbitPreview(clientX: number, clientY: number, force: boolean): void {
-    if (this.pendingPlaceKind === null || this.placementMode !== PlacementMode.AutoOrbit) {
+    if (
+      this.pendingPlaceKind === null ||
+      (this.placementMode !== PlacementMode.AutoOrbit &&
+        this.placementMode !== PlacementMode.FreeDrop)
+    ) {
       return;
     }
     const now = performance.now();
@@ -378,6 +382,17 @@ export class GravitationEngine {
       return;
     }
     this.hoverPreviewPosAu = worldPos;
+    if (this.placementMode === PlacementMode.FreeDrop) {
+      this.activePreview = this.sim.predictPlacement(
+        this.pendingPlaceKind,
+        worldPos,
+        { x: 0, y: 0, z: 0 },
+        64,
+        false,
+      );
+      this.emitTelemetry(true);
+      return;
+    }
     const auto = this.sim.computeAutoOrbit(
       this.pendingPlaceKind,
       worldPos,
@@ -407,37 +422,53 @@ export class GravitationEngine {
       }
 
       if (this.rapidFirePlacement || shiftKey) {
-        this.selectedBodyId = this.sim.addBodyAutoOrbit(
-          this.pendingPlaceKind,
-          worldPos,
-          this.retrogradePlacement,
-          this.balanceRecoil,
-        );
+        this.selectedBodyId =
+          this.placementMode === PlacementMode.FreeDrop
+            ? this.sim.addPresetBody(this.pendingPlaceKind, worldPos, { x: 0, y: 0, z: 0 })
+            : this.sim.addBodyAutoOrbit(
+                this.pendingPlaceKind,
+                worldPos,
+                this.retrogradePlacement,
+                this.balanceRecoil,
+              );
         if (this.pendingPlaceKind === BodyKind.Saturn) {
           this.seedGpuSaturnForId(this.selectedBodyId);
         }
-        this.audio.playPlacementChime(true);
+        this.audio.playPlacementChime(this.placementMode === PlacementMode.AutoOrbit);
         this.emitTelemetry(true);
         return;
       }
 
-      if (this.placementMode === PlacementMode.AutoOrbit) {
+      if (
+        this.placementMode === PlacementMode.AutoOrbit ||
+        this.placementMode === PlacementMode.FreeDrop
+      ) {
         // Defer adding the body (and its gravity/recoil) until pointer release.
         this.autoOrbitAnchorAu = worldPos;
         this.hoverPreviewPosAu = worldPos;
-        const auto = this.sim.computeAutoOrbit(
-          this.pendingPlaceKind,
-          worldPos,
-          this.retrogradePlacement,
-        );
-        const vel = auto?.velocity ?? { x: 0, y: 0, z: 0 };
-        this.activePreview = this.sim.predictPlacement(
-          this.pendingPlaceKind,
-          worldPos,
-          vel,
-          64,
-          auto !== null,
-        );
+        if (this.placementMode === PlacementMode.FreeDrop) {
+          this.activePreview = this.sim.predictPlacement(
+            this.pendingPlaceKind,
+            worldPos,
+            { x: 0, y: 0, z: 0 },
+            64,
+            false,
+          );
+        } else {
+          const auto = this.sim.computeAutoOrbit(
+            this.pendingPlaceKind,
+            worldPos,
+            this.retrogradePlacement,
+          );
+          const vel = auto?.velocity ?? { x: 0, y: 0, z: 0 };
+          this.activePreview = this.sim.predictPlacement(
+            this.pendingPlaceKind,
+            worldPos,
+            vel,
+            64,
+            auto !== null,
+          );
+        }
         this.emitTelemetry(true);
         return;
       }
@@ -507,7 +538,8 @@ export class GravitationEngine {
 
     if (
       this.pendingPlaceKind !== null &&
-      this.placementMode === PlacementMode.AutoOrbit &&
+      (this.placementMode === PlacementMode.AutoOrbit ||
+        this.placementMode === PlacementMode.FreeDrop) &&
       this.autoOrbitAnchorAu !== null
     ) {
       const now = performance.now();
@@ -522,19 +554,29 @@ export class GravitationEngine {
       }
       this.autoOrbitAnchorAu = worldPos;
       this.hoverPreviewPosAu = worldPos;
-      const auto = this.sim.computeAutoOrbit(
-        this.pendingPlaceKind,
-        worldPos,
-        this.retrogradePlacement,
-      );
-      const vel = auto?.velocity ?? { x: 0, y: 0, z: 0 };
-      this.activePreview = this.sim.predictPlacement(
-        this.pendingPlaceKind,
-        worldPos,
-        vel,
-        64,
-        auto !== null,
-      );
+      if (this.placementMode === PlacementMode.FreeDrop) {
+        this.activePreview = this.sim.predictPlacement(
+          this.pendingPlaceKind,
+          worldPos,
+          { x: 0, y: 0, z: 0 },
+          64,
+          false,
+        );
+      } else {
+        const auto = this.sim.computeAutoOrbit(
+          this.pendingPlaceKind,
+          worldPos,
+          this.retrogradePlacement,
+        );
+        const vel = auto?.velocity ?? { x: 0, y: 0, z: 0 };
+        this.activePreview = this.sim.predictPlacement(
+          this.pendingPlaceKind,
+          worldPos,
+          vel,
+          64,
+          auto !== null,
+        );
+      }
       this.emitTelemetry(true);
       return;
     }
@@ -605,7 +647,8 @@ export class GravitationEngine {
 
     if (
       this.pendingPlaceKind !== null &&
-      this.placementMode === PlacementMode.AutoOrbit &&
+      (this.placementMode === PlacementMode.AutoOrbit ||
+        this.placementMode === PlacementMode.FreeDrop) &&
       this.autoOrbitAnchorAu !== null
     ) {
       let finalPos = this.autoOrbitAnchorAu;
@@ -616,16 +659,19 @@ export class GravitationEngine {
           finalPos = hit;
         }
       }
-      this.selectedBodyId = this.sim.addBodyAutoOrbit(
-        this.pendingPlaceKind,
-        finalPos,
-        this.retrogradePlacement,
-        this.balanceRecoil,
-      );
+      this.selectedBodyId =
+        this.placementMode === PlacementMode.FreeDrop
+          ? this.sim.addPresetBody(this.pendingPlaceKind, finalPos, { x: 0, y: 0, z: 0 })
+          : this.sim.addBodyAutoOrbit(
+              this.pendingPlaceKind,
+              finalPos,
+              this.retrogradePlacement,
+              this.balanceRecoil,
+            );
       if (this.pendingPlaceKind === BodyKind.Saturn) {
         this.seedGpuSaturnForId(this.selectedBodyId);
       }
-      this.audio.playPlacementChime(true);
+      this.audio.playPlacementChime(this.placementMode === PlacementMode.AutoOrbit);
       this.autoOrbitAnchorAu = null;
       this.hoverPreviewPosAu = null;
       this.pendingPlaceKind = null;
@@ -1120,7 +1166,7 @@ export class GravitationEngine {
             ? 0.25
             : scenario === ScenarioKind.MassiveVsCompact
               ? 8.0
-              : 18.0;
+              : 22.0;
     this.camera.setState({ distanceAu: camDistance });
     this.zoomTargetDistanceAu = null;
     if (this.flightMode === FlightMode.Spaceship) {

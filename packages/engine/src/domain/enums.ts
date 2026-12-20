@@ -17,6 +17,10 @@ export enum BodyKind {
   AtomicClockProbe = 12,
   Custom = 13,
   Magnetar = 14,
+  Venus = 15,
+  Mars = 16,
+  Uranus = 17,
+  Neptune = 18,
 }
 
 /**
@@ -110,6 +114,7 @@ export enum VisualScaleMode {
  */
 export enum PlacementMode {
   AutoOrbit = 'auto-orbit',
+  FreeDrop = 'free-drop',
   Slingshot = 'slingshot',
 }
 

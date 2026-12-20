@@ -262,6 +262,7 @@ export class AppComponent implements OnDestroy {
         this.store.armPlacement(null);
         this.store.closeLab();
         this.store.closeChallenges();
+        this.store.closeControls();
         break;
       default:
         break;

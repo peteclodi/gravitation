@@ -45,7 +45,7 @@ pub struct ScenarioDescriptor {
     pub default_c_scale: f64,
 }
 
-const CATALOG_ENTRIES: [BodyCatalogEntry; 15] = [
+const CATALOG_ENTRIES: [BodyCatalogEntry; 19] = [
     BodyCatalogEntry {
         kind: BodyKind::BlueGiant,
         name: "Blue Giant",
@@ -274,6 +274,71 @@ const CATALOG_ENTRIES: [BodyCatalogEntry; 15] = [
         dock_primary: false,
     },
     BodyCatalogEntry {
+        kind: BodyKind::Venus,
+        name: "Venus",
+        short_name: "Venus",
+        category: BodyCategory::Planet,
+        mass_label: "0.815 M⊕",
+        radius_label: "6,052 km",
+        fact_card: "Runaway greenhouse world cloaked in thick sulfuric acid clouds (~735 K).",
+        accent_rgb: [0.91, 0.788, 0.541],
+        texture_key: Some("venus"),
+        has_clouds: false,
+        has_rings: false,
+        emissive_strength: 0.0,
+        exhibit_radius_au: 0.034,
+        dock_primary: false,
+    },
+    BodyCatalogEntry {
+        kind: BodyKind::Mars,
+        name: "Mars",
+        short_name: "Mars",
+        category: BodyCategory::Planet,
+        mass_label: "0.107 M⊕",
+        radius_label: "3,390 km",
+        fact_card:
+            "Cold desert world streaked with iron oxide, Olympus Mons, and Valles Marineris.",
+        accent_rgb: [0.878, 0.435, 0.278],
+        texture_key: Some("mars"),
+        has_clouds: false,
+        has_rings: false,
+        emissive_strength: 0.0,
+        exhibit_radius_au: 0.028,
+        dock_primary: false,
+    },
+    BodyCatalogEntry {
+        kind: BodyKind::Uranus,
+        name: "Uranus",
+        short_name: "Uranus",
+        category: BodyCategory::Planet,
+        mass_label: "14.5 M⊕",
+        radius_label: "25,362 km",
+        fact_card: "Pale-cyan ice giant rolling sideways on a dramatic 97.8° axial tilt.",
+        accent_rgb: [0.561, 0.878, 0.91],
+        texture_key: Some("uranus"),
+        has_clouds: false,
+        has_rings: false,
+        emissive_strength: 0.0,
+        exhibit_radius_au: 0.052,
+        dock_primary: false,
+    },
+    BodyCatalogEntry {
+        kind: BodyKind::Neptune,
+        name: "Neptune",
+        short_name: "Neptune",
+        category: BodyCategory::Planet,
+        mass_label: "17.1 M⊕",
+        radius_label: "24,622 km",
+        fact_card: "Deep-azure outermost giant whipped by supersonic methane winds.",
+        accent_rgb: [0.278, 0.494, 1.0],
+        texture_key: Some("neptune"),
+        has_clouds: false,
+        has_rings: false,
+        emissive_strength: 0.0,
+        exhibit_radius_au: 0.051,
+        dock_primary: false,
+    },
+    BodyCatalogEntry {
         kind: BodyKind::Custom,
         name: "Custom Body",
         short_name: "Custom",
@@ -295,8 +360,8 @@ const SCENARIO_DESCRIPTORS: [ScenarioDescriptor; 7] = [
     ScenarioDescriptor {
         kind: ScenarioKind::OurSolarSystem,
         title: "Our Solar System",
-        tagline: "Sun, Mercury, Earth, Moon, Jupiter & Saturn with bound rings.",
-        default_camera_distance_au: 18.0,
+        tagline: "All 8 planets (Mercury through Neptune), Earth's Moon & Saturn's rings.",
+        default_camera_distance_au: 22.0,
         default_time_warp_days_per_sec: 12.0,
         default_relativity_mode: RelativityMode::PostNewtonianFull,
         default_c_scale: 1.0,
@@ -362,12 +427,12 @@ pub fn catalog_entry(kind: BodyKind) -> &'static BodyCatalogEntry {
     CATALOG_ENTRIES
         .iter()
         .find(|entry| entry.kind == kind)
-        .unwrap_or(&CATALOG_ENTRIES[13])
+        .unwrap_or(&CATALOG_ENTRIES[18])
 }
 
 /// All spawnable catalog entries (excludes `Custom`).
 pub fn dock_catalog() -> &'static [BodyCatalogEntry] {
-    &CATALOG_ENTRIES[..14]
+    &CATALOG_ENTRIES[..18]
 }
 
 /// All 7 built-in scenario descriptors.

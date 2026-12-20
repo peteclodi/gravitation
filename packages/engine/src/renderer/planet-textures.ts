@@ -14,6 +14,10 @@ export interface PlanetTextureSet {
   readonly saturn?: Texture;
   readonly moon?: Texture;
   readonly mercury?: Texture;
+  readonly venus?: Texture;
+  readonly mars?: Texture;
+  readonly uranus?: Texture;
+  readonly neptune?: Texture;
   readonly sun?: Texture;
 }
 
@@ -24,6 +28,10 @@ const TEXTURE_FILES: Readonly<Record<keyof PlanetTextureSet, string>> = {
   saturn: 'textures/saturn.jpg',
   moon: 'textures/moon.jpg',
   mercury: 'textures/mercury.jpg',
+  venus: 'textures/venus.jpg',
+  mars: 'textures/mars.jpg',
+  uranus: 'textures/uranus.jpg',
+  neptune: 'textures/neptune.jpg',
   sun: 'textures/sun.jpg',
 };
 
@@ -61,6 +69,10 @@ export function loadPlanetTextureSet(baseUrl: string, tier: QualityTier): Planet
     saturn: load(TEXTURE_FILES.saturn),
     moon: load(TEXTURE_FILES.moon),
     mercury: load(TEXTURE_FILES.mercury),
+    venus: load(TEXTURE_FILES.venus),
+    mars: load(TEXTURE_FILES.mars),
+    uranus: load(TEXTURE_FILES.uranus),
+    neptune: load(TEXTURE_FILES.neptune),
     sun: load(TEXTURE_FILES.sun),
   };
 }

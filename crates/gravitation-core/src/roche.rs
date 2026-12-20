@@ -46,6 +46,10 @@ fn maybe_evolve_body(body: &mut Body, c: f64) -> Option<(BodyKind, BodyKind, boo
         | BodyKind::Saturn
         | BodyKind::Moon
         | BodyKind::Mercury
+        | BodyKind::Venus
+        | BodyKind::Mars
+        | BodyKind::Uranus
+        | BodyKind::Neptune
         | BodyKind::Custom
             if m >= 0.08 =>
         {
@@ -117,6 +121,24 @@ pub fn compute_roche_limit_au(primary: &Body, satellite: &Body) -> Option<f64> {
     Some(factor * satellite.radius * mass_ratio.cbrt())
 }
 
+/// Compute the effective tidal capture/accretion radius when a Black Hole encounters
+/// a less massive star, planet, or moon. Stars crossing `r_t` are tidally captured and
+/// accreted; planets/moons crossing `0.55 * r_t` plunge in and merge directly while
+/// grazing encounters in `0.55..1.0 * r_Roche` still form Roche debris rings.
+fn black_hole_tidal_capture_radius(bh: &Body, victim: &Body, c: f64) -> Option<f64> {
+    if bh.kind != BodyKind::BlackHole
+        || victim.kind == BodyKind::BlackHole
+        || victim.mass <= 0.0
+        || victim.radius <= 0.0
+        || victim.mass >= bh.mass
+    {
+        return None;
+    }
+    let r_t = 1.5 * victim.radius * (bh.mass / victim.mass).cbrt();
+    let capture = if victim.is_star() { r_t } else { 0.55 * r_t };
+    Some(capture.max(bh.effective_capture_radius(c)))
+}
+
 /// Resolve physical contact mergers and Roche-limit tidal disruptions.
 /// Returns `true` if `bodies` was mutated (requiring an integrator buffer reset).
 pub fn resolve_interactions(
@@ -134,8 +156,12 @@ pub fn resolve_interactions(
             for i in 0..n {
                 for j in (i + 1)..n {
                     let r = bodies[i].position.distance(bodies[j].position);
-                    let r_hit = bodies[i].effective_capture_radius(c)
-                        + bodies[j].effective_capture_radius(c);
+                    let bh_capture = black_hole_tidal_capture_radius(&bodies[i], &bodies[j], c)
+                        .or_else(|| black_hole_tidal_capture_radius(&bodies[j], &bodies[i], c))
+                        .unwrap_or(0.0);
+                    let r_hit = (bodies[i].effective_capture_radius(c)
+                        + bodies[j].effective_capture_radius(c))
+                    .max(bh_capture);
                     if r <= r_hit {
                         let mass_equal = (bodies[j].mass - bodies[i].mass).abs()
                             <= 1e-15 * bodies[i].mass.max(bodies[j].mass).max(1.0);

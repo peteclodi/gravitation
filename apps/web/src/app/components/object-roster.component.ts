@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { GravitationStore } from '../state/gravitation.store';
 
 @Component({
@@ -6,45 +6,43 @@ import { GravitationStore } from '../state/gravitation.store';
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (store.rosterItems(); as items) {
+    @if (store.rosterOpen() && store.rosterItems(); as items) {
       <aside class="hud-panel roster" aria-label="Active celestial objects">
         <div class="roster-head">
           <span class="title">Objects ({{ items.length }})</span>
           <button
             type="button"
             class="hud-btn collapse-btn"
-            [attr.aria-expanded]="!collapsed()"
-            (click)="toggleCollapsed()"
+            aria-label="Close objects list"
+            (click)="store.closeRoster()"
           >
-            {{ collapsed() ? '+' : '−' }}
+            ✕
           </button>
         </div>
 
-        @if (!collapsed()) {
-          @if (items.length === 0) {
-            <p class="empty">Empty cosmos. Add objects below.</p>
-          } @else {
-            <ul class="list" role="list">
-              @for (item of items; track item.id) {
-                <li>
-                  <button
-                    type="button"
-                    class="item-btn"
-                    [class.selected]="item.isSelected"
-                    [title]="'Select & zoom within 1,000,000 km of ' + item.name"
-                    (click)="store.zoomToBody(item.id)"
-                  >
-                    <span class="dot" [style.background]="item.accentHex"></span>
-                    <span class="meta">
-                      <span class="name">{{ item.shortName }} #{{ item.id }}</span>
-                      <span class="mass mono">{{ item.massDisplay }}</span>
-                    </span>
-                    <span class="zoom-tag mono">1M km</span>
-                  </button>
-                </li>
-              }
-            </ul>
-          }
+        @if (items.length === 0) {
+          <p class="empty">Empty cosmos. Add objects below.</p>
+        } @else {
+          <ul class="list" role="list">
+            @for (item of items; track item.id) {
+              <li>
+                <button
+                  type="button"
+                  class="item-btn"
+                  [class.selected]="item.isSelected"
+                  [title]="'Select & zoom within 1,000,000 km of ' + item.name"
+                  (click)="store.zoomToBody(item.id)"
+                >
+                  <span class="dot" [style.background]="item.accentHex"></span>
+                  <span class="meta">
+                    <span class="name">{{ item.shortName }} #{{ item.id }}</span>
+                    <span class="mass mono">{{ item.massDisplay }}</span>
+                  </span>
+                  <span class="zoom-tag mono">1M km</span>
+                </button>
+              </li>
+            }
+          </ul>
         }
       </aside>
     }
@@ -167,9 +165,13 @@ import { GravitationStore } from '../state/gravitation.store';
         border-radius: 4px;
       }
 
-      @media (max-width: 720px) {
+      @media (max-width: 1024px), (max-height: 540px) {
         .roster {
-          width: 185px;
+          top: max(56px, calc(env(safe-area-inset-top) + 48px));
+          left: max(8px, env(safe-area-inset-left));
+          width: min(240px, calc(100vw - 16px));
+          max-height: calc(100vh - 140px);
+          z-index: 30;
         }
       }
     `,
@@ -177,9 +179,4 @@ import { GravitationStore } from '../state/gravitation.store';
 })
 export class ObjectRosterComponent {
   protected readonly store = inject(GravitationStore);
-  protected readonly collapsed = signal<boolean>(false);
-
-  protected toggleCollapsed(): void {
-    this.collapsed.update((value) => !value);
-  }
 }

@@ -79,6 +79,16 @@ import { GravitationStore } from '../state/gravitation.store';
         z-index: 25;
       }
 
+      @media (max-width: 1024px), (max-height: 540px) {
+        .inspector {
+          top: max(56px, calc(env(safe-area-inset-top) + 48px));
+          right: max(8px, env(safe-area-inset-right));
+          max-height: calc(100vh - 135px);
+          overflow-y: auto;
+          z-index: 30;
+        }
+      }
+
       .header {
         display: flex;
         align-items: center;

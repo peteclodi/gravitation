@@ -47,6 +47,18 @@ pub const SATURN_MASS_SOLAR: f64 = 2.858_859_8e-4;
 /// Mercury mass in solar masses.
 pub const MERCURY_MASS_SOLAR: f64 = 1.660_114e-7;
 
+/// Venus mass in solar masses.
+pub const VENUS_MASS_SOLAR: f64 = 2.447_838_3e-6;
+
+/// Mars mass in solar masses.
+pub const MARS_MASS_SOLAR: f64 = 3.227_151e-7;
+
+/// Uranus mass in solar masses.
+pub const URANUS_MASS_SOLAR: f64 = 4.366_244e-5;
+
+/// Neptune mass in solar masses.
+pub const NEPTUNE_MASS_SOLAR: f64 = 5.151_389e-5;
+
 /// Solar nominal radius in AU (695,700 km).
 pub const SOLAR_RADIUS_AU: f64 = 695_700_000.0 / AU_METERS;
 
@@ -64,6 +76,18 @@ pub const SATURN_RADIUS_AU: f64 = 58_232_000.0 / AU_METERS;
 
 /// Mercury mean radius in AU (2,439.7 km).
 pub const MERCURY_RADIUS_AU: f64 = 2_439_700.0 / AU_METERS;
+
+/// Venus mean radius in AU (6,051.8 km).
+pub const VENUS_RADIUS_AU: f64 = 6_051_800.0 / AU_METERS;
+
+/// Mars mean radius in AU (3,389.5 km).
+pub const MARS_RADIUS_AU: f64 = 3_389_500.0 / AU_METERS;
+
+/// Uranus mean radius in AU (25,362 km).
+pub const URANUS_RADIUS_AU: f64 = 25_362_000.0 / AU_METERS;
+
+/// Neptune mean radius in AU (24,622 km).
+pub const NEPTUNE_RADIUS_AU: f64 = 24_622_000.0 / AU_METERS;
 
 /// Stefan-Boltzmann constant in SI (`W * m^(-2) * K^(-4)`).
 pub const STEFAN_BOLTZMANN_SI: f64 = 5.670_374_419e-8;

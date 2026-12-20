@@ -1,7 +1,9 @@
 use crate::units::{
     km_to_au, schwarzschild_radius_au, C_AU_PER_DAY, DAY_SECONDS, EARTH_MASS_SOLAR,
-    EARTH_RADIUS_AU, JUPITER_MASS_SOLAR, JUPITER_RADIUS_AU, MERCURY_MASS_SOLAR, MERCURY_RADIUS_AU,
-    MOON_MASS_SOLAR, MOON_RADIUS_AU, SATURN_MASS_SOLAR, SATURN_RADIUS_AU, SOLAR_RADIUS_AU,
+    EARTH_RADIUS_AU, JUPITER_MASS_SOLAR, JUPITER_RADIUS_AU, MARS_MASS_SOLAR, MARS_RADIUS_AU,
+    MERCURY_MASS_SOLAR, MERCURY_RADIUS_AU, MOON_MASS_SOLAR, MOON_RADIUS_AU, NEPTUNE_MASS_SOLAR,
+    NEPTUNE_RADIUS_AU, SATURN_MASS_SOLAR, SATURN_RADIUS_AU, SOLAR_RADIUS_AU, URANUS_MASS_SOLAR,
+    URANUS_RADIUS_AU, VENUS_MASS_SOLAR, VENUS_RADIUS_AU,
 };
 use crate::vec3::Vec3;
 
@@ -23,6 +25,10 @@ pub enum BodyKind {
     AtomicClockProbe,
     Custom,
     Magnetar,
+    Venus,
+    Mars,
+    Uranus,
+    Neptune,
 }
 
 impl BodyKind {
@@ -43,6 +49,10 @@ impl BodyKind {
             Self::AtomicClockProbe => "Atomic Clock Probe",
             Self::Custom => "Custom Body",
             Self::Magnetar => "Magnetar",
+            Self::Venus => "Venus",
+            Self::Mars => "Mars",
+            Self::Uranus => "Uranus",
+            Self::Neptune => "Neptune",
         }
     }
 
@@ -237,6 +247,42 @@ impl Body {
                 body.magnetic_tilt_rad = 0.55;
                 body.is_fluid = false;
             }
+            BodyKind::Venus => {
+                body.mass = VENUS_MASS_SOLAR;
+                body.radius = VENUS_RADIUS_AU;
+                body.effective_temp_k = 735.0;
+                body.albedo = 0.76;
+                body.greenhouse_factor = 3.21;
+                body.spin_period_days = -243.025;
+                body.is_fluid = false;
+            }
+            BodyKind::Mars => {
+                body.mass = MARS_MASS_SOLAR;
+                body.radius = MARS_RADIUS_AU;
+                body.effective_temp_k = 215.0;
+                body.albedo = 0.25;
+                body.greenhouse_factor = 1.02;
+                body.spin_period_days = 1.025_957;
+                body.is_fluid = false;
+            }
+            BodyKind::Uranus => {
+                body.mass = URANUS_MASS_SOLAR;
+                body.radius = URANUS_RADIUS_AU;
+                body.effective_temp_k = 65.0;
+                body.albedo = 0.30;
+                body.greenhouse_factor = 1.15;
+                body.spin_period_days = -0.718_33;
+                body.is_fluid = true;
+            }
+            BodyKind::Neptune => {
+                body.mass = NEPTUNE_MASS_SOLAR;
+                body.radius = NEPTUNE_RADIUS_AU;
+                body.effective_temp_k = 55.0;
+                body.albedo = 0.29;
+                body.greenhouse_factor = 1.25;
+                body.spin_period_days = 0.671_25;
+                body.is_fluid = true;
+            }
         }
 
         body
@@ -252,11 +298,11 @@ impl Body {
         self.kind.is_compact()
     }
 
-    /// Capture/collision radius (uses Schwarzschild radius for black holes under scaled `c`).
+    /// Capture/collision radius (uses Schwarzschild ISCO `3 r_s` for black holes under scaled `c`).
     #[inline]
     pub fn effective_capture_radius(&self, c_au_per_day: f64) -> f64 {
         if self.kind == BodyKind::BlackHole {
-            schwarzschild_radius_au(self.mass, c_au_per_day)
+            3.0 * schwarzschild_radius_au(self.mass, c_au_per_day)
         } else {
             self.radius
         }

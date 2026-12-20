@@ -18,6 +18,10 @@ pub fn decode_body_kind(code: u8) -> BodyKind {
         11 => BodyKind::Saturn,
         12 => BodyKind::AtomicClockProbe,
         14 => BodyKind::Magnetar,
+        15 => BodyKind::Venus,
+        16 => BodyKind::Mars,
+        17 => BodyKind::Uranus,
+        18 => BodyKind::Neptune,
         _ => BodyKind::Custom,
     }
 }
@@ -39,6 +43,10 @@ pub fn encode_body_kind(kind: BodyKind) -> u8 {
         BodyKind::AtomicClockProbe => 12,
         BodyKind::Custom => 13,
         BodyKind::Magnetar => 14,
+        BodyKind::Venus => 15,
+        BodyKind::Mars => 16,
+        BodyKind::Uranus => 17,
+        BodyKind::Neptune => 18,
     }
 }
 

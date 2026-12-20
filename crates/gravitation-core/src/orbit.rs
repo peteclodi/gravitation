@@ -76,18 +76,23 @@ pub fn compute_hill_radius_au(bodies: &[Body], idx: usize) -> Option<f64> {
     Some(d * (body.mass / (3.0 * bodies[p_idx].mass)).cbrt())
 }
 
-/// Hierarchically identify the dominant parent body for a point in space.
+/// Hierarchically identify the dominant parent body for a point in space,
+/// optionally requiring Hill-sphere candidates to outweigh `new_mass`.
 ///
 /// Checks innermost containing Hill sphere first (so placing the Moon near a moving Earth
 /// selects Earth, not the Sun), falling back to strongest Newtonian acceleration `G M / r^2`.
-pub fn find_dominant_parent(bodies: &[Body], pos: Vec3) -> Option<(usize, Option<f64>)> {
+pub fn find_dominant_parent_for_mass(
+    bodies: &[Body],
+    pos: Vec3,
+    new_mass: f64,
+) -> Option<(usize, Option<f64>)> {
     if bodies.is_empty() {
         return None;
     }
 
     let mut best_hill: Option<(usize, f64)> = None;
     for (i, body) in bodies.iter().enumerate() {
-        if body.mass <= 0.0 {
+        if body.mass <= 0.0 || body.mass <= new_mass {
             continue;
         }
         if let Some(r_hill) = compute_hill_radius_au(bodies, i) {
@@ -125,7 +130,14 @@ pub fn find_dominant_parent(bodies: &[Body], pos: Vec3) -> Option<(usize, Option
     best_idx.map(|i| (i, compute_hill_radius_au(bodies, i)))
 }
 
+/// Hierarchically identify the dominant parent body for a massless point in space.
+pub fn find_dominant_parent(bodies: &[Body], pos: Vec3) -> Option<(usize, Option<f64>)> {
+    find_dominant_parent_for_mass(bodies, pos, 0.0)
+}
+
 /// Compute exact circular orbital velocity around the dominant hierarchical parent.
+/// Returns `None` when the placed body outweighs its strongest neighbor so heavy intruders
+/// (e.g., a 10 `M_sun` Black Hole dropped next to the Sun) enter at rest and pull lighter bodies in.
 pub fn compute_auto_orbit_velocity(
     bodies: &[Body],
     pos: Vec3,
@@ -133,8 +145,11 @@ pub fn compute_auto_orbit_velocity(
     retrograde: bool,
     orbital_normal: Vec3,
 ) -> Option<AutoOrbitSolution> {
-    let (parent_index, _) = find_dominant_parent(bodies, pos)?;
+    let (parent_index, _) = find_dominant_parent_for_mass(bodies, pos, new_mass)?;
     let parent = &bodies[parent_index];
+    if new_mass > parent.mass {
+        return None;
+    }
     let r_vec = pos - parent.position;
     let r = r_vec.norm();
     if r <= 0.0 {
@@ -284,7 +299,8 @@ pub fn predict_orbit_preview(
 ) -> OrbitPreview {
     const SUBSTEPS_PER_SAMPLE: usize = 8;
     let samples = num_samples.max(2);
-    let Some((parent_idx, _)) = find_dominant_parent(bodies, ghost.position) else {
+    let Some((parent_idx, _)) = find_dominant_parent_for_mass(bodies, ghost.position, ghost.mass)
+    else {
         return OrbitPreview {
             classification: OrbitClassification::FreeSpace,
             elements: None,

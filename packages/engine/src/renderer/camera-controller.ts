@@ -19,7 +19,7 @@ interface ActivePointer {
 }
 
 const MIN_DISTANCE_AU = 1e-4;
-const MAX_DISTANCE_AU = 120.0;
+const MAX_DISTANCE_AU = 180.0;
 const MIN_PITCH_RAD = 0.05;
 const MAX_PITCH_RAD = Math.PI * 0.495;
 

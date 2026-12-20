@@ -3,8 +3,8 @@ import { BodyKind, VisualScaleMode } from '../domain/enums.js';
 import { CELESTIAL_CATALOG, computeDisplayRadiusAu, getCatalogEntry } from './catalog.js';
 
 describe('CELESTIAL_CATALOG', () => {
-  it('includes all 14 astrophysical preset bodies', () => {
-    expect(CELESTIAL_CATALOG).toHaveLength(14);
+  it('includes all 18 astrophysical preset bodies including all 8 solar system planets', () => {
+    expect(CELESTIAL_CATALOG).toHaveLength(18);
     const kinds = new Set(CELESTIAL_CATALOG.map((c) => c.kind));
     expect(kinds.has(BodyKind.BlueGiant)).toBe(true);
     expect(kinds.has(BodyKind.WhiteDwarf)).toBe(true);
@@ -13,6 +13,10 @@ describe('CELESTIAL_CATALOG', () => {
     expect(kinds.has(BodyKind.Magnetar)).toBe(true);
     expect(kinds.has(BodyKind.BlackHole)).toBe(true);
     expect(kinds.has(BodyKind.AtomicClockProbe)).toBe(true);
+    expect(kinds.has(BodyKind.Venus)).toBe(true);
+    expect(kinds.has(BodyKind.Mars)).toBe(true);
+    expect(kinds.has(BodyKind.Uranus)).toBe(true);
+    expect(kinds.has(BodyKind.Neptune)).toBe(true);
   });
 
   it('preserves visual size hierarchy in Exhibit mode and exact radius in TrueScale mode', () => {

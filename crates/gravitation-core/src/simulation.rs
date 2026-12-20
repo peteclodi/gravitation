@@ -164,7 +164,11 @@ impl Simulation {
                 compute_auto_orbit_velocity(&others, position, mass, retrograde, orbital_normal)
             {
                 self.bodies[idx].velocity = sol.velocity;
+            } else {
+                self.bodies[idx].velocity = Vec3::ZERO;
             }
+        } else {
+            self.bodies[idx].velocity = Vec3::ZERO;
         }
         self.sync_after_mutation();
         true
@@ -188,16 +192,16 @@ impl Simulation {
         if self.bodies.is_empty() || dt_days == 0.0 {
             return 0.0;
         }
-        let actual_dt =
-            self.ias15
-                .step_exact_bounded(&mut self.bodies, &self.config, dt_days, max_substeps);
+        let events_ref = &mut self.events;
+        let config_ref = &self.config;
+        let actual_dt = self.ias15.step_exact_bounded_with_hook(
+            &mut self.bodies,
+            config_ref,
+            dt_days,
+            max_substeps,
+            |bodies| resolve_interactions(bodies, config_ref, events_ref),
+        );
         self.time_days += actual_dt;
-
-        let mutated = resolve_interactions(&mut self.bodies, &self.config, &mut self.events);
-        if mutated {
-            self.ias15.reset_buffers(self.bodies.len());
-            self.ias15.refresh_rates(&mut self.bodies, &self.config);
-        }
         update_radiative_temperatures(&mut self.bodies);
         actual_dt
     }

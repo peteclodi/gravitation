@@ -287,10 +287,10 @@ mod tests {
     #[test]
     fn wasm_abi_buffer_lengths_and_saturn_rings_parity() {
         let mut ws = WasmSimulation::new(1); // OurSolarSystem
-        assert_eq!(ws.body_count(), 6);
+        assert_eq!(ws.body_count(), 10);
         assert_eq!(ws.particle_count(), 1_200);
-        assert_eq!(ws.render_buffer_len(), 6 * BODY_STRIDE);
-        assert_eq!(ws.body_ids_len(), 6);
+        assert_eq!(ws.render_buffer_len(), 10 * BODY_STRIDE);
+        assert_eq!(ws.body_ids_len(), 10);
         assert_eq!(ws.particles_buffer_len(), 1_200 * PARTICLE_STRIDE);
         assert_ne!(ws.render_buffer_ptr(), 0);
         assert_ne!(ws.diagnostics_ptr(), 0);
