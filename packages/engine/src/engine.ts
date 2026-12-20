@@ -1373,6 +1373,77 @@ export class GravitationEngine {
     this.emitTelemetry(true);
   }
 
+  /**
+   * Recenter the orbit camera onto the mass-weighted gravitational center of mass
+   * (barycenter) of all bodies currently in the simulation.
+   */
+  public recenterOnCenterOfMass(): void {
+    this.sim.syncRenderBuffers({ x: 0, y: 0, z: 0 });
+    const buf = this.sim.getBodyBufferView();
+    const count = Math.floor(buf.length / BODY_BUFFER_STRIDE);
+
+    let totalMass = 0;
+    let wx = 0;
+    let wy = 0;
+    let wz = 0;
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+
+    for (let i = 0; i < count; i += 1) {
+      const base = i * BODY_BUFFER_STRIDE;
+      const x = buf[base] ?? 0;
+      const y = buf[base + 1] ?? 0;
+      const z = buf[base + 2] ?? 0;
+      const mass = buf[base + 7] ?? 0;
+      cx += x;
+      cy += y;
+      cz += z;
+      if (mass > 0) {
+        totalMass += mass;
+        wx += x * mass;
+        wy += y * mass;
+        wz += z * mass;
+      }
+    }
+
+    const centerOfMass: Vec3Data =
+      count === 0
+        ? { x: 0, y: 0, z: 0 }
+        : totalMass > 0
+          ? { x: wx / totalMass, y: wy / totalMass, z: wz / totalMass }
+          : { x: cx / count, y: cy / count, z: cz / count };
+
+    let minSafeDist = 0;
+    for (let i = 0; i < count; i += 1) {
+      const base = i * BODY_BUFFER_STRIDE;
+      const dx = (buf[base] ?? 0) - centerOfMass.x;
+      const dy = (buf[base + 1] ?? 0) - centerOfMass.y;
+      const dz = (buf[base + 2] ?? 0) - centerOfMass.z;
+      const radius = buf[base + 3] ?? 0;
+      if (Math.hypot(dx, dy, dz) < radius * 3.0) {
+        minSafeDist = Math.max(minSafeDist, radius * 4.0);
+      }
+    }
+
+    this.zoomTargetDistanceAu = null;
+    this.camera.followBody(null);
+    const currentDist = this.camera.getState().distanceAu;
+    this.camera.setState({
+      focusOriginAu: centerOfMass,
+      ...(currentDist < minSafeDist ? { distanceAu: minSafeDist } : {}),
+    });
+    this.emitTelemetry(true);
+  }
+
+  public setSpacePanActive(active: boolean): boolean {
+    if (this.flightMode === FlightMode.Spaceship) {
+      this.camera.setSpacePanActive(false);
+      return false;
+    }
+    return this.camera.setSpacePanActive(active);
+  }
+
   public getOverlays(): OverlaySettings {
     return { ...this.overlays };
   }

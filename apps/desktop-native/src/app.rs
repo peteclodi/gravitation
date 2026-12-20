@@ -18,7 +18,7 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, Wind
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 #[cfg(not(target_os = "android"))]
-use winit::window::{Fullscreen, Icon, Window, WindowId};
+use winit::window::{CursorIcon, Fullscreen, Icon, Window, WindowId};
 #[cfg(target_os = "android")]
 use winit::window::{Fullscreen, Window, WindowId};
 
@@ -449,6 +449,12 @@ impl ApplicationHandler for DesktopApp {
                 gpu.session.save_settings();
                 event_loop.exit();
             }
+            WindowEvent::Focused(false) => {
+                gpu.session.space_pan_held = false;
+                gpu.session.held_keys.clear();
+                #[cfg(not(target_os = "android"))]
+                gpu.window.set_cursor(CursorIcon::Default);
+            }
             WindowEvent::Resized(new_size) => {
                 if new_size.width == 0 || new_size.height == 0 {
                     gpu.minimized = true;
@@ -473,7 +479,7 @@ impl ApplicationHandler for DesktopApp {
                 gpu.window.request_redraw();
             }
             WindowEvent::CursorMoved { position, .. } => {
-                if !egui_resp.consumed {
+                if !egui_resp.consumed || gpu.session.space_pan_held {
                     gpu.session.on_cursor_moved(position.x, position.y, vw, vh);
                 }
             }
@@ -553,7 +559,22 @@ fn handle_key_input(gpu: &mut GpuState, key_ev: &winit::event::KeyEvent, consume
         KeyCode::KeyD | KeyCode::ArrowRight => {
             gpu.session.held_keys.right = pressed && !consumed_by_ui;
         }
-        KeyCode::KeyE | KeyCode::Space => gpu.session.held_keys.up = pressed && !consumed_by_ui,
+        KeyCode::KeyE => gpu.session.held_keys.up = pressed && !consumed_by_ui,
+        KeyCode::Space => {
+            if gpu.session.runtime.spaceship().is_active() {
+                gpu.session.held_keys.up = pressed && !consumed_by_ui;
+                gpu.session.space_pan_held = false;
+            } else {
+                gpu.session.held_keys.up = false;
+                gpu.session.space_pan_held = pressed && !consumed_by_ui;
+                #[cfg(not(target_os = "android"))]
+                gpu.window.set_cursor(if gpu.session.space_pan_held {
+                    CursorIcon::Grab
+                } else {
+                    CursorIcon::Default
+                });
+            }
+        }
         KeyCode::KeyQ => gpu.session.held_keys.down = pressed && !consumed_by_ui,
         KeyCode::ShiftLeft | KeyCode::ShiftRight => gpu.session.held_keys.boost = pressed,
         _ => {}
@@ -582,6 +603,9 @@ fn handle_key_input(gpu: &mut GpuState, key_ev: &winit::event::KeyEvent, consume
                 .apply_hud_action(HudAction::SetShowFloatingLabels(next));
         }
         KeyCode::KeyF | KeyCode::KeyZ => gpu.session.zoom_selected_shortcut(),
+        KeyCode::KeyR | KeyCode::Home => gpu
+            .session
+            .apply_hud_action(HudAction::RecenterOnCenterOfMass),
         KeyCode::Escape => gpu.session.cancel_or_exit_shortcut(),
         KeyCode::F11 => {
             let is_fs = gpu.window.fullscreen().is_some();

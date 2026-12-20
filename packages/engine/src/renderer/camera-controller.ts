@@ -67,6 +67,10 @@ export class CameraController {
   private followedBodyId: number | null = null;
   private enabled = true;
   private invertControls = false;
+  private spacePanActive = false;
+  private spacePanMoved = false;
+  private lastMouseX: number | null = null;
+  private lastMouseY: number | null = null;
 
   public constructor(element: HTMLElement, handlers: PointerGestureHandlers) {
     this.element = element;
@@ -84,7 +88,28 @@ export class CameraController {
       this.pointers.clear();
       this.primaryPointerId = null;
       this.orbitPointerId = null;
+      this.spacePanActive = false;
+      this.spacePanMoved = false;
+      this.element.style.cursor = '';
     }
+  }
+
+  /**
+   * Toggle Space+mouse-move canvas panning. Returns whether the pointer actually panned
+   * when transitioning back to `false` so a quick Space tap can still toggle pause.
+   */
+  public setSpacePanActive(active: boolean): boolean {
+    if (active) {
+      this.spacePanActive = true;
+      this.spacePanMoved = false;
+      this.element.style.cursor = 'grab';
+      return false;
+    }
+    const moved = this.spacePanMoved;
+    this.spacePanActive = false;
+    this.spacePanMoved = false;
+    this.element.style.cursor = '';
+    return moved;
   }
 
   public getState(): CameraState {
@@ -164,6 +189,13 @@ export class CameraController {
     if (!this.enabled) {
       return;
     }
+    if (event.pointerType === 'mouse') {
+      this.lastMouseX = event.clientX;
+      this.lastMouseY = event.clientY;
+      if (this.spacePanActive) {
+        return;
+      }
+    }
     this.element.setPointerCapture(event.pointerId);
     const entry: ActivePointer = {
       id: event.pointerId,
@@ -205,8 +237,28 @@ export class CameraController {
       return;
     }
     const active = this.pointers.get(event.pointerId);
+    if (this.spacePanActive && event.pointerType === 'mouse') {
+      if (this.lastMouseX !== null && this.lastMouseY !== null) {
+        const moveDx = event.clientX - this.lastMouseX;
+        const moveDy = event.clientY - this.lastMouseY;
+        if (moveDx !== 0 || moveDy !== 0) {
+          this.panByPixels(moveDx, moveDy);
+          this.spacePanMoved = true;
+          this.emit();
+        }
+      }
+      this.lastMouseX = event.clientX;
+      this.lastMouseY = event.clientY;
+      if (active !== undefined) {
+        active.x = event.clientX;
+        active.y = event.clientY;
+      }
+      return;
+    }
     if (active === undefined) {
       if (event.pointerType === 'mouse') {
+        this.lastMouseX = event.clientX;
+        this.lastMouseY = event.clientY;
         this.handlers.onPrimaryHover?.(event.clientX, event.clientY);
       }
       return;
@@ -328,5 +380,8 @@ export class CameraController {
     this.element.removeEventListener('wheel', this.handleWheel);
     this.element.removeEventListener('contextmenu', this.handleContextMenu);
     this.pointers.clear();
+    this.spacePanActive = false;
+    this.spacePanMoved = false;
+    this.element.style.cursor = '';
   }
 }

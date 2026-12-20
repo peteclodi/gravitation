@@ -83,6 +83,7 @@ pub enum HudAction {
     ZeroBarycenterMomentum,
     SetCruiseSpeed(f64),
     SpaceshipBrake,
+    RecenterOnCenterOfMass,
     CheckForUpdates,
     InstallAvailableUpdate,
 }
@@ -226,7 +227,7 @@ pub fn draw_top_bar(
             let current_title = scenario_descriptor(state.active_scenario).title;
             egui::ComboBox::from_id_salt("scenario_combo")
                 .selected_text(current_title)
-                .width(190.0)
+                .width(162.0)
                 .show_ui(ui, |ui| {
                     for desc in scenario_descriptors() {
                         if ui
@@ -244,6 +245,16 @@ pub fn draw_top_bar(
 
             if ui.button("Reset").clicked() {
                 actions.push(HudAction::ResetScenario);
+            }
+
+            if ui
+                .button("Recenter (R)")
+                .on_hover_text(
+                    "Recenter camera on the gravitational center of mass of all objects (R / Home)",
+                )
+                .clicked()
+            {
+                actions.push(HudAction::RecenterOnCenterOfMass);
             }
 
             let play_label = if state.paused { "Play" } else { "Pause" };
@@ -290,7 +301,8 @@ pub fn draw_top_bar(
                 state.show_roster = !state.show_roster;
             }
             if ui
-                .selectable_label(state.show_relativity_lab, "Relativity Lab")
+                .selectable_label(state.show_relativity_lab, "Lab")
+                .on_hover_text("Relativity Lab & Settings")
                 .clicked()
             {
                 state.show_relativity_lab = !state.show_relativity_lab;
@@ -305,7 +317,8 @@ pub fn draw_top_bar(
                 state.show_challenges = !state.show_challenges;
             }
             if ui
-                .selectable_label(state.show_conservation_hud, "Conservation")
+                .selectable_label(state.show_conservation_hud, "Laws")
+                .on_hover_text("Conservation Laws HUD")
                 .clicked()
             {
                 state.show_conservation_hud = !state.show_conservation_hud;

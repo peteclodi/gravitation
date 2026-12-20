@@ -93,6 +93,7 @@ pub struct AppSession {
     pub sim_time_sec: f32,
     pub updater: UpdateManager,
     pub exit_requested: bool,
+    pub space_pan_held: bool,
 }
 
 impl AppSession {
@@ -170,6 +171,7 @@ impl AppSession {
             sim_time_sec: 0.0,
             updater,
             exit_requested: false,
+            space_pan_held: false,
         }
     }
 
@@ -477,6 +479,7 @@ impl AppSession {
                 self.hud.state.days_per_second = warp.clamp(1e-4, 2_000.0);
             }
             HudAction::ToggleFlightMode => {
+                self.space_pan_held = false;
                 if self.hud.state.flight_mode == FlightMode::Spaceship {
                     self.runtime.spaceship_mut().enter_from_orbit_camera(
                         self.orbit_camera.focus_origin_au,
@@ -632,6 +635,14 @@ impl AppSession {
             HudAction::SpaceshipBrake => {
                 self.runtime.spaceship_mut().brake();
             }
+            HudAction::RecenterOnCenterOfMass => {
+                let (cm, min_safe_dist) = self.compute_center_of_mass_au();
+                self.orbit_camera.recenter_on(cm, min_safe_dist);
+                self.hud.state.followed_body_id = None;
+                self.hud
+                    .state
+                    .push_toast("Recentered on center of mass", 2.0);
+            }
             HudAction::CheckForUpdates => {
                 self.updater.check_for_updates_async();
                 self.hud.state.update.phase = self.updater.phase().clone();
@@ -672,7 +683,7 @@ impl AppSession {
         if pressed {
             self.left_down = true;
             self.press_start_px = self.cursor_px;
-            if self.runtime.spaceship().is_active() {
+            if self.runtime.spaceship().is_active() || self.space_pan_held {
                 return;
             }
 
@@ -778,6 +789,12 @@ impl AppSession {
             if self.left_down || self.right_down {
                 self.runtime.spaceship_mut().apply_look_delta(dx, dy);
             }
+            return;
+        }
+
+        if self.space_pan_held {
+            self.orbit_camera.pan_delta(dx, dy, viewport_h);
+            self.hud.state.followed_body_id = None;
             return;
         }
 
@@ -959,6 +976,38 @@ impl AppSession {
         if let Some(id) = self.hud.state.selected_body_id {
             self.apply_hud_action(HudAction::AutoZoomToBody(id));
         }
+    }
+
+    /// Compute mass-weighted barycenter of all bodies and a safe minimum standoff distance.
+    pub fn compute_center_of_mass_au(&self) -> (SimVec3, f64) {
+        let bodies = self.runtime.bodies();
+        if bodies.is_empty() {
+            return (SimVec3::ZERO, 0.0);
+        }
+
+        let mut total_mass = 0.0;
+        let mut weighted_pos = SimVec3::ZERO;
+        let mut centroid_pos = SimVec3::ZERO;
+        for b in bodies {
+            centroid_pos += b.position;
+            if b.mass > 0.0 {
+                total_mass += b.mass;
+                weighted_pos += b.position * b.mass;
+            }
+        }
+        let cm = if total_mass > 0.0 {
+            weighted_pos / total_mass
+        } else {
+            centroid_pos / bodies.len() as f64
+        };
+
+        let mut min_safe_dist = 0.0_f64;
+        for b in bodies {
+            if b.position.distance(cm) < b.radius * 3.0 {
+                min_safe_dist = min_safe_dist.max(b.radius * 4.0);
+            }
+        }
+        (cm, min_safe_dist)
     }
 
     pub fn cancel_or_exit_shortcut(&mut self) {

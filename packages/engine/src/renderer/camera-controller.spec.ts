@@ -267,4 +267,33 @@ describe('CameraController (mouse & multi-touch gestures)', () => {
 
     controller.dispose();
   });
+
+  it('pans canvas with Space+mouse move without clicking and suppresses placement', () => {
+    const target = new MockPointerTarget();
+    const onPrimaryDown = vi.fn();
+    const controller = new CameraController(target as unknown as HTMLElement, {
+      onPrimaryDown,
+    });
+    controller.followBody(3);
+    const startOrigin = controller.getState().focusOriginAu;
+
+    // Seed hover position, then tap Space with no move -> returns false.
+    target.dispatch('pointermove', makePointer(1, 400, 300, 0, 'mouse'));
+    controller.setSpacePanActive(true);
+    expect(controller.setSpacePanActive(false)).toBe(false);
+
+    // Hold Space, move mouse with zero buttons pressed -> pans and clears followedBodyId.
+    controller.setSpacePanActive(true);
+    target.dispatch('pointerdown', makePointer(1, 400, 300, 0, 'mouse'));
+    expect(onPrimaryDown).not.toHaveBeenCalled();
+    target.dispatch('pointermove', makePointer(1, 520, 260, 0, 'mouse'));
+
+    const panned = controller.getState();
+    expect(panned.followedBodyId).toBeNull();
+    expect(panned.focusOriginAu.x).not.toBe(startOrigin.x);
+    expect(panned.focusOriginAu.y).not.toBe(startOrigin.y);
+    expect(controller.setSpacePanActive(false)).toBe(true);
+
+    controller.dispose();
+  });
 });

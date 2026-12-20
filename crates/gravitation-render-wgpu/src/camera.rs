@@ -54,11 +54,21 @@ impl OrbitCamera {
         let h = viewport_height_px.max(1.0);
         let world_per_px = (self.distance_au * 1.1) / h;
         let (sin_y, cos_y) = self.yaw_rad.sin_cos();
-        let right = SimVec3::new(cos_y, -sin_y, 0.0);
+        let right = SimVec3::new(cos_y, sin_y, 0.0);
         let forward_xy = SimVec3::new(-sin_y, cos_y, 0.0);
         self.focus_origin_au -= right * (dx_px * world_per_px);
         self.focus_origin_au += forward_xy * (dy_px * world_per_px);
         self.followed_body_id = None;
+    }
+
+    /// Snap orbit focus onto `target_pos` (e.g., center of mass) and ensure a safe viewing distance.
+    pub fn recenter_on(&mut self, target_pos: SimVec3, min_safe_distance_au: f64) {
+        self.focus_origin_au = target_pos;
+        self.followed_body_id = None;
+        self.zoom_target_au = None;
+        if self.distance_au < min_safe_distance_au {
+            self.distance_au = min_safe_distance_au.clamp(MIN_DISTANCE_AU, MAX_DISTANCE_AU);
+        }
     }
 
     pub fn zoom_scroll(&mut self, delta_y: f64) {

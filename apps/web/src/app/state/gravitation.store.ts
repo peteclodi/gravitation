@@ -538,4 +538,12 @@ export class GravitationStore {
   public setSpacetime3DView(): void {
     this.engine?.setSpacetime3DView();
   }
+
+  public recenterOnCenterOfMass(): void {
+    this.engine?.recenterOnCenterOfMass();
+  }
+
+  public setSpacePanActive(active: boolean): boolean {
+    return this.engine?.setSpacePanActive(active) ?? false;
+  }
 }

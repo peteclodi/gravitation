@@ -79,6 +79,14 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
           <button
             type="button"
             class="hud-btn"
+            title="Center on gravitational center of mass (R / Home)"
+            (click)="store.recenterOnCenterOfMass()"
+          >
+            Recenter
+          </button>
+          <button
+            type="button"
+            class="hud-btn"
             [class.active]="t.flightMode === flightEnum.Spaceship"
             [attr.aria-pressed]="t.flightMode === flightEnum.Spaceship"
             (click)="store.toggleFlightMode()"
@@ -259,6 +267,14 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
               </button>
               <button type="button" class="hud-btn" (click)="store.setTopDownView()">2D</button>
               <button type="button" class="hud-btn" (click)="store.setSpacetime3DView()">3D</button>
+              <button
+                type="button"
+                class="hud-btn"
+                title="Center on gravitational center of mass (R / Home)"
+                (click)="store.recenterOnCenterOfMass(); store.closeControls()"
+              >
+                Recenter
+              </button>
               <button
                 type="button"
                 class="hud-btn"

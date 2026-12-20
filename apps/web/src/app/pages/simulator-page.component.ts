@@ -191,6 +191,7 @@ const SHORTCUT_KINDS: Readonly<Record<string, BodyKind>> = {
 export class SimulatorPageComponent implements OnDestroy {
   protected readonly store = inject(GravitationStore);
   private readonly viewportRef = viewChild.required<ElementRef<HTMLElement>>('viewport');
+  private spacePanHeld = false;
 
   public constructor() {
     afterNextRender(() => {
@@ -224,7 +225,10 @@ export class SimulatorPageComponent implements OnDestroy {
 
     if (event.code === 'Space') {
       event.preventDefault();
-      this.store.togglePaused();
+      if (!event.repeat) {
+        this.spacePanHeld = true;
+        this.store.setSpacePanActive(true);
+      }
       return;
     }
 
@@ -256,8 +260,15 @@ export class SimulatorPageComponent implements OnDestroy {
       case 'm':
         this.store.toggleAudio();
         break;
+      case 'home':
+        this.store.recenterOnCenterOfMass();
+        break;
       case 'r':
-        this.store.resetScenario();
+        if (event.shiftKey) {
+          this.store.resetScenario();
+        } else {
+          this.store.recenterOnCenterOfMass();
+        }
         break;
       case 'escape':
         this.store.armPlacement(null);
@@ -267,6 +278,25 @@ export class SimulatorPageComponent implements OnDestroy {
         break;
       default:
         break;
+    }
+  }
+
+  @HostListener('window:keyup', ['$event'])
+  protected onKeyUp(event: KeyboardEvent): void {
+    if (event.code === 'Space' && this.spacePanHeld) {
+      this.spacePanHeld = false;
+      const panned = this.store.setSpacePanActive(false);
+      if (!panned) {
+        this.store.togglePaused();
+      }
+    }
+  }
+
+  @HostListener('window:blur')
+  protected onWindowBlur(): void {
+    if (this.spacePanHeld) {
+      this.spacePanHeld = false;
+      this.store.setSpacePanActive(false);
     }
   }
 }

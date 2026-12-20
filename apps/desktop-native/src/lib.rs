@@ -397,4 +397,59 @@ mod tests {
         assert_eq!(session.orbit_camera.followed_body_id, Some(mercury_id));
         assert!(session.orbit_camera.focus_origin_au.distance(origin_before) < 1e-12);
     }
+
+    #[test]
+    fn recenter_on_center_of_mass_and_space_mouse_pan_work_accurately() {
+        let mut session = test_session(NativeQualityTier::High);
+        session.apply_hud_action(HudAction::LoadScenario(ScenarioKind::BlankCosmos));
+        let sun_id = session
+            .runtime
+            .add_preset_body(BodyKind::Sun, Vec3::ZERO, Vec3::ZERO);
+        let _bg_id = session.runtime.add_preset_body(
+            BodyKind::BlueGiant,
+            Vec3::new(13.0, 0.0, 0.0),
+            Vec3::ZERO,
+        );
+
+        // Exact mass-weighted barycenter: (1*0 + 12*13) / (1 + 12) = 12.0 AU.
+        session.orbit_camera.yaw_rad = 1.0;
+        session.apply_hud_action(HudAction::FollowBody(Some(sun_id)));
+        assert_eq!(session.orbit_camera.followed_body_id, Some(sun_id));
+
+        // Space + mouse move pans orthogonally to look direction and clears follow lock.
+        session.cursor_px = (640.0, 360.0);
+        session.space_pan_held = true;
+        let origin_before_pan = session.orbit_camera.focus_origin_au;
+        session.on_cursor_moved(740.0, 360.0, 1280.0, 720.0);
+        let pan_delta = session.orbit_camera.focus_origin_au - origin_before_pan;
+        let forward_xy = Vec3::new(
+            -session.orbit_camera.yaw_rad.sin(),
+            session.orbit_camera.yaw_rad.cos(),
+            0.0,
+        );
+        assert!(pan_delta.norm() > 0.1, "expected camera pan displacement");
+        assert!(
+            pan_delta.dot(forward_xy).abs() < 1e-9,
+            "horizontal pan must be orthogonal to look direction"
+        );
+        assert!(session.orbit_camera.followed_body_id.is_none());
+
+        // Left-clicking while Space-panning must not place an armed body.
+        session.hud.state.pending_place_kind = Some(BodyKind::Earth);
+        let count_before = session.runtime.body_count();
+        session.on_mouse_button(true, false, true, 1280.0, 720.0);
+        assert_eq!(session.runtime.body_count(), count_before);
+
+        // Recenter snaps straight to the barycenter (12.0, 0.0, 0.0).
+        session.space_pan_held = false;
+        session.apply_hud_action(HudAction::RecenterOnCenterOfMass);
+        assert!(
+            session
+                .orbit_camera
+                .focus_origin_au
+                .distance(Vec3::new(12.0, 0.0, 0.0))
+                < 1e-9
+        );
+        assert!(session.orbit_camera.followed_body_id.is_none());
+    }
 }
