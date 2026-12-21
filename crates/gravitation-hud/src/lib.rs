@@ -20,8 +20,8 @@ pub use format::{
 };
 pub use guard::{AdaptivePerformanceGuard, PersistedNativeSettings};
 pub use panels::{
-    CatalogTabFilter, FlightMode, HudAction, HudState, SpawnPlacementMode, ToastMessage,
-    UpdateHudState, UpdatePhase,
+    CatalogTabFilter, FlightMode, HudAction, HudState, PerfTelemetrySummary, SpawnPlacementMode,
+    ToastMessage, UpdateHudState, UpdatePhase,
 };
 pub use theme::apply_cosmic_theme;
 pub use thumbnails::{render_body_thumbnail, BodyThumbnailAtlas, THUMBNAIL_SIZE};

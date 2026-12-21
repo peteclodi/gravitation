@@ -1,6 +1,7 @@
 struct SpectacleFrameUniforms {
     view_proj: mat4x4<f32>,
     eye_rel_time: vec4<f32>, // xyz = camera eye rel position, w = time_sec
+    params: vec4<f32>,       // x = bh_raymarch_steps
 };
 
 @group(0) @binding(0) var<uniform> frame: SpectacleFrameUniforms;
@@ -98,11 +99,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         var accum_rgb = vec3<f32>(0.0);
         var accum_a = 0.0;
         var hit_horizon = false;
-        let step_len = (r_bound * 2.0) / 28.0;
+        let max_steps = clamp(i32(round(frame.params.x)), 10, 28);
+        let step_len = (r_bound * 2.0) / f32(max_steps);
         let inner_r = rs * 1.65;
         let outer_r = disk_half * 0.96;
 
         for (var i = 0; i < 28; i = i + 1) {
+            if (i >= max_steps) {
+                break;
+            }
             let r2 = max(dot(pos, pos), 1e-8);
             let r = sqrt(r2);
             if (r < rs * 1.02) {

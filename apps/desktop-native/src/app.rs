@@ -271,8 +271,27 @@ impl DesktopApp {
             gpu.session.quality.msaa_samples =
                 normalize_msaa_samples(gpu.session.quality.msaa_samples, gpu.max_msaa_samples);
             gpu.renderer
-                .set_quality(&gpu.device, gpu.session.quality.clone());
+                .set_quality(&gpu.device, &gpu.queue, gpu.session.quality.clone());
             gpu.session.quality_dirty = false;
+        }
+        if gpu.session.pending_gpu_particle_clear {
+            gpu.renderer.clear_gpu_particles();
+            gpu.session.pending_gpu_particle_clear = false;
+        }
+        if gpu.session.pending_gpu_galaxy_seed {
+            let cores: Vec<(SimVec3, SimVec3, f64)> = gpu
+                .session
+                .runtime
+                .bodies()
+                .iter()
+                .take(2)
+                .map(|b| (b.position, b.velocity, b.mass))
+                .collect();
+            if cores.len() >= 2 {
+                let seeded = gpu.renderer.seed_gpu_galaxies(&gpu.queue, &cores);
+                diag::log_info(&format!("Seeded {seeded} GPU compute galaxy stars"));
+            }
+            gpu.session.pending_gpu_galaxy_seed = false;
         }
         if gpu.session.cleared_all_trails {
             gpu.renderer.clear_trails();
@@ -328,6 +347,7 @@ impl DesktopApp {
                 label: Some("gravitation_desktop_frame"),
             });
 
+        let encode_t0 = Instant::now();
         gpu.renderer.encode_frame(
             &gpu.device,
             &gpu.queue,
@@ -338,6 +358,20 @@ impl DesktopApp {
             dt_days,
             gpu.session.sim_time_sec,
         );
+        let encode_ms = encode_t0.elapsed().as_secs_f32() * 1000.0;
+        let stats = gpu.renderer.last_perf_stats();
+        let perf = &mut gpu.session.hud.state.perf_telemetry;
+        perf.render_ms = if perf.render_ms <= 0.0 {
+            encode_ms
+        } else {
+            perf.render_ms * 0.85 + encode_ms * 0.15
+        };
+        perf.draw_calls = stats.draw_calls;
+        perf.gpu_particles = stats.gpu_particles;
+        perf.cpu_particles = stats.cpu_particles;
+        perf.hdr_width = stats.hdr_width;
+        perf.hdr_height = stats.hdr_height;
+        perf.compute_active = stats.compute_active;
 
         let scale_factor = (gpu.window.scale_factor() as f32).clamp(0.5, 4.0);
         let screen = egui_wgpu::ScreenDescriptor {
@@ -466,7 +500,7 @@ impl ApplicationHandler for DesktopApp {
                 gpu.surface_config.width = w;
                 gpu.surface_config.height = h;
                 gpu.surface.configure(&gpu.device, &gpu.surface_config);
-                gpu.renderer.resize(&gpu.device, w, h);
+                gpu.renderer.resize(&gpu.device, &gpu.queue, w, h);
             }
             WindowEvent::RedrawRequested => {
                 if let Err(err) = Self::render_frame(gpu, event_loop, self.config.smoke_test_frames)
@@ -817,6 +851,7 @@ fn try_init_candidate(
         }
     };
     session.quality = renderer.quality().clone();
+    session.gpu_compute_available = renderer.has_gpu_compute_pipeline();
 
     let hud_renderer = HudWgpuRenderer::new(&device, surface_format);
     let _ = device.poll(wgpu::PollType::Wait {

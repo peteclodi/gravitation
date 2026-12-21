@@ -2,8 +2,9 @@ struct ParticleUniforms {
     view_proj: mat4x4<f32>,
     cam_right: vec4<f32>,      // xyz = camera right, w = particle base size
     cam_up: vec4<f32>,         // xyz = camera up, w = unused
-    saturn_pos_rad: vec4<f32>, // xyz = Saturn rel pos, w = Saturn radius (0 if absent)
+    saturn_pos_rad: vec4<f32>,   // xyz = Saturn rel pos, w = Saturn radius (0 if absent)
     primary_star_pos: vec4<f32>, // xyz = primary star rel pos, w = active (0/1)
+    origin_offset: vec4<f32>,    // xyz = camera origin (AU) subtracted for GPU-resident buffer, w = size boost
 };
 
 @group(0) @binding(0) var<uniform> params: ParticleUniforms;
@@ -30,9 +31,11 @@ fn vs_main(
     );
     let corner = corners[vid];
     let temp = clamp(inst_pos_temp.w, 0.0, 1.0);
+    let rel_pos = inst_pos_temp.xyz - params.origin_offset.xyz;
+    let size_boost = max(params.origin_offset.w, 1.0);
     // Delicate icy sparkle particles sit inside analytical ring_disk.wgsl sheets without confetti.
-    let size = params.cam_right.w * mix(0.22, 1.65, smoothstep(0.05, 0.45, temp));
-    let world = inst_pos_temp.xyz
+    let size = params.cam_right.w * mix(0.22, 1.65, smoothstep(0.05, 0.45, temp)) * size_boost;
+    let world = rel_pos
         + params.cam_right.xyz * (corner.x * size)
         + params.cam_up.xyz * (corner.y * size);
 

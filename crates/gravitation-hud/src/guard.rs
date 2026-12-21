@@ -15,6 +15,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_render_scale() -> f32 {
+    1.0
+}
+
 /// User & auto-tuned native settings persisted as JSON to OS app-data storage.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::struct_excessive_bools)]
@@ -24,6 +28,8 @@ pub struct PersistedNativeSettings {
     pub enable_hdr_bloom: bool,
     pub enable_gravitational_lensing: bool,
     pub max_particles: usize,
+    #[serde(default = "default_render_scale")]
+    pub render_scale: f32,
     pub show_spacetime_grid: bool,
     pub show_orbit_trails: bool,
     #[serde(default = "default_true")]
@@ -57,6 +63,7 @@ impl PersistedNativeSettings {
             enable_hdr_bloom: quality.enable_hdr_bloom,
             enable_gravitational_lensing: quality.enable_gravitational_lensing,
             max_particles: quality.max_particles,
+            render_scale: quality.render_scale,
             show_spacetime_grid: quality.show_spacetime_grid,
             show_orbit_trails: quality.show_orbit_trails,
             show_habitable_zone: quality.show_habitable_zone,
@@ -85,6 +92,11 @@ impl PersistedNativeSettings {
         quality.enable_hdr_bloom = self.enable_hdr_bloom;
         quality.enable_gravitational_lensing = self.enable_gravitational_lensing;
         quality.max_particles = self.max_particles.clamp(2_000, 250_000);
+        quality.render_scale = if self.render_scale.is_finite() {
+            self.render_scale.clamp(0.5, 1.0)
+        } else {
+            1.0
+        };
         quality.show_spacetime_grid = self.show_spacetime_grid;
         quality.show_orbit_trails = self.show_orbit_trails;
         quality.show_habitable_zone = self.show_habitable_zone;
@@ -230,5 +242,45 @@ impl AdaptivePerformanceGuard {
         }
 
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_scale_defaults_for_legacy_json_and_round_trips() {
+        let legacy_json = r#"{
+            "tier_code": 2,
+            "msaa_samples": 1,
+            "enable_hdr_bloom": true,
+            "enable_gravitational_lensing": true,
+            "max_particles": 25000,
+            "show_spacetime_grid": false,
+            "show_orbit_trails": true,
+            "invert_controls": false,
+            "audio_muted": true,
+            "auto_downgraded": false
+        }"#;
+        let legacy: PersistedNativeSettings =
+            serde_json::from_str(legacy_json).expect("legacy settings json must parse");
+        assert!((legacy.render_scale - 1.0).abs() < 1e-6);
+
+        let mut quality = RenderQualitySettings::for_tier(NativeQualityTier::High);
+        quality.render_scale = 0.75;
+        let saved = PersistedNativeSettings::from_state(&quality, false, true, false);
+        let raw = serde_json::to_string(&saved).expect("serialize");
+        let parsed: PersistedNativeSettings = serde_json::from_str(&raw).expect("deserialize");
+        assert!((parsed.render_scale - 0.75).abs() < 1e-6);
+
+        let mut applied = RenderQualitySettings::for_tier(NativeQualityTier::Ultra);
+        parsed.apply_to_quality(&mut applied);
+        assert!((applied.render_scale - 0.75).abs() < 1e-6);
+
+        let mut clamped_low = parsed.clone();
+        clamped_low.render_scale = 0.1;
+        clamped_low.apply_to_quality(&mut applied);
+        assert!((applied.render_scale - 0.5).abs() < 1e-6);
     }
 }

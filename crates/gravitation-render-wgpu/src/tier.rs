@@ -29,6 +29,9 @@ pub struct RenderQualitySettings {
     pub enable_compute_particles: bool,
     pub max_particles: usize,
     pub spacetime_grid_segments: usize,
+    pub render_scale: f32,
+    pub bloom_mips: usize,
+    pub bh_raymarch_steps: u32,
     pub show_spacetime_grid: bool,
     pub show_orbit_trails: bool,
     pub show_saturn_rings: bool,
@@ -57,6 +60,9 @@ impl RenderQualitySettings {
                 enable_compute_particles: true,
                 max_particles: 120_000,
                 spacetime_grid_segments: 192,
+                render_scale: 1.0,
+                bloom_mips: 4,
+                bh_raymarch_steps: 28,
                 show_spacetime_grid: false,
                 show_orbit_trails: true,
                 show_saturn_rings: true,
@@ -73,6 +79,9 @@ impl RenderQualitySettings {
                 enable_compute_particles: true,
                 max_particles: 25_000,
                 spacetime_grid_segments: 128,
+                render_scale: 0.90,
+                bloom_mips: 3,
+                bh_raymarch_steps: 18,
                 show_spacetime_grid: false,
                 show_orbit_trails: true,
                 show_saturn_rings: true,
@@ -89,6 +98,9 @@ impl RenderQualitySettings {
                 enable_compute_particles: true,
                 max_particles: 10_000,
                 spacetime_grid_segments: 64,
+                render_scale: 0.75,
+                bloom_mips: 2,
+                bh_raymarch_steps: 12,
                 show_spacetime_grid: false,
                 show_orbit_trails: true,
                 show_saturn_rings: true,
@@ -215,6 +227,26 @@ pub fn step_down_quality(settings: &mut RenderQualitySettings) -> bool {
     }
     if settings.msaa_samples > 1 {
         settings.msaa_samples = 1;
+        return true;
+    }
+    if settings.render_scale > 0.85 {
+        settings.render_scale = 0.80;
+        return true;
+    }
+    if settings.render_scale > 0.72 {
+        settings.render_scale = 0.68;
+        return true;
+    }
+    if settings.bh_raymarch_steps > 16 {
+        settings.bh_raymarch_steps = 14;
+        return true;
+    }
+    if settings.bh_raymarch_steps > 12 {
+        settings.bh_raymarch_steps = 12;
+        return true;
+    }
+    if settings.bloom_mips > 2 {
+        settings.bloom_mips = 2;
         return true;
     }
     if settings.enable_hdr_bloom {

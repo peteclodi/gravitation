@@ -78,6 +78,7 @@ pub enum HudAction {
     SetInvertControls(bool),
     SetAudioMuted(bool),
     SetQualityTier(NativeQualityTier),
+    SetRenderScale(f32),
     ResetAutoTunedSettings,
     ResetChallenges,
     ZeroBarycenterMomentum,
@@ -129,6 +130,19 @@ impl Default for UpdateHudState {
     }
 }
 
+/// Live CPU/GPU timing & resource telemetry displayed in Relativity Lab.
+#[derive(Debug, Copy, Clone, Default, PartialEq)]
+pub struct PerfTelemetrySummary {
+    pub sim_ms: f32,
+    pub render_ms: f32,
+    pub draw_calls: u32,
+    pub gpu_particles: usize,
+    pub cpu_particles: usize,
+    pub hdr_width: u32,
+    pub hdr_height: u32,
+    pub compute_active: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct ToastMessage {
     pub text: String,
@@ -162,6 +176,7 @@ pub struct HudState {
     pub auto_downgraded: bool,
     pub toast: Option<ToastMessage>,
     pub update: UpdateHudState,
+    pub perf_telemetry: PerfTelemetrySummary,
 }
 
 impl Default for HudState {
@@ -190,6 +205,7 @@ impl Default for HudState {
             auto_downgraded: false,
             toast: None,
             update: UpdateHudState::default(),
+            perf_telemetry: PerfTelemetrySummary::default(),
         }
     }
 }
@@ -713,6 +729,60 @@ fn draw_relativity_lab_contents(
             }
         }
     });
+
+    let mut render_scale_pct = (quality.render_scale.clamp(0.5, 1.0) * 100.0).round();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("3D Render Scale").color(TEXT_MUTED).small());
+        let resp = ui.add(
+            egui::Slider::new(&mut render_scale_pct, 50.0..=100.0)
+                .step_by(5.0)
+                .suffix("%"),
+        );
+        if resp.changed() {
+            actions.push(HudAction::SetRenderScale(render_scale_pct / 100.0));
+        }
+    });
+
+    let perf = state.perf_telemetry;
+    ui.add_space(2.0);
+    ui.label(
+        RichText::new("LIVE PERFORMANCE")
+            .color(ACCENT_CYAN)
+            .small()
+            .strong(),
+    );
+    ui.label(
+        RichText::new(format!(
+            "Sim {:.2} ms • Render {:.2} ms",
+            perf.sim_ms, perf.render_ms
+        ))
+        .color(TEXT_MUTED)
+        .monospace()
+        .small(),
+    );
+    ui.label(
+        RichText::new(format!(
+            "HDR {}×{} • {} draws",
+            perf.hdr_width, perf.hdr_height, perf.draw_calls
+        ))
+        .color(TEXT_MUTED)
+        .monospace()
+        .small(),
+    );
+    let mode_tag = if perf.compute_active {
+        " (WGSL Compute)"
+    } else {
+        ""
+    };
+    ui.label(
+        RichText::new(format!(
+            "Particles: {} GPU / {} CPU{mode_tag}",
+            perf.gpu_particles, perf.cpu_particles
+        ))
+        .color(TEXT_MUTED)
+        .monospace()
+        .small(),
+    );
 
     if state.auto_downgraded {
         ui.label(

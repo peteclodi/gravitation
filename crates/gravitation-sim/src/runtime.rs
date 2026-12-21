@@ -81,6 +81,7 @@ pub struct SimRuntime {
     preview_world_f32: Vec<f32>,
     preview_elements_f64: [f64; PREVIEW_ELEMENTS_LEN],
     event_seed: u64,
+    skip_cpu_galaxy_particles: bool,
 }
 
 impl SimRuntime {
@@ -105,6 +106,7 @@ impl SimRuntime {
             preview_world_f32: Vec::new(),
             preview_elements_f64: [0.0; PREVIEW_ELEMENTS_LEN],
             event_seed: 0xA5A5_5A5A_1234_5678,
+            skip_cpu_galaxy_particles: false,
         };
         instance.record_gw_sample();
         instance.spawn_scenario_decorations(scenario);
@@ -238,7 +240,7 @@ impl SimRuntime {
                     0x000A_9777,
                 );
             }
-        } else if kind == ScenarioKind::CollidingGalaxies {
+        } else if kind == ScenarioKind::CollidingGalaxies && !self.skip_cpu_galaxy_particles {
             let cores: Vec<(Vec3, Vec3, f64)> = self
                 .sim
                 .bodies()
@@ -277,6 +279,10 @@ impl SimRuntime {
 
     pub fn set_max_particles(&mut self, max_particles: usize) {
         self.particles.set_max_particles(max_particles);
+    }
+
+    pub fn set_gpu_galaxy_offload(&mut self, enabled: bool) {
+        self.skip_cpu_galaxy_particles = enabled;
     }
 
     pub fn step(&mut self, dt_days: f64) {

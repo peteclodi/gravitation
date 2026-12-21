@@ -12,9 +12,9 @@ pub use mesh::{
     build_spacetime_grid_indices, build_uv_sphere, GridVertex, LineVertex, SphereVertex,
 };
 pub use renderer::{
-    supported_msaa_samples, supports_hdr_render_and_filter, GravitationRenderer, BLOOM_WGSL,
-    BODY_PBR_WGSL, LENSING_TONEMAP_WGSL, LINES_WGSL, PARTICLES_WGSL, PARTICLE_COMPUTE_WGSL,
-    RING_DISK_WGSL, SKYBOX_WGSL, SPACETIME_GRID_WGSL, SPECTACLE_WGSL,
+    supported_msaa_samples, supports_hdr_render_and_filter, GravitationRenderer, RenderPerfStats,
+    BLOOM_WGSL, BODY_PBR_WGSL, LENSING_TONEMAP_WGSL, LINES_WGSL, PARTICLES_WGSL,
+    PARTICLE_COMPUTE_WGSL, RING_DISK_WGSL, SKYBOX_WGSL, SPACETIME_GRID_WGSL, SPECTACLE_WGSL,
 };
 pub use textures::{
     decode_all_atlas_layers, generate_mipmaps_rgba8, MipLevel, PlanetTextureAtlas, PlanetTextureId,
@@ -241,13 +241,81 @@ mod tests {
         );
         queue.submit(Some(encoder.finish()));
 
-        renderer.resize(&device, 640, 360);
-        renderer.set_quality(
-            &device,
-            RenderQualitySettings::for_tier(NativeQualityTier::High),
-        );
+        renderer.resize(&device, &queue, 640, 360);
+        let mut high_q = RenderQualitySettings::for_tier(NativeQualityTier::High);
+        high_q.render_scale = 0.75;
+        renderer.set_quality(&device, &queue, high_q);
         assert_eq!(renderer.quality().tier, NativeQualityTier::High);
         assert_eq!(renderer.quality().msaa_samples, 1);
+
+        let stats_after_first = renderer.last_perf_stats();
+        assert!(stats_after_first.draw_calls > 0);
+        assert_eq!(stats_after_first.hdr_width, 240);
+        assert_eq!(stats_after_first.hdr_height, 135);
+
+        let mut encoder2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("noop_frame_scaled"),
+        });
+        let target2 = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("noop_target_640"),
+            size: wgpu::Extent3d {
+                width: 640,
+                height: 360,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view2 = target2.create_view(&wgpu::TextureViewDescriptor::default());
+        renderer.encode_frame(
+            &device,
+            &queue,
+            &mut encoder2,
+            &view2,
+            &runtime,
+            &cam,
+            1.0,
+            0.6,
+        );
+        queue.submit(Some(encoder2.finish()));
+        let stats_scaled = renderer.last_perf_stats();
+        assert_eq!(stats_scaled.hdr_width, 480);
+        assert_eq!(stats_scaled.hdr_height, 270);
+
+        let mut ultra_q = RenderQualitySettings::for_tier(NativeQualityTier::Ultra);
+        ultra_q.max_particles = 10_000;
+        if let Ok(mut renderer_gpu) = GravitationRenderer::new_with_limits(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            320,
+            180,
+            ultra_q,
+            1,
+        ) {
+            if renderer_gpu.supports_gpu_compute_particles() {
+                let cores = [
+                    (SimVec3::new(-12.0, 0.0, 0.0), SimVec3::ZERO, 100.0),
+                    (SimVec3::new(12.0, 0.0, 0.0), SimVec3::ZERO, 80.0),
+                ];
+                let seeded = renderer_gpu.seed_gpu_galaxies(&queue, &cores);
+                assert_eq!(seeded, 10_000);
+                assert_eq!(renderer_gpu.gpu_particle_count(), 10_000);
+                let mut enc3 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("noop_frame_compute"),
+                });
+                renderer_gpu
+                    .encode_frame(&device, &queue, &mut enc3, &view, &runtime, &cam, 1.0, 0.7);
+                queue.submit(Some(enc3.finish()));
+                let cs = renderer_gpu.last_perf_stats();
+                assert_eq!(cs.gpu_particles, 10_000);
+                assert!(cs.compute_active);
+            }
+        }
 
         let mut no_compute = RenderQualitySettings::for_tier(NativeQualityTier::High);
         no_compute.enable_compute_particles = false;

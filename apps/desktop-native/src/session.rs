@@ -89,6 +89,9 @@ pub struct AppSession {
     pub quality_dirty: bool,
     pub cleared_trail_body: Option<u64>,
     pub cleared_all_trails: bool,
+    pub gpu_compute_available: bool,
+    pub pending_gpu_galaxy_seed: bool,
+    pub pending_gpu_particle_clear: bool,
     pub pending_visual_events: Vec<SimEvent>,
     pub sim_time_sec: f32,
     pub updater: UpdateManager,
@@ -173,6 +176,9 @@ impl AppSession {
             quality_dirty: false,
             cleared_trail_body: None,
             cleared_all_trails: false,
+            gpu_compute_available: false,
+            pending_gpu_galaxy_seed: false,
+            pending_gpu_particle_clear: false,
             pending_visual_events: Vec::new(),
             sim_time_sec: 0.0,
             updater,
@@ -243,7 +249,15 @@ impl AppSession {
             (self.hud.state.days_per_second * f64::from(clamped_dt)).min(12.0)
         };
         if dt_days > 0.0 {
+            let t0 = std::time::Instant::now();
             self.runtime.step(dt_days);
+            let sim_ms = t0.elapsed().as_secs_f32() * 1000.0;
+            let prev = self.hud.state.perf_telemetry.sim_ms;
+            self.hud.state.perf_telemetry.sim_ms = if prev <= 0.0 {
+                sim_ms
+            } else {
+                prev * 0.85 + sim_ms * 0.15
+            };
         }
 
         // Drain astrophysical events for audio cues, HUD toasts, and challenge tracking.
@@ -447,13 +461,19 @@ impl AppSession {
         match action {
             HudAction::LoadScenario(kind) => {
                 let desc = scenario_descriptor(kind);
+                let use_gpu_galaxies = kind == ScenarioKind::CollidingGalaxies
+                    && self.gpu_compute_available
+                    && self.quality.enable_compute_particles;
                 let budget = if kind == ScenarioKind::CollidingGalaxies {
-                    self.quality.max_particles.min(30_000)
+                    self.quality.max_particles.min(100_000)
                 } else {
                     8_000
                 };
                 self.runtime.set_max_particles(budget);
+                self.runtime.set_gpu_galaxy_offload(use_gpu_galaxies);
                 self.runtime.load_scenario(kind);
+                self.pending_gpu_galaxy_seed = use_gpu_galaxies;
+                self.pending_gpu_particle_clear = !use_gpu_galaxies;
                 self.runtime
                     .set_relativity_mode(desc.default_relativity_mode);
                 self.runtime.set_speed_of_light_scale(desc.default_c_scale);
@@ -613,19 +633,51 @@ impl AppSession {
                 next.show_orbit_trails = self.quality.show_orbit_trails;
                 next.show_habitable_zone = self.quality.show_habitable_zone;
                 next.show_floating_labels = self.quality.show_floating_labels;
+                next.enable_compute_particles =
+                    next.enable_compute_particles && self.gpu_compute_available;
                 self.quality = next;
                 self.runtime.set_max_particles(self.quality.max_particles);
                 self.perf_guard.set_auto_downgraded(false);
                 self.hud.state.auto_downgraded = false;
                 self.quality_dirty = true;
+                if self.hud.state.active_scenario == ScenarioKind::CollidingGalaxies {
+                    let use_gpu =
+                        self.gpu_compute_available && self.quality.enable_compute_particles;
+                    self.runtime.set_gpu_galaxy_offload(use_gpu);
+                    self.runtime.load_scenario(ScenarioKind::CollidingGalaxies);
+                    self.pending_gpu_galaxy_seed = use_gpu;
+                    self.pending_gpu_particle_clear = !use_gpu;
+                }
                 self.save_settings();
+            }
+            HudAction::SetRenderScale(scale) => {
+                let clamped = if scale.is_finite() {
+                    scale.clamp(0.5, 1.0)
+                } else {
+                    1.0
+                };
+                if (self.quality.render_scale - clamped).abs() > 0.004 {
+                    self.quality.render_scale = clamped;
+                    self.quality_dirty = true;
+                    self.save_settings();
+                }
             }
             HudAction::ResetAutoTunedSettings => {
                 self.quality = self.baseline_quality.clone();
+                self.quality.enable_compute_particles =
+                    self.quality.enable_compute_particles && self.gpu_compute_available;
                 self.runtime.set_max_particles(self.quality.max_particles);
                 self.perf_guard.set_auto_downgraded(false);
                 self.hud.state.auto_downgraded = false;
                 self.quality_dirty = true;
+                if self.hud.state.active_scenario == ScenarioKind::CollidingGalaxies {
+                    let use_gpu =
+                        self.gpu_compute_available && self.quality.enable_compute_particles;
+                    self.runtime.set_gpu_galaxy_offload(use_gpu);
+                    self.runtime.load_scenario(ScenarioKind::CollidingGalaxies);
+                    self.pending_gpu_galaxy_seed = use_gpu;
+                    self.pending_gpu_particle_clear = !use_gpu;
+                }
                 self.hud
                     .state
                     .push_toast("Restored hardware-detected quality tier", 3.0);

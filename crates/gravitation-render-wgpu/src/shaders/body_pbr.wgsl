@@ -14,16 +14,7 @@ struct BodyFrameUniforms {
     _pad2: u32,
 };
 
-struct BodyInstance {
-    pos_radius: vec4<f32>,     // xyz = rel pos, w = display radius
-    color_emissive: vec4<f32>, // rgb = linear tint/accent, w = emissive strength
-    params: vec4<f32>,         // x = spin_phase, y = axial_tilt_rad, z = tex_index (-1 proc), w = body_kind_code
-    extra: vec4<f32>,          // x = temp_k, y = selected (0/1), z = magnetic_tilt, w = luminosity
-    orientation: vec4<f32>,    // x = precession_rad
-};
-
 @group(0) @binding(0) var<uniform> frame: BodyFrameUniforms;
-@group(0) @binding(1) var<uniform> body: BodyInstance;
 @group(1) @binding(0) var planet_tex: texture_2d_array<f32>;
 @group(1) @binding(1) var planet_samp: sampler;
 
@@ -31,6 +22,11 @@ struct VsIn {
     @location(0) pos: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    @location(3) inst_pos_radius: vec4<f32>,     // xyz = rel pos, w = display radius
+    @location(4) inst_color_emissive: vec4<f32>, // rgb = linear tint/accent, w = emissive strength
+    @location(5) inst_params: vec4<f32>,         // x = spin_phase, y = axial_tilt_rad, z = tex_index, w = body_kind_code
+    @location(6) inst_extra: vec4<f32>,          // x = temp_k, y = selected, z = magnetic_tilt, w = luminosity
+    @location(7) inst_orientation: vec4<f32>,    // x = precession_rad
 };
 
 struct VsOut {
@@ -39,6 +35,10 @@ struct VsOut {
     @location(1) world_normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) local_pos: vec3<f32>,
+    @location(4) @interpolate(flat) inst_pos_radius: vec4<f32>,
+    @location(5) @interpolate(flat) inst_color_emissive: vec4<f32>,
+    @location(6) @interpolate(flat) inst_params: vec4<f32>,
+    @location(7) @interpolate(flat) inst_extra: vec4<f32>,
 };
 
 fn rot_z(v: vec3<f32>, a: f32) -> vec3<f32> {
@@ -55,20 +55,24 @@ fn rot_x(v: vec3<f32>, a: f32) -> vec3<f32> {
 
 @vertex
 fn vs_main(in: VsIn) -> VsOut {
-    let spun = rot_z(in.pos, body.params.x);
-    let tilted = rot_x(spun, body.params.y);
-    let oriented = rot_z(tilted, body.orientation.x);
-    let n_spun = rot_z(in.normal, body.params.x);
-    let n_tilted = rot_x(n_spun, body.params.y);
-    let n_oriented = rot_z(n_tilted, body.orientation.x);
+    let spun = rot_z(in.pos, in.inst_params.x);
+    let tilted = rot_x(spun, in.inst_params.y);
+    let oriented = rot_z(tilted, in.inst_orientation.x);
+    let n_spun = rot_z(in.normal, in.inst_params.x);
+    let n_tilted = rot_x(n_spun, in.inst_params.y);
+    let n_oriented = rot_z(n_tilted, in.inst_orientation.x);
 
-    let world = body.pos_radius.xyz + oriented * body.pos_radius.w;
+    let world = in.inst_pos_radius.xyz + oriented * in.inst_pos_radius.w;
     var out: VsOut;
     out.clip_pos = frame.view_proj * vec4<f32>(world, 1.0);
     out.world_pos = world;
     out.world_normal = normalize(n_oriented);
     out.uv = in.uv;
     out.local_pos = in.pos;
+    out.inst_pos_radius = in.inst_pos_radius;
+    out.inst_color_emissive = in.inst_color_emissive;
+    out.inst_params = in.inst_params;
+    out.inst_extra = in.inst_extra;
     return out;
 }
 
@@ -168,9 +172,9 @@ fn procedural_moon_albedo(kind_code: i32, lp: vec3<f32>, time: f32) -> vec3<f32>
     return mix(haze_a, haze_b, smoothstep(0.2, 0.8, band * 0.65 + n2 * 0.35));
 }
 
-fn saturn_ring_shadow(world_pos: vec3<f32>, light_dir: vec3<f32>, tilt: f32) -> f32 {
+fn saturn_ring_shadow(world_pos: vec3<f32>, light_dir: vec3<f32>, tilt: f32, center_rad: vec4<f32>) -> f32 {
     // Transform hit point and ray into Saturn's un-tilted ring frame (ring plane is z = 0).
-    let rel = world_pos - body.pos_radius.xyz;
+    let rel = world_pos - center_rad.xyz;
     let p_local = rot_x(rel, -tilt);
     let d_local = rot_x(light_dir, -tilt);
     if (abs(d_local.z) < 1e-4) {
@@ -181,7 +185,7 @@ fn saturn_ring_shadow(world_pos: vec3<f32>, light_dir: vec3<f32>, tilt: f32) -> 
         return 1.0;
     }
     let hit = p_local + d_local * t;
-    let r_norm = length(hit.xy) / max(body.pos_radius.w, 1e-6);
+    let r_norm = length(hit.xy) / max(center_rad.w, 1e-6);
     if (r_norm < 1.24 || r_norm > 2.35) {
         return 1.0;
     }
@@ -198,8 +202,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let n = normalize(in.world_normal);
     let v = normalize(frame.eye_rel.xyz - in.world_pos);
     let ndotv = clamp(dot(n, v), 0.0, 1.0);
-    let tex_idx = i32(round(body.params.z));
-    let kind_code = i32(round(body.params.w));
+    let tex_idx = i32(round(in.inst_params.z));
+    let kind_code = i32(round(in.inst_params.w));
     let time = frame.eye_rel.w;
 
     // Black Hole: pitch-black event horizon shadow + luminous 1.5 r_s photon ring.
@@ -209,14 +213,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let photon_color = vec3<f32>(1.65, 0.92, 0.42) * rim * swirl * 2.8;
         let core_mask = smoothstep(0.05, 0.26, 1.0 - ndotv);
         var out_bh = photon_color * core_mask;
-        if (body.extra.y > 0.5) {
+        if (in.inst_extra.y > 0.5) {
             out_bh += vec3<f32>(0.25, 0.75, 1.0) * pow(1.0 - ndotv, 3.0) * 0.6;
         }
         return vec4<f32>(out_bh, 1.0);
     }
 
     // Stars & emissive compact remnants (Blue Giant, Sun, Red Dwarf, White Dwarf, Neutron Star, Pulsar).
-    let is_emissive = body.color_emissive.w > 0.01;
+    let is_emissive = in.inst_color_emissive.w > 0.01;
     if (is_emissive) {
         // Calibrated HDR boiling SDO Sun: stays in 0.42..1.65 so ACES keeps rich orange/amber fire!
         if (kind_code == 1) {
@@ -250,13 +254,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let limb = 0.38 + 0.62 * pow(ndotv, 0.52);
             let chromo_rim = pow(1.0 - ndotv, 2.8) * vec3<f32>(1.15, 0.28, 0.04) * 0.92;
             var out_sun = sun_c * limb + chromo_rim;
-            if (body.extra.y > 0.5) {
+            if (in.inst_extra.y > 0.5) {
                 out_sun += vec3<f32>(0.3, 0.9, 1.0) * pow(1.0 - ndotv, 3.0) * 0.7;
             }
             return vec4<f32>(out_sun, 1.0);
         }
 
-        var base_col = body.color_emissive.rgb;
+        var base_col = in.inst_color_emissive.rgb;
         let p_dir = normalize(in.local_pos);
         if (tex_idx >= 0) {
             let drift_uv = vec2<f32>(in.uv.x + time * 0.004, in.uv.y);
@@ -268,32 +272,32 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             base_col *= plasma;
         }
         let limb = 0.44 + 0.56 * pow(ndotv, 0.48);
-        let corona_rim = pow(1.0 - ndotv, 2.6) * body.color_emissive.rgb * 0.88;
-        let hdr_gain = clamp(body.color_emissive.w * 0.62, 0.8, 1.9);
+        let corona_rim = pow(1.0 - ndotv, 2.6) * in.inst_color_emissive.rgb * 0.88;
+        let hdr_gain = clamp(in.inst_color_emissive.w * 0.62, 0.8, 1.9);
         var out_star = base_col * limb * hdr_gain + corona_rim;
 
         // Pulsar magnetic pole hotspots.
         if (kind_code == 8) {
-            let pole_axis = normalize(vec3<f32>(sin(body.extra.z), 0.0, cos(body.extra.z)));
+            let pole_axis = normalize(vec3<f32>(sin(in.inst_extra.z), 0.0, cos(in.inst_extra.z)));
             let pole = pow(abs(dot(p_dir, pole_axis)), 18.0);
             out_star += vec3<f32>(1.2, 2.2, 3.2) * pole * 2.5;
         }
         // Magnetar ultra-magnetized dipole glow & starquake flare pulses.
         if (kind_code == 14) {
-            let pole_axis = normalize(vec3<f32>(sin(body.extra.z), 0.0, cos(body.extra.z)));
+            let pole_axis = normalize(vec3<f32>(sin(in.inst_extra.z), 0.0, cos(in.inst_extra.z)));
             let pole = pow(abs(dot(p_dir, pole_axis)), 10.0);
             let quake = pow(0.5 + 0.5 * sin(time * 5.0), 6.0);
             out_star += vec3<f32>(2.8, 0.9, 3.6) * (pole * 2.2 + quake * 1.4);
         }
 
-        if (body.extra.y > 0.5) {
+        if (in.inst_extra.y > 0.5) {
             out_star += vec3<f32>(0.3, 0.9, 1.0) * pow(1.0 - ndotv, 3.0) * 0.7;
         }
         return vec4<f32>(out_star, 1.0);
     }
 
     // Lit PBR planets and moons.
-    var albedo = body.color_emissive.rgb;
+    var albedo = in.inst_color_emissive.rgb;
     var is_ocean = 0.0;
     var n_shaded = n;
     if (kind_code >= 19 && kind_code <= 23) {
@@ -324,7 +328,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var boil_factor = 0.0;
     var lava_emit = vec3<f32>(0.0);
     if (kind_code == 5) {
-        let temp_k = body.extra.x;
+        let temp_k = in.inst_extra.x;
         freeze_factor = 1.0 - smoothstep(235.0, 273.0, temp_k);
         boil_factor = smoothstep(355.0, 430.0, temp_k);
         // Subtract time offset so cloud features advance toward increasing u (west -> east).
@@ -357,7 +361,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let l = normalize(to_star);
         var ndotl = max(dot(n_shaded, l), 0.0);
         if (kind_code == 11 && ndotl > 0.0) {
-            ndotl *= saturn_ring_shadow(in.world_pos, l, body.params.y);
+            ndotl *= saturn_ring_shadow(in.world_pos, l, in.inst_params.y, in.inst_pos_radius);
         }
         if (i == 0u) {
             primary_ndotl = ndotl;
@@ -423,7 +427,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         lit += (vec3<f32>(0.96, 0.62, 0.22) * sun_lit_rim * 0.88 + mie_t) * pow(1.0 - ndotv, 2.7);
     }
 
-    if (body.extra.y > 0.5) {
+    if (in.inst_extra.y > 0.5) {
         lit += vec3<f32>(0.25, 0.88, 1.0) * pow(1.0 - ndotv, 3.0) * 0.65;
     }
 

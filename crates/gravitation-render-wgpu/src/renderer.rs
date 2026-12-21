@@ -62,6 +62,7 @@ struct RingDiskInstance {
 struct SpectacleFrameUniforms {
     view_proj: [[f32; 4]; 4],
     eye_rel_time: [f32; 4],
+    params: [f32; 4], // x = bh_raymarch_steps
 }
 
 #[repr(C)]
@@ -142,6 +143,7 @@ struct ParticleUniforms {
     cam_up: [f32; 4],
     saturn_pos_rad: [f32; 4],
     primary_star_pos: [f32; 4],
+    origin_offset: [f32; 4], // xyz = origin_au for GPU-resident buffer, w = size boost
 }
 
 #[repr(C)]
@@ -166,6 +168,10 @@ struct ComputeParams {
     particle_count: u32,
     host_count: u32,
     g_const: f32,
+    softening_au: f32,
+    enable_cooling: u32,
+    _pad0: u32,
+    _pad1: u32,
 }
 
 #[repr(C)]
@@ -210,10 +216,28 @@ struct PostUniforms {
     lenses: [LensEntry; 8],
 }
 
+/// Per-frame GPU performance telemetry snapshot exposed to the native HUD.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct RenderPerfStats {
+    pub draw_calls: u32,
+    pub gpu_particles: usize,
+    pub cpu_particles: usize,
+    pub hdr_width: u32,
+    pub hdr_height: u32,
+    pub render_scale: f32,
+    pub bloom_mips: usize,
+    pub bh_steps: u32,
+    pub compute_active: bool,
+}
+
 #[derive(Debug)]
 struct RenderTargets {
-    width: u32,
-    height: u32,
+    surface_width: u32,
+    surface_height: u32,
+    hdr_width: u32,
+    hdr_height: u32,
+    render_scale: f32,
+    bloom_mips: usize,
     _msaa_samples: u32,
     _hdr_color: wgpu::Texture,
     hdr_view: wgpu::TextureView,
@@ -222,13 +246,37 @@ struct RenderTargets {
     _depth: wgpu::Texture,
     depth_view: wgpu::TextureView,
     bloom_textures: Vec<(wgpu::Texture, wgpu::TextureView, u32, u32)>,
+    bloom_down_bgs: Vec<wgpu::BindGroup>,
+    bloom_up_bgs: Vec<wgpu::BindGroup>,
+    post_bg: wgpu::BindGroup,
 }
 
 impl RenderTargets {
-    fn create(device: &wgpu::Device, width: u32, height: u32, msaa_samples: u32) -> Self {
-        let w = width.max(1);
-        let h = height.max(1);
+    #[allow(clippy::too_many_arguments, clippy::cast_sign_loss)]
+    fn create(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        surface_width: u32,
+        surface_height: u32,
+        render_scale: f32,
+        msaa_samples: u32,
+        bloom_mips: usize,
+        bloom_bgl: &wgpu::BindGroupLayout,
+        bloom_down_bufs: &[wgpu::Buffer],
+        bloom_up_bufs: &[wgpu::Buffer],
+        post_bgl: &wgpu::BindGroupLayout,
+        post_uniform_buf: &wgpu::Buffer,
+        linear_sampler: &wgpu::Sampler,
+    ) -> Self {
+        let sw = surface_width.max(1);
+        let sh = surface_height.max(1);
+        let scale = render_scale.clamp(0.5, 1.0);
+        let w = ((sw as f32 * scale).round() as u32)
+            .max(160)
+            .min(sw.max(160));
+        let h = ((sh as f32 * scale).round() as u32).max(90).min(sh.max(90));
         let samples = msaa_samples.max(1);
+        let mips = bloom_mips.clamp(1, BLOOM_MIPS);
 
         let hdr_color = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("hdr_scene_color"),
@@ -283,10 +331,10 @@ impl RenderTargets {
         });
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let mut bloom_textures = Vec::with_capacity(BLOOM_MIPS);
+        let mut bloom_textures = Vec::with_capacity(mips);
         let mut bw = (w / 2).max(1);
         let mut bh = (h / 2).max(1);
-        for level in 0..BLOOM_MIPS {
+        for level in 0..mips {
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(&format!("bloom_mip_{level}")),
                 size: wgpu::Extent3d {
@@ -308,9 +356,106 @@ impl RenderTargets {
             bh = (bh / 2).max(1);
         }
 
+        // Pre-build static bloom downsample/upsample BindGroups & uniforms (zero per-frame allocations!).
+        let mut bloom_down_bgs = Vec::with_capacity(mips);
+        for level in 0..mips {
+            let (src_view, src_w, src_h, thr) = if level == 0 {
+                (&hdr_view, w, h, 0.92_f32)
+            } else {
+                let (_, ref view, lw, lh) = bloom_textures[level - 1];
+                (view, lw, lh, 0.0_f32)
+            };
+            queue.write_buffer(
+                &bloom_down_bufs[level],
+                0,
+                bytemuck::bytes_of(&BloomUniforms {
+                    texel_size: [1.0 / src_w.max(1) as f32, 1.0 / src_h.max(1) as f32],
+                    threshold: thr,
+                    strength: 1.0,
+                }),
+            );
+            bloom_down_bgs.push(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("bloom_down_bg_cached"),
+                layout: bloom_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: bloom_down_bufs[level].as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(src_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(linear_sampler),
+                    },
+                ],
+            }));
+        }
+
+        let mut bloom_up_bgs = Vec::with_capacity(mips.saturating_sub(1));
+        for level in 0..(mips.saturating_sub(1)) {
+            let (_, ref src_view, src_w, src_h) = bloom_textures[level + 1];
+            queue.write_buffer(
+                &bloom_up_bufs[level],
+                0,
+                bytemuck::bytes_of(&BloomUniforms {
+                    texel_size: [1.0 / src_w.max(1) as f32, 1.0 / src_h.max(1) as f32],
+                    threshold: 0.0,
+                    strength: 0.85,
+                }),
+            );
+            bloom_up_bgs.push(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("bloom_up_bg_cached"),
+                layout: bloom_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: bloom_up_bufs[level].as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(src_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(linear_sampler),
+                    },
+                ],
+            }));
+        }
+
+        let post_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("post_bg_cached"),
+            layout: post_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: post_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&hdr_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&bloom_textures[0].1),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(linear_sampler),
+                },
+            ],
+        });
+
         Self {
-            width: w,
-            height: h,
+            surface_width: sw,
+            surface_height: sh,
+            hdr_width: w,
+            hdr_height: h,
+            render_scale: scale,
+            bloom_mips: mips,
             _msaa_samples: samples,
             _hdr_color: hdr_color,
             hdr_view,
@@ -319,6 +464,9 @@ impl RenderTargets {
             _depth: depth,
             depth_view,
             bloom_textures,
+            bloom_down_bgs,
+            bloom_up_bgs,
+            post_bg,
         }
     }
 }
@@ -355,8 +503,10 @@ pub fn supported_msaa_samples(adapter: &wgpu::Adapter, requested: u32) -> u32 {
 #[derive(Debug)]
 struct ComputeParticleResources {
     params_buf: wgpu::Buffer,
-    _particles_buf: wgpu::Buffer,
-    _hosts_buf: wgpu::Buffer,
+    particles_buf: wgpu::Buffer,
+    hosts_buf: wgpu::Buffer,
+    capacity: usize,
+    active_count: usize,
     bg: wgpu::BindGroup,
     pipeline: wgpu::ComputePipeline,
 }
@@ -374,6 +524,9 @@ pub struct GravitationRenderer {
     sphere_vb: wgpu::Buffer,
     sphere_ib: wgpu::Buffer,
     sphere_index_count: u32,
+    sphere_lo_vb: wgpu::Buffer,
+    sphere_lo_ib: wgpu::Buffer,
+    sphere_lo_index_count: u32,
 
     sky_uniform_buf: wgpu::Buffer,
     sky_bg: wgpu::BindGroup,
@@ -381,7 +534,6 @@ pub struct GravitationRenderer {
 
     body_frame_buf: wgpu::Buffer,
     body_instance_buf: wgpu::Buffer,
-    body_uniform_stride: u64,
     max_body_uniforms: usize,
     body_frame_bgl: wgpu::BindGroupLayout,
     body_frame_bg: wgpu::BindGroup,
@@ -393,6 +545,10 @@ pub struct GravitationRenderer {
     particle_capacity: usize,
     particle_bg: wgpu::BindGroup,
     particle_pipeline: wgpu::RenderPipeline,
+
+    gpu_particle_uniform_buf: wgpu::Buffer,
+    gpu_particle_bg: wgpu::BindGroup,
+    gpu_particle_pipeline: wgpu::RenderPipeline,
 
     compute: Option<ComputeParticleResources>,
 
@@ -427,7 +583,8 @@ pub struct GravitationRenderer {
     bloom_bgl: wgpu::BindGroupLayout,
     bloom_down_pipeline: wgpu::RenderPipeline,
     bloom_up_pipeline: wgpu::RenderPipeline,
-    bloom_uniform_bufs: Vec<wgpu::Buffer>,
+    bloom_down_uniform_bufs: Vec<wgpu::Buffer>,
+    bloom_up_uniform_bufs: Vec<wgpu::Buffer>,
 
     post_uniform_buf: wgpu::Buffer,
     post_bgl: wgpu::BindGroupLayout,
@@ -440,6 +597,11 @@ pub struct GravitationRenderer {
     preview_points_world: Vec<SimVec3>,
     preview_color: [f32; 4],
     particle_scratch: Vec<[f32; 4]>,
+    body_hi_scratch: Vec<BodyInstanceUniform>,
+    body_lo_scratch: Vec<BodyInstanceUniform>,
+    body_upload_scratch: Vec<BodyInstanceUniform>,
+    host_scratch: Vec<ComputeHostBody>,
+    last_stats: RenderPerfStats,
 }
 
 impl GravitationRenderer {
@@ -482,7 +644,6 @@ impl GravitationRenderer {
             atlas_h = 512;
         }
         let atlas = PlanetTextureAtlas::upload(device, queue, atlas_w, atlas_h)?;
-        let targets = RenderTargets::create(device, width, height, quality.msaa_samples);
 
         let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("post_linear_sampler"),
@@ -503,6 +664,17 @@ impl GravitationRenderer {
         let sphere_ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("sphere_ib"),
             contents: bytemuck::cast_slice(&sphere_indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let (sphere_lo_verts, sphere_lo_indices) = build_uv_sphere(16, 12);
+        let sphere_lo_vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sphere_lo_vb"),
+            contents: bytemuck::cast_slice(&sphere_lo_verts),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let sphere_lo_ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sphere_lo_ib"),
+            contents: bytemuck::cast_slice(&sphere_lo_indices),
             usage: wgpu::BufferUsages::INDEX,
         });
 
@@ -531,14 +703,12 @@ impl GravitationRenderer {
         });
         let sky_pipeline = create_sky_pipeline(device, &sky_shader, &sky_bgl, quality.msaa_samples);
 
-        // --- Bodies (dynamic uniform offset per body) ---
+        // --- Bodies (hardware instanced across hi/lo LOD spheres) ---
         let body_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("body_pbr_wgsl"),
             source: wgpu::ShaderSource::Wgsl(BODY_PBR_WGSL.into()),
         });
-        let min_align = u64::from(device.limits().min_uniform_buffer_offset_alignment).max(256);
         let body_size = std::mem::size_of::<BodyInstanceUniform>() as u64;
-        let body_uniform_stride = body_size.div_ceil(min_align) * min_align;
         let max_body_uniforms = 64_usize;
 
         let body_frame_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -549,25 +719,13 @@ impl GravitationRenderer {
         });
         let body_instance_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("body_instance_buf"),
-            size: body_uniform_stride * max_body_uniforms as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            size: body_size * max_body_uniforms as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let body_frame_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("body_frame_bgl"),
-            entries: &[
-                uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: true,
-                        min_binding_size: std::num::NonZeroU64::new(body_size),
-                    },
-                    count: None,
-                },
-            ],
+            entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
         });
         let body_tex_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("body_tex_bgl"),
@@ -593,20 +751,10 @@ impl GravitationRenderer {
         let body_frame_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("body_frame_bg"),
             layout: &body_frame_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: body_frame_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &body_instance_buf,
-                        offset: 0,
-                        size: std::num::NonZeroU64::new(body_size),
-                    }),
-                },
-            ],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: body_frame_buf.as_entire_binding(),
+            }],
         });
         let body_tex_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("body_tex_bg"),
@@ -665,6 +813,29 @@ impl GravitationRenderer {
             &particle_shader,
             &particle_bgl,
             quality.msaa_samples,
+            std::mem::size_of::<[f32; 4]>() as u64,
+        );
+
+        let gpu_particle_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu_particle_uniform_buf"),
+            size: std::mem::size_of::<ParticleUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let gpu_particle_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gpu_particle_bg"),
+            layout: &particle_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: gpu_particle_uniform_buf.as_entire_binding(),
+            }],
+        });
+        let gpu_particle_pipeline = create_particle_pipeline(
+            device,
+            &particle_shader,
+            &particle_bgl,
+            quality.msaa_samples,
+            std::mem::size_of::<GpuParticle>() as u64,
         );
 
         // --- Optional GPU Compute Particle Pipeline (only when adapter supports storage buffers + compute) ---
@@ -677,6 +848,7 @@ impl GravitationRenderer {
                 label: Some("particle_compute_wgsl"),
                 source: wgpu::ShaderSource::Wgsl(PARTICLE_COMPUTE_WGSL.into()),
             });
+            let compute_capacity = quality.max_particles.clamp(10_000, 100_000);
             let compute_params_buf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("compute_params_buf"),
                 size: std::mem::size_of::<ComputeParams>() as u64,
@@ -685,8 +857,10 @@ impl GravitationRenderer {
             });
             let compute_particles_buf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("compute_particles_buf"),
-                size: (particle_capacity.min(32_768) * std::mem::size_of::<GpuParticle>()) as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                size: (compute_capacity * std::mem::size_of::<GpuParticle>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::VERTEX
+                    | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
             let compute_hosts_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -755,8 +929,10 @@ impl GravitationRenderer {
                 });
             Some(ComputeParticleResources {
                 params_buf: compute_params_buf,
-                _particles_buf: compute_particles_buf,
-                _hosts_buf: compute_hosts_buf,
+                particles_buf: compute_particles_buf,
+                hosts_buf: compute_hosts_buf,
+                capacity: compute_capacity,
+                active_count: 0,
                 bg: compute_bg,
                 pipeline: compute_pipeline,
             })
@@ -945,10 +1121,20 @@ impl GravitationRenderer {
             HDR_FORMAT,
             true,
         );
-        let bloom_uniform_bufs = (0..(BLOOM_MIPS * 2))
+        let bloom_down_uniform_bufs: Vec<wgpu::Buffer> = (0..BLOOM_MIPS)
             .map(|i| {
                 device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some(&format!("bloom_u_{i}")),
+                    label: Some(&format!("bloom_down_u_{i}")),
+                    size: std::mem::size_of::<BloomUniforms>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            })
+            .collect();
+        let bloom_up_uniform_bufs: Vec<wgpu::Buffer> = (0..BLOOM_MIPS)
+            .map(|i| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(&format!("bloom_up_u_{i}")),
                     size: std::mem::size_of::<BloomUniforms>() as u64,
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
@@ -991,6 +1177,22 @@ impl GravitationRenderer {
             false,
         );
 
+        let targets = RenderTargets::create(
+            device,
+            queue,
+            width,
+            height,
+            quality.render_scale,
+            quality.msaa_samples,
+            quality.bloom_mips,
+            &bloom_bgl,
+            &bloom_down_uniform_bufs,
+            &bloom_up_uniform_bufs,
+            &post_bgl,
+            &post_uniform_buf,
+            &linear_sampler,
+        );
+
         Ok(Self {
             surface_format,
             quality,
@@ -1001,12 +1203,14 @@ impl GravitationRenderer {
             sphere_vb,
             sphere_ib,
             sphere_index_count: sphere_indices.len() as u32,
+            sphere_lo_vb,
+            sphere_lo_ib,
+            sphere_lo_index_count: sphere_lo_indices.len() as u32,
             sky_uniform_buf,
             sky_bg,
             sky_pipeline,
             body_frame_buf,
             body_instance_buf,
-            body_uniform_stride,
             max_body_uniforms,
             body_frame_bgl,
             body_frame_bg,
@@ -1017,6 +1221,9 @@ impl GravitationRenderer {
             particle_capacity,
             particle_bg,
             particle_pipeline,
+            gpu_particle_uniform_buf,
+            gpu_particle_bg,
+            gpu_particle_pipeline,
             compute,
             grid_uniform_buf,
             grid_vb,
@@ -1046,7 +1253,8 @@ impl GravitationRenderer {
             bloom_bgl,
             bloom_down_pipeline,
             bloom_up_pipeline,
-            bloom_uniform_bufs,
+            bloom_down_uniform_bufs,
+            bloom_up_uniform_bufs,
             post_uniform_buf,
             post_bgl,
             post_pipeline,
@@ -1057,6 +1265,11 @@ impl GravitationRenderer {
             preview_points_world: Vec::new(),
             preview_color: [0.3, 1.0, 0.62, 0.9],
             particle_scratch: Vec::with_capacity(2_048),
+            body_hi_scratch: Vec::with_capacity(max_body_uniforms),
+            body_lo_scratch: Vec::with_capacity(max_body_uniforms),
+            body_upload_scratch: Vec::with_capacity(max_body_uniforms),
+            host_scratch: Vec::with_capacity(64),
+            last_stats: RenderPerfStats::default(),
         })
     }
 
@@ -1082,30 +1295,206 @@ impl GravitationRenderer {
         self.preview_points_world.clear();
     }
 
-    pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+    pub fn has_gpu_compute_pipeline(&self) -> bool {
+        self.compute.is_some()
+    }
+
+    pub fn supports_gpu_compute_particles(&self) -> bool {
+        self.compute.is_some() && self.quality.enable_compute_particles
+    }
+
+    pub fn gpu_particle_count(&self) -> usize {
+        self.compute.as_ref().map_or(0, |c| c.active_count)
+    }
+
+    pub fn last_perf_stats(&self) -> RenderPerfStats {
+        self.last_stats
+    }
+
+    pub fn clear_gpu_particles(&mut self) {
+        if let Some(compute) = &mut self.compute {
+            compute.active_count = 0;
+        }
+    }
+
+    /// Deterministically seed up to `compute_capacity.min(quality.max_particles)` spiral galaxy
+    /// stars directly into GPU VRAM for zero-CPU-cost WGSL compute simulation & direct rendering.
+    pub fn seed_gpu_galaxies(
+        &mut self,
+        queue: &wgpu::Queue,
+        cores: &[(SimVec3, SimVec3, f64)],
+    ) -> usize {
+        let Some(compute) = &mut self.compute else {
+            return 0;
+        };
+        if !self.quality.enable_compute_particles || cores.len() < 2 {
+            compute.active_count = 0;
+            return 0;
+        }
+
+        let total = self.quality.max_particles.min(compute.capacity).max(2_000);
+        let total = total.min(compute.capacity);
+        let per_galaxy = total / 2;
+        let mut particles = Vec::with_capacity(per_galaxy * 2);
+
+        let configs = [
+            (
+                cores[0],
+                9.5_f64,
+                0.38_f64,
+                0.18_f64,
+                0.0_f32,
+                0x6A1A_0001_u64,
+            ),
+            (
+                cores[1],
+                7.8_f64,
+                -0.52_f64,
+                0.42_f64,
+                0.55_f32,
+                0x6A1A_0002_u64,
+            ),
+        ];
+
+        for ((center_pos, center_vel, core_mass), disk_r, tilt_x, tilt_y, warm_bias, mut seed) in
+            configs
+        {
+            if core_mass <= 0.0 {
+                continue;
+            }
+            let mu = G * core_mass;
+            let (sx, cx) = tilt_x.sin_cos();
+            let (sy, cy) = tilt_y.sin_cos();
+            let mut next_f64 = || -> f64 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                ((seed >> 11) as f64) / ((1_u64 << 53) as f64)
+            };
+
+            for i in 0..per_galaxy {
+                let u = next_f64();
+                let r_norm = u.powf(0.68);
+                let r = disk_r * (0.07 + 0.93 * r_norm);
+                let arm = if (i & 1) == 0 {
+                    0.0
+                } else {
+                    std::f64::consts::PI
+                };
+                let swirl = r_norm * 4.4;
+                let scatter = (next_f64() - 0.5) * (0.45 + 0.55 * r_norm);
+                let theta = (arm + swirl + scatter).rem_euclid(std::f64::consts::TAU);
+                let z_local = (next_f64() - 0.5) * disk_r * (0.04 + 0.08 * (1.0 - r_norm));
+
+                let (sin_t, cos_t) = theta.sin_cos();
+                let lx = r * cos_t;
+                let ly = r * sin_t;
+
+                let ry1 = ly * cx - z_local * sx;
+                let rz1 = ly * sx + z_local * cx;
+                let rx = lx * cy + rz1 * sy;
+                let rz = -lx * sy + rz1 * cy;
+
+                let soft_r = (r * r + (disk_r * 0.08).powi(2)).sqrt();
+                let v_circ = (mu / soft_r).sqrt();
+                let lvx = -v_circ * sin_t;
+                let lvy = v_circ * cos_t;
+                let rvy1 = lvy * cx;
+                let rvz1 = lvy * sx;
+                let rvx = lvx * cy + rvz1 * sy;
+                let rvz = -lvx * sy + rvz1 * cy;
+
+                let temp = if r_norm < 0.25 {
+                    (0.55 + warm_bias * 0.22 + next_f64() as f32 * 0.14).clamp(0.45, 0.92)
+                } else {
+                    (0.04 + r_norm as f32 * 0.08 + warm_bias * 0.18 + next_f64() as f32 * 0.05)
+                        .clamp(0.03, 0.42)
+                };
+
+                particles.push(GpuParticle {
+                    pos_temp: [
+                        (center_pos.x + rx) as f32,
+                        (center_pos.y + ry1) as f32,
+                        (center_pos.z + rz) as f32,
+                        temp,
+                    ],
+                    vel_host: [
+                        (center_vel.x + rvx) as f32,
+                        (center_vel.y + rvy1) as f32,
+                        (center_vel.z + rvz) as f32,
+                        -1.0,
+                    ],
+                    ring_params: [0.0; 4],
+                });
+            }
+        }
+
+        compute.active_count = particles.len();
+        if !particles.is_empty() {
+            queue.write_buffer(&compute.particles_buf, 0, bytemuck::cast_slice(&particles));
+        }
+        compute.active_count
+    }
+
+    pub fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
         if width == 0 || height == 0 {
             return;
         }
-        if self.targets.width == width && self.targets.height == height {
+        if self.targets.surface_width == width && self.targets.surface_height == height {
             return;
         }
-        self.targets = RenderTargets::create(device, width, height, self.quality.msaa_samples);
+        self.targets = RenderTargets::create(
+            device,
+            queue,
+            width,
+            height,
+            self.quality.render_scale,
+            self.quality.msaa_samples,
+            self.quality.bloom_mips,
+            &self.bloom_bgl,
+            &self.bloom_down_uniform_bufs,
+            &self.bloom_up_uniform_bufs,
+            &self.post_bgl,
+            &self.post_uniform_buf,
+            &self.linear_sampler,
+        );
     }
 
-    pub fn set_quality(&mut self, device: &wgpu::Device, mut quality: RenderQualitySettings) {
+    pub fn set_quality(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        mut quality: RenderQualitySettings,
+    ) {
         quality.msaa_samples = normalize_msaa_samples(quality.msaa_samples, self.max_msaa_samples);
+        quality.render_scale = quality.render_scale.clamp(0.5, 1.0);
+        quality.bloom_mips = quality.bloom_mips.clamp(1, BLOOM_MIPS);
         if self.compute.is_none() {
             quality.enable_compute_particles = false;
         }
         let msaa_changed = quality.msaa_samples != self.quality.msaa_samples;
+        let targets_changed = msaa_changed
+            || (quality.render_scale - self.targets.render_scale).abs() > 0.005
+            || quality.bloom_mips != self.targets.bloom_mips;
         self.quality = quality;
-        if msaa_changed {
+        if targets_changed {
             self.targets = RenderTargets::create(
                 device,
-                self.targets.width,
-                self.targets.height,
+                queue,
+                self.targets.surface_width,
+                self.targets.surface_height,
+                self.quality.render_scale,
                 self.quality.msaa_samples,
+                self.quality.bloom_mips,
+                &self.bloom_bgl,
+                &self.bloom_down_uniform_bufs,
+                &self.bloom_up_uniform_bufs,
+                &self.post_bgl,
+                &self.post_uniform_buf,
+                &self.linear_sampler,
             );
+        }
+        if msaa_changed {
             let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("skybox_wgsl"),
                 source: wgpu::ShaderSource::Wgsl(SKYBOX_WGSL.into()),
@@ -1163,6 +1552,14 @@ impl GravitationRenderer {
                 &particle_shader,
                 &particle_bgl,
                 self.quality.msaa_samples,
+                std::mem::size_of::<[f32; 4]>() as u64,
+            );
+            self.gpu_particle_pipeline = create_particle_pipeline(
+                device,
+                &particle_shader,
+                &particle_bgl,
+                self.quality.msaa_samples,
+                std::mem::size_of::<GpuParticle>() as u64,
             );
 
             let grid_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1311,7 +1708,7 @@ impl GravitationRenderer {
     #[allow(clippy::too_many_arguments)]
     pub fn encode_frame(
         &mut self,
-        device: &wgpu::Device,
+        _device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
@@ -1359,8 +1756,39 @@ impl GravitationRenderer {
         let mut lens_count = 0_u32;
 
         let draw_body_count = bodies.len().min(self.max_body_uniforms);
-        for (i, b) in bodies.iter().take(draw_body_count).enumerate() {
+        self.body_hi_scratch.clear();
+        self.body_lo_scratch.clear();
+        self.host_scratch.clear();
+        let half_fov_tan_lod = (camera.fov_y_rad * 0.5).tan().max(0.1);
+        let hdr_h_f32 = self.targets.hdr_height.max(1) as f32;
+        let mut has_bright_sources = false;
+
+        for b in bodies.iter().take(draw_body_count) {
             let entry = catalog_entry(b.kind);
+            if entry.emissive_strength > 0.5
+                || matches!(
+                    b.kind,
+                    BodyKind::BlackHole | BodyKind::BlueGiant | BodyKind::Sun | BodyKind::Magnetar
+                )
+            {
+                has_bright_sources = true;
+            }
+            if b.mass > 0.0 && self.host_scratch.len() < 64 {
+                self.host_scratch.push(ComputeHostBody {
+                    pos_mass: [
+                        b.position.x as f32,
+                        b.position.y as f32,
+                        b.position.z as f32,
+                        b.mass as f32,
+                    ],
+                    vel_rad: [
+                        b.velocity.x as f32,
+                        b.velocity.y as f32,
+                        b.velocity.z as f32,
+                        b.radius as f32,
+                    ],
+                });
+            }
             let rel_d = b.position - origin;
             let rel = [rel_d.x as f32, rel_d.y as f32, rel_d.z as f32];
             let display_r =
@@ -1401,8 +1829,7 @@ impl GravitationRenderer {
                     let uv_x = ndc[0] * 0.5 + 0.5;
                     let uv_y = 0.5 - ndc[1] * 0.5;
                     let dist = GlVec3::from_array(rel).distance(camera.eye_rel).max(1e-5);
-                    let half_fov_tan = (camera.fov_y_rad * 0.5).tan().max(0.1);
-                    let apparent_r = (display_r / (dist * half_fov_tan * 2.0)).clamp(0.0, 0.35);
+                    let apparent_r = (display_r / (dist * half_fov_tan_lod * 2.0)).clamp(0.0, 0.35);
                     let (einstein_r, shadow_r) = match b.kind {
                         BodyKind::BlackHole => (apparent_r * 2.4, apparent_r * 0.98),
                         BodyKind::NeutronStar | BodyKind::Pulsar => (apparent_r * 1.9, 0.0),
@@ -1467,10 +1894,28 @@ impl GravitationRenderer {
                 ],
                 orientation: [precession, 0.0, 0.0, 0.0],
             };
+            // Partition bodies into hi-detail vs lo-detail LOD spheres (cutoff: 18 px diameter).
+            let dist = GlVec3::from_array(rel).distance(camera.eye_rel).max(1e-5);
+            let px_diam = (display_r / (dist * half_fov_tan_lod)) * hdr_h_f32;
+            if px_diam >= 18.0 || self.selected_body_id == Some(b.id) {
+                self.body_hi_scratch.push(body_u);
+            } else {
+                self.body_lo_scratch.push(body_u);
+            }
+        }
+
+        let hi_body_count = self.body_hi_scratch.len();
+        let lo_body_count = self.body_lo_scratch.len();
+        if hi_body_count + lo_body_count > 0 {
+            self.body_upload_scratch.clear();
+            self.body_upload_scratch
+                .extend_from_slice(&self.body_hi_scratch);
+            self.body_upload_scratch
+                .extend_from_slice(&self.body_lo_scratch);
             queue.write_buffer(
                 &self.body_instance_buf,
-                (i as u64) * self.body_uniform_stride,
-                bytemuck::bytes_of(&body_u),
+                0,
+                bytemuck::cast_slice(&self.body_upload_scratch),
             );
         }
 
@@ -1592,29 +2037,63 @@ impl GravitationRenderer {
                     stars[0].pos_lum[2],
                     1.0,
                 ],
+                origin_offset: [0.0, 0.0, 0.0, 1.0],
             }),
         );
 
-        // Lightweight compute dispatch heartbeat when enabled so GPU pipeline stays warm.
+        // GPU-resident compute particle pass (Colliding Galaxies up to 100k stars directly in VRAM!).
+        let mut gpu_draw_count = 0_usize;
+        let mut compute_active = false;
         if let Some(compute) = &self.compute {
-            if self.quality.enable_compute_particles && dt_days > 0.0 && p_count == 0 {
+            if self.quality.enable_compute_particles && compute.active_count > 0 {
+                gpu_draw_count = compute.active_count;
+                compute_active = true;
                 queue.write_buffer(
-                    &compute.params_buf,
+                    &self.gpu_particle_uniform_buf,
                     0,
-                    bytemuck::bytes_of(&ComputeParams {
-                        dt_days: dt_days as f32,
-                        particle_count: 0,
-                        host_count: draw_body_count as u32,
-                        g_const: G as f32,
+                    bytemuck::bytes_of(&ParticleUniforms {
+                        view_proj: view_proj_arr,
+                        cam_right: [
+                            camera.right.x,
+                            camera.right.y,
+                            camera.right.z,
+                            particle_base_size,
+                        ],
+                        cam_up: [camera.up.x, camera.up.y, camera.up.z, 0.0],
+                        saturn_pos_rad: [0.0; 4],
+                        primary_star_pos: [0.0; 4],
+                        origin_offset: [origin.x as f32, origin.y as f32, origin.z as f32, 1.35],
                     }),
                 );
-                let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("particle_compute_pass"),
-                    timestamp_writes: None,
-                });
-                cpass.set_pipeline(&compute.pipeline);
-                cpass.set_bind_group(0, &compute.bg, &[]);
-                cpass.dispatch_workgroups(1, 1, 1);
+                if dt_days > 0.0 && !self.host_scratch.is_empty() {
+                    queue.write_buffer(
+                        &compute.hosts_buf,
+                        0,
+                        bytemuck::cast_slice(&self.host_scratch),
+                    );
+                    queue.write_buffer(
+                        &compute.params_buf,
+                        0,
+                        bytemuck::bytes_of(&ComputeParams {
+                            dt_days: dt_days as f32,
+                            particle_count: gpu_draw_count as u32,
+                            host_count: self.host_scratch.len() as u32,
+                            g_const: G as f32,
+                            softening_au: 0.65,
+                            enable_cooling: 0,
+                            _pad0: 0,
+                            _pad1: 0,
+                        }),
+                    );
+                    let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("particle_compute_pass"),
+                        timestamp_writes: None,
+                    });
+                    cpass.set_pipeline(&compute.pipeline);
+                    cpass.set_bind_group(0, &compute.bg, &[]);
+                    let workgroups = (gpu_draw_count as u32).div_ceil(128).max(1);
+                    cpass.dispatch_workgroups(workgroups, 1, 1);
+                }
             }
         }
 
@@ -2001,6 +2480,7 @@ impl GravitationRenderer {
                         camera.eye_rel.z,
                         sim_time_sec,
                     ],
+                    params: [self.quality.bh_raymarch_steps as f32, 0.0, 0.0, 0.0],
                 }),
             );
             queue.write_buffer(
@@ -2009,6 +2489,8 @@ impl GravitationRenderer {
                 bytemuck::cast_slice(&self.spectacle_scratch),
             );
         }
+
+        let mut draw_calls = 0_u32;
 
         // --- Pass 2: HDR Scene Pass (with optional MSAA resolve) ---
         {
@@ -2044,6 +2526,7 @@ impl GravitationRenderer {
             rpass.set_pipeline(&self.sky_pipeline);
             rpass.set_bind_group(0, &self.sky_bg, &[]);
             rpass.draw(0..3, 0..1);
+            draw_calls += 1;
 
             // Optional spacetime grid.
             if draw_grid {
@@ -2052,6 +2535,7 @@ impl GravitationRenderer {
                 rpass.set_vertex_buffer(0, self.grid_vb.slice(..));
                 rpass.set_index_buffer(self.grid_ib.slice(..), wgpu::IndexFormat::Uint32);
                 rpass.draw_indexed(0..self.grid_index_count, 0, 0..1);
+                draw_calls += 1;
             }
 
             // Orbit trails.
@@ -2060,18 +2544,28 @@ impl GravitationRenderer {
                 rpass.set_bind_group(0, &self.line_bg, &[]);
                 rpass.set_vertex_buffer(0, self.line_vb.slice(..));
                 rpass.draw(0..self.trail_scratch.len() as u32, 0..1);
+                draw_calls += 1;
             }
 
-            // PBR NASA 2K planets & stars.
-            if draw_body_count > 0 {
+            // Hardware-instanced PBR planets & stars across hi/lo LOD spheres (<= 2 draw calls total!).
+            if hi_body_count + lo_body_count > 0 {
                 rpass.set_pipeline(&self.body_pipeline);
+                rpass.set_bind_group(0, &self.body_frame_bg, &[]);
                 rpass.set_bind_group(1, &self.body_tex_bg, &[]);
-                rpass.set_vertex_buffer(0, self.sphere_vb.slice(..));
-                rpass.set_index_buffer(self.sphere_ib.slice(..), wgpu::IndexFormat::Uint32);
-                for i in 0..draw_body_count {
-                    let offset = (i as u32) * (self.body_uniform_stride as u32);
-                    rpass.set_bind_group(0, &self.body_frame_bg, &[offset]);
-                    rpass.draw_indexed(0..self.sphere_index_count, 0, 0..1);
+                rpass.set_vertex_buffer(1, self.body_instance_buf.slice(..));
+                if hi_body_count > 0 {
+                    rpass.set_vertex_buffer(0, self.sphere_vb.slice(..));
+                    rpass.set_index_buffer(self.sphere_ib.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(0..self.sphere_index_count, 0, 0..hi_body_count as u32);
+                    draw_calls += 1;
+                }
+                if lo_body_count > 0 {
+                    let start = hi_body_count as u32;
+                    let end = start + lo_body_count as u32;
+                    rpass.set_vertex_buffer(0, self.sphere_lo_vb.slice(..));
+                    rpass.set_index_buffer(self.sphere_lo_ib.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(0..self.sphere_lo_index_count, 0, start..end);
+                    draw_calls += 1;
                 }
             }
 
@@ -2081,6 +2575,7 @@ impl GravitationRenderer {
                 rpass.set_bind_group(0, &self.ring_disk_bg, &[]);
                 rpass.set_vertex_buffer(0, self.ring_disk_instance_buf.slice(..));
                 rpass.draw(0..6, 0..self.ring_disk_scratch.len() as u32);
+                draw_calls += 1;
             }
 
             // Kerr Black Hole ray-marched disks, twin cyan jets, solar coronas, & collision fireballs.
@@ -2089,60 +2584,37 @@ impl GravitationRenderer {
                 rpass.set_bind_group(0, &self.spectacle_bg, &[]);
                 rpass.set_vertex_buffer(0, self.spectacle_instance_buf.slice(..));
                 rpass.draw(0..6, 0..self.spectacle_scratch.len() as u32);
+                draw_calls += 1;
             }
 
-            // Instanced particles (Saturn rings, Roche streams, merger ejecta).
+            // GPU-resident compute particles (zero PCIe copy, direct VRAM vertex binding!).
+            if gpu_draw_count > 0 {
+                if let Some(compute) = &self.compute {
+                    rpass.set_pipeline(&self.gpu_particle_pipeline);
+                    rpass.set_bind_group(0, &self.gpu_particle_bg, &[]);
+                    rpass.set_vertex_buffer(0, compute.particles_buf.slice(..));
+                    rpass.draw(0..6, 0..gpu_draw_count as u32);
+                    draw_calls += 1;
+                }
+            }
+
+            // CPU-stepped particles (Saturn/Uranus glints, Roche streams, merger ejecta).
             if !self.particle_scratch.is_empty() {
                 rpass.set_pipeline(&self.particle_pipeline);
                 rpass.set_bind_group(0, &self.particle_bg, &[]);
                 rpass.set_vertex_buffer(0, self.particle_instance_buf.slice(..));
                 rpass.draw(0..6, 0..self.particle_scratch.len() as u32);
+                draw_calls += 1;
             }
         }
 
-        // --- Pass 3: Dual-Kawase HDR Bloom ---
-        if self.quality.enable_hdr_bloom {
-            for level in 0..BLOOM_MIPS {
-                let (src_view, src_w, src_h, thr) = if level == 0 {
-                    (
-                        &self.targets.hdr_view,
-                        self.targets.width,
-                        self.targets.height,
-                        0.92_f32,
-                    )
-                } else {
-                    let (_, ref view, w, h) = self.targets.bloom_textures[level - 1];
-                    (view, w, h, 0.0_f32)
-                };
+        // --- Pass 3: Dual-Kawase HDR Bloom (cached BindGroups, tier mip cap, auto-bypass when dark) ---
+        let run_bloom = self.quality.enable_hdr_bloom
+            && (has_bright_sources || !self.spectacle_scratch.is_empty());
+        if run_bloom {
+            let mips = self.targets.bloom_mips;
+            for level in 0..mips {
                 let (_, ref dst_view, _, _) = self.targets.bloom_textures[level];
-                let u_buf = &self.bloom_uniform_bufs[level];
-                queue.write_buffer(
-                    u_buf,
-                    0,
-                    bytemuck::bytes_of(&BloomUniforms {
-                        texel_size: [1.0 / src_w.max(1) as f32, 1.0 / src_h.max(1) as f32],
-                        threshold: thr,
-                        strength: 1.0,
-                    }),
-                );
-                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("bloom_down_bg"),
-                    layout: &self.bloom_bgl,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: u_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(src_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
-                        },
-                    ],
-                });
                 let mut bpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("bloom_down_pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -2160,41 +2632,13 @@ impl GravitationRenderer {
                     multiview_mask: None,
                 });
                 bpass.set_pipeline(&self.bloom_down_pipeline);
-                bpass.set_bind_group(0, &bg, &[]);
+                bpass.set_bind_group(0, &self.targets.bloom_down_bgs[level], &[]);
                 bpass.draw(0..3, 0..1);
+                draw_calls += 1;
             }
 
-            for level in (0..(BLOOM_MIPS - 1)).rev() {
-                let (_, ref src_view, src_w, src_h) = self.targets.bloom_textures[level + 1];
+            for level in (0..(mips.saturating_sub(1))).rev() {
                 let (_, ref dst_view, _, _) = self.targets.bloom_textures[level];
-                let u_buf = &self.bloom_uniform_bufs[BLOOM_MIPS + level];
-                queue.write_buffer(
-                    u_buf,
-                    0,
-                    bytemuck::bytes_of(&BloomUniforms {
-                        texel_size: [1.0 / src_w.max(1) as f32, 1.0 / src_h.max(1) as f32],
-                        threshold: 0.0,
-                        strength: 0.85,
-                    }),
-                );
-                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("bloom_up_bg"),
-                    layout: &self.bloom_bgl,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: u_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(src_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
-                        },
-                    ],
-                });
                 let mut bpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("bloom_up_pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -2212,12 +2656,13 @@ impl GravitationRenderer {
                     multiview_mask: None,
                 });
                 bpass.set_pipeline(&self.bloom_up_pipeline);
-                bpass.set_bind_group(0, &bg, &[]);
+                bpass.set_bind_group(0, &self.targets.bloom_up_bgs[level], &[]);
                 bpass.draw(0..3, 0..1);
+                draw_calls += 1;
             }
         }
 
-        // --- Pass 4: Full-Screen Schwarzschild Lensing + Bloom + ACES Tonemap ---
+        // --- Pass 4: Full-Screen Schwarzschild Lensing + Upscale + Bloom + ACES Tonemap (cached BindGroup) ---
         queue.write_buffer(
             &self.post_uniform_buf,
             0,
@@ -2231,33 +2676,11 @@ impl GravitationRenderer {
                     0.0
                 },
                 lens_count,
-                enable_bloom: u32::from(self.quality.enable_hdr_bloom),
+                enable_bloom: u32::from(run_bloom),
                 _pad: [0; 2],
                 lenses,
             }),
         );
-        let post_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("post_bg"),
-            layout: &self.post_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.post_uniform_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&self.targets.hdr_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&self.targets.bloom_textures[0].1),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
-                },
-            ],
-        });
         let mut ppass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("lensing_tonemap_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -2275,8 +2698,25 @@ impl GravitationRenderer {
             multiview_mask: None,
         });
         ppass.set_pipeline(&self.post_pipeline);
-        ppass.set_bind_group(0, &post_bg, &[]);
+        ppass.set_bind_group(0, &self.targets.post_bg, &[]);
         ppass.draw(0..3, 0..1);
+        draw_calls += 1;
+
+        self.last_stats = RenderPerfStats {
+            draw_calls,
+            gpu_particles: gpu_draw_count,
+            cpu_particles: self.particle_scratch.len(),
+            hdr_width: self.targets.hdr_width,
+            hdr_height: self.targets.hdr_height,
+            render_scale: self.targets.render_scale,
+            bloom_mips: if run_bloom {
+                self.targets.bloom_mips
+            } else {
+                0
+            },
+            bh_steps: self.quality.bh_raymarch_steps,
+            compute_active,
+        };
     }
 }
 
@@ -2395,6 +2835,37 @@ fn create_body_pipeline(
             },
         ],
     };
+    let inst_layout = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<BodyInstanceUniform>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &[
+            wgpu::VertexAttribute {
+                offset: 0,
+                shader_location: 3,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 16,
+                shader_location: 4,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 32,
+                shader_location: 5,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 48,
+                shader_location: 6,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+            wgpu::VertexAttribute {
+                offset: 64,
+                shader_location: 7,
+                format: wgpu::VertexFormat::Float32x4,
+            },
+        ],
+    };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("body_pipeline"),
         layout: Some(&layout),
@@ -2402,7 +2873,7 @@ fn create_body_pipeline(
             module: shader,
             entry_point: Some("vs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(vb_layout)],
+            buffers: &[Some(vb_layout), Some(inst_layout)],
         },
         fragment: Some(wgpu::FragmentState {
             module: shader,
@@ -2439,6 +2910,7 @@ fn create_particle_pipeline(
     shader: &wgpu::ShaderModule,
     bgl: &wgpu::BindGroupLayout,
     msaa_samples: u32,
+    instance_stride: u64,
 ) -> wgpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("particle_pl"),
@@ -2446,7 +2918,7 @@ fn create_particle_pipeline(
         immediate_size: 0,
     });
     let inst_layout = wgpu::VertexBufferLayout {
-        array_stride: std::mem::size_of::<[f32; 4]>() as u64,
+        array_stride: instance_stride,
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &[wgpu::VertexAttribute {
             offset: 0,
