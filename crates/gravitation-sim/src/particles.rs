@@ -578,13 +578,27 @@ impl TestParticleCloud {
         // 1. Advance unconditionally stable host-bound planetary rings analytically.
         let two_pi = 2.0 * std::f64::consts::PI;
         let mut has_free = false;
+        let mut cached_hid: u64 = 0;
+        let mut cached_pos = Vec3::ZERO;
+        let mut cached_vel = Vec3::ZERO;
+        let mut cached_found = false;
         for i in 0..count {
             let hid = self.host_id[i];
             if hid == 0 {
                 has_free = true;
                 continue;
             }
-            if let Some(host) = bodies.iter().find(|b| b.id == hid) {
+            if hid != cached_hid {
+                cached_hid = hid;
+                if let Some(host) = bodies.iter().find(|b| b.id == hid) {
+                    cached_pos = host.position;
+                    cached_vel = host.velocity;
+                    cached_found = true;
+                } else {
+                    cached_found = false;
+                }
+            }
+            if cached_found {
                 let r = self.ring_r[i];
                 let omega = self.ring_omega[i];
                 // Keep exact physical Keplerian omega for velocities, but gently clamp per-step
@@ -603,13 +617,13 @@ impl TestParticleCloud {
                 let lvy = v_circ * cos_t;
 
                 let b3 = i * 3;
-                self.pos[b3] = host.position.x + lx;
-                self.pos[b3 + 1] = host.position.y + (ly * cos_tilt - lz * sin_tilt);
-                self.pos[b3 + 2] = host.position.z + (ly * sin_tilt + lz * cos_tilt);
+                self.pos[b3] = cached_pos.x + lx;
+                self.pos[b3 + 1] = cached_pos.y + (ly * cos_tilt - lz * sin_tilt);
+                self.pos[b3 + 2] = cached_pos.z + (ly * sin_tilt + lz * cos_tilt);
 
-                self.vel[b3] = host.velocity.x + lvx;
-                self.vel[b3 + 1] = host.velocity.y + lvy * cos_tilt;
-                self.vel[b3 + 2] = host.velocity.z + lvy * sin_tilt;
+                self.vel[b3] = cached_vel.x + lvx;
+                self.vel[b3 + 1] = cached_vel.y + lvy * cos_tilt;
+                self.vel[b3 + 2] = cached_vel.z + lvy * sin_tilt;
             } else {
                 // Host destroyed or merged: release ring particle as free N-body debris.
                 self.host_id[i] = 0;

@@ -9,14 +9,10 @@ const MIN_FPS_THRESHOLD: f32 = 30.0;
 const MAX_FRAME_MS_THRESHOLD: f32 = 1000.0 / MIN_FPS_THRESHOLD; // 33.33 ms
 const WARMUP_SEC: f32 = 2.0;
 const SUSTAINED_LOW_SEC: f32 = 3.0;
-const COOLDOWN_SEC: f32 = 3.5;
+const COOLDOWN_SEC: f32 = 4.0;
 
 fn default_true() -> bool {
     true
-}
-
-fn default_render_scale() -> f32 {
-    1.0
 }
 
 /// User & auto-tuned native settings persisted as JSON to OS app-data storage.
@@ -28,8 +24,8 @@ pub struct PersistedNativeSettings {
     pub enable_hdr_bloom: bool,
     pub enable_gravitational_lensing: bool,
     pub max_particles: usize,
-    #[serde(default = "default_render_scale")]
-    pub render_scale: f32,
+    #[serde(default)]
+    pub render_scale: Option<f32>,
     pub show_spacetime_grid: bool,
     pub show_orbit_trails: bool,
     #[serde(default = "default_true")]
@@ -63,7 +59,7 @@ impl PersistedNativeSettings {
             enable_hdr_bloom: quality.enable_hdr_bloom,
             enable_gravitational_lensing: quality.enable_gravitational_lensing,
             max_particles: quality.max_particles,
-            render_scale: quality.render_scale,
+            render_scale: Some(quality.render_scale),
             show_spacetime_grid: quality.show_spacetime_grid,
             show_orbit_trails: quality.show_orbit_trails,
             show_habitable_zone: quality.show_habitable_zone,
@@ -92,11 +88,13 @@ impl PersistedNativeSettings {
         quality.enable_hdr_bloom = self.enable_hdr_bloom;
         quality.enable_gravitational_lensing = self.enable_gravitational_lensing;
         quality.max_particles = self.max_particles.clamp(2_000, 250_000);
-        quality.render_scale = if self.render_scale.is_finite() {
-            self.render_scale.clamp(0.5, 1.0)
+        if let Some(scale) = self.render_scale {
+            if scale.is_finite() {
+                quality.render_scale = scale.clamp(0.5, 1.0);
+            }
         } else {
-            1.0
-        };
+            quality.render_scale = RenderQualitySettings::for_tier(tier).render_scale;
+        }
         quality.show_spacetime_grid = self.show_spacetime_grid;
         quality.show_orbit_trails = self.show_orbit_trails;
         quality.show_habitable_zone = self.show_habitable_zone;
@@ -229,11 +227,16 @@ impl AdaptivePerformanceGuard {
                 self.cooldown_remaining_sec = COOLDOWN_SEC;
                 if step_down_quality(quality) {
                     self.auto_downgraded = true;
+                    // Reset rolling EMA so a one-frame pipeline/target rebuild hitch never cascades.
+                    self.initialized = false;
+                    self.ema_frame_ms = 16.67;
                     return Some(format!(
-                        "Auto-tuned quality to keep ≥ 30 FPS ({}, {} particles, {}× MSAA)",
+                        "Auto-tuned quality to keep ≥ 30 FPS ({}, scale {:.0}%, {}× MSAA, {} bloom mips, {} particles)",
                         quality.tier.label(),
-                        quality.max_particles,
+                        quality.render_scale * 100.0,
                         quality.msaa_samples,
+                        quality.bloom_mips,
+                        quality.max_particles,
                     ));
                 }
             }
@@ -250,7 +253,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn render_scale_defaults_for_legacy_json_and_round_trips() {
+    fn render_scale_defaults_to_tier_for_legacy_json_and_round_trips() {
         let legacy_json = r#"{
             "tier_code": 2,
             "msaa_samples": 1,
@@ -265,21 +268,24 @@ mod tests {
         }"#;
         let legacy: PersistedNativeSettings =
             serde_json::from_str(legacy_json).expect("legacy settings json must parse");
-        assert!((legacy.render_scale - 1.0).abs() < 1e-6);
+        assert!(legacy.render_scale.is_none());
+        let mut legacy_applied = RenderQualitySettings::for_tier(NativeQualityTier::Ultra);
+        legacy.apply_to_quality(&mut legacy_applied);
+        assert!((legacy_applied.render_scale - 0.90).abs() < 1e-6);
 
         let mut quality = RenderQualitySettings::for_tier(NativeQualityTier::High);
         quality.render_scale = 0.75;
         let saved = PersistedNativeSettings::from_state(&quality, false, true, false);
         let raw = serde_json::to_string(&saved).expect("serialize");
         let parsed: PersistedNativeSettings = serde_json::from_str(&raw).expect("deserialize");
-        assert!((parsed.render_scale - 0.75).abs() < 1e-6);
+        assert_eq!(parsed.render_scale, Some(0.75));
 
         let mut applied = RenderQualitySettings::for_tier(NativeQualityTier::Ultra);
         parsed.apply_to_quality(&mut applied);
         assert!((applied.render_scale - 0.75).abs() < 1e-6);
 
         let mut clamped_low = parsed.clone();
-        clamped_low.render_scale = 0.1;
+        clamped_low.render_scale = Some(0.1);
         clamped_low.apply_to_quality(&mut applied);
         assert!((applied.render_scale - 0.5).abs() < 1e-6);
     }

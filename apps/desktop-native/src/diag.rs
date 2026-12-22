@@ -125,11 +125,20 @@ pub fn default_dump_dir() -> PathBuf {
     }
 }
 
-/// Initialize the persistent breadcrumb log file and return its path.
+/// Initialize the persistent breadcrumb log file (rotating the previous session's log
+/// to `gravitation.prev.log`) and return its path.
 pub fn init_logging(config: &LaunchConfig) -> PathBuf {
     let path = config.log_path.clone().unwrap_or_else(default_log_path);
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
+    }
+    if path.exists() {
+        let prev_name = path.file_stem().map_or_else(
+            || "gravitation.prev.log".to_owned(),
+            |stem| format!("{}.prev.log", stem.to_string_lossy()),
+        );
+        let prev_path = path.with_file_name(prev_name);
+        let _ = fs::rename(&path, &prev_path);
     }
     let file = OpenOptions::new()
         .create(true)
@@ -148,12 +157,190 @@ pub fn init_logging(config: &LaunchConfig) -> PathBuf {
     path
 }
 
+pub fn current_log_path() -> PathBuf {
+    LOG_PATH_VALUE
+        .get()
+        .cloned()
+        .unwrap_or_else(default_log_path)
+}
+
 pub fn log_info(msg: &str) {
     write_log_line("INFO", msg);
 }
 
+pub fn log_warn(msg: &str) {
+    write_log_line("WARN", msg);
+}
+
+pub fn log_perf(msg: &str) {
+    write_log_line("PERF", msg);
+}
+
 pub fn log_error(msg: &str) {
     write_log_line("ERROR", msg);
+}
+
+/// Open the OS file manager highlighting the active log file (or its parent directory).
+pub fn open_log_folder() {
+    let path = current_log_path();
+    let parent = path
+        .parent()
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{}", path.display()))
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open")
+            .args(["-R", &path.to_string_lossy()])
+            .spawn();
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(&parent).spawn();
+    }
+    log_info(&format!(
+        "Opened log folder: {} (active log: {})",
+        parent.display(),
+        path.display()
+    ));
+}
+
+/// Per-frame timing snapshot fed into [`FramePerfTracker`].
+#[derive(Debug, Clone)]
+pub struct FramePerfSample {
+    pub total_ms: f32,
+    pub sim_ms: f32,
+    pub hud_ms: f32,
+    pub acquire_ms: f32,
+    pub encode_ms: f32,
+    pub submit_ms: f32,
+    pub substeps: usize,
+    pub draw_calls: u32,
+    pub hi_bodies: u32,
+    pub lo_bodies: u32,
+    pub gpu_particles: usize,
+    pub cpu_particles: usize,
+    pub hdr_width: u32,
+    pub hdr_height: u32,
+    pub tier_label: &'static str,
+    pub scenario_label: &'static str,
+    pub days_per_second: f64,
+}
+
+const PERF_SUMMARY_INTERVAL_SEC: f32 = 2.0;
+const SLOW_FRAME_THRESHOLD_MS: f32 = 80.0;
+const SLOW_FRAME_COOLDOWN_SEC: f32 = 2.0;
+
+/// Rolling window profiler emitting compact `[PERF]` summaries every 2s and
+/// rate-limited `[WARN] SLOW_FRAME` alerts whenever any single frame spikes `>= 80 ms`.
+#[derive(Debug, Default)]
+pub struct FramePerfTracker {
+    window_sec: f32,
+    frames: u32,
+    sum_total_ms: f32,
+    max_total_ms: f32,
+    sum_sim_ms: f32,
+    sum_hud_ms: f32,
+    sum_acquire_ms: f32,
+    sum_encode_ms: f32,
+    sum_submit_ms: f32,
+    max_substeps: usize,
+    slow_cooldown_sec: f32,
+}
+
+impl FramePerfTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record one completed frame. Returns `(slow_frame_warning, periodic_summary)`.
+    pub fn record(&mut self, sample: &FramePerfSample) -> (Option<String>, Option<String>) {
+        let dt_sec = (sample.total_ms * 0.001).clamp(0.0, 10.0);
+        self.slow_cooldown_sec = (self.slow_cooldown_sec - dt_sec).max(0.0);
+
+        let slow_msg = if sample.total_ms >= SLOW_FRAME_THRESHOLD_MS
+            && self.slow_cooldown_sec <= 0.0
+        {
+            self.slow_cooldown_sec = SLOW_FRAME_COOLDOWN_SEC;
+            Some(format!(
+                "SLOW_FRAME total={:.1}ms sim={:.2}ms(sub={}) hud={:.2}ms acq={:.2}ms enc={:.2}ms sub={:.2}ms draws={} bodies={}hi/{}lo pt={}/{} hdr={}x{} tier='{}' scene='{}' warp={:.2}d/s",
+                sample.total_ms,
+                sample.sim_ms,
+                sample.substeps,
+                sample.hud_ms,
+                sample.acquire_ms,
+                sample.encode_ms,
+                sample.submit_ms,
+                sample.draw_calls,
+                sample.hi_bodies,
+                sample.lo_bodies,
+                sample.gpu_particles,
+                sample.cpu_particles,
+                sample.hdr_width,
+                sample.hdr_height,
+                sample.tier_label,
+                sample.scenario_label,
+                sample.days_per_second,
+            ))
+        } else {
+            None
+        };
+
+        self.window_sec += dt_sec;
+        self.frames = self.frames.saturating_add(1);
+        self.sum_total_ms += sample.total_ms;
+        self.max_total_ms = self.max_total_ms.max(sample.total_ms);
+        self.sum_sim_ms += sample.sim_ms;
+        self.sum_hud_ms += sample.hud_ms;
+        self.sum_acquire_ms += sample.acquire_ms;
+        self.sum_encode_ms += sample.encode_ms;
+        self.sum_submit_ms += sample.submit_ms;
+        self.max_substeps = self.max_substeps.max(sample.substeps);
+
+        let summary_msg = if self.window_sec >= PERF_SUMMARY_INTERVAL_SEC && self.frames > 0 {
+            let inv = 1.0 / self.frames as f32;
+            let avg_ms = self.sum_total_ms * inv;
+            let fps = if avg_ms > 0.05 { 1000.0 / avg_ms } else { 0.0 };
+            let msg = format!(
+                "fps={fps:.1} avg={avg_ms:.1}ms max={:.1}ms sim={:.2}ms(max_sub={}) hud={:.2}ms acq={:.2}ms enc={:.2}ms sub={:.2}ms draws={} bodies={}hi/{}lo pt={}/{} hdr={}x{} tier='{}' scene='{}'",
+                self.max_total_ms,
+                self.sum_sim_ms * inv,
+                self.max_substeps,
+                self.sum_hud_ms * inv,
+                self.sum_acquire_ms * inv,
+                self.sum_encode_ms * inv,
+                self.sum_submit_ms * inv,
+                sample.draw_calls,
+                sample.hi_bodies,
+                sample.lo_bodies,
+                sample.gpu_particles,
+                sample.cpu_particles,
+                sample.hdr_width,
+                sample.hdr_height,
+                sample.tier_label,
+                sample.scenario_label,
+            );
+            self.window_sec = 0.0;
+            self.frames = 0;
+            self.sum_total_ms = 0.0;
+            self.max_total_ms = 0.0;
+            self.sum_sim_ms = 0.0;
+            self.sum_hud_ms = 0.0;
+            self.sum_acquire_ms = 0.0;
+            self.sum_encode_ms = 0.0;
+            self.sum_submit_ms = 0.0;
+            self.max_substeps = 0;
+            Some(msg)
+        } else {
+            None
+        };
+
+        (slow_msg, summary_msg)
+    }
 }
 
 fn write_log_line(level: &str, msg: &str) {
@@ -387,5 +574,48 @@ mod tests {
             cfg.write_diagnostic_dump,
             Some(PathBuf::from("out/self.dmp"))
         );
+    }
+
+    #[test]
+    fn frame_perf_tracker_emits_periodic_summary_and_rate_limited_slow_warning() {
+        let mut tracker = FramePerfTracker::new();
+        let make = |total_ms: f32| FramePerfSample {
+            total_ms,
+            sim_ms: 1.5,
+            hud_ms: 0.6,
+            acquire_ms: 0.4,
+            encode_ms: 1.2,
+            submit_ms: 0.8,
+            substeps: 4,
+            draw_calls: 12,
+            hi_bodies: 5,
+            lo_bodies: 10,
+            gpu_particles: 0,
+            cpu_particles: 2820,
+            hdr_width: 1296,
+            hdr_height: 810,
+            tier_label: "High (Tier 2)",
+            scenario_label: "Our Solar System",
+            days_per_second: 12.0,
+        };
+
+        let (slow1, sum1) = tracker.record(&make(120.0));
+        assert!(slow1.as_deref().is_some_and(|s| s.contains("SLOW_FRAME")));
+        assert!(sum1.is_none());
+
+        // Second spike inside 2s cooldown must be suppressed.
+        let (slow2, _) = tracker.record(&make(110.0));
+        assert!(slow2.is_none());
+
+        let mut saw_summary = false;
+        for _ in 0..4 {
+            let (_, sum) = tracker.record(&make(500.0));
+            if let Some(line) = sum {
+                assert!(line.contains("fps="));
+                assert!(line.contains("bodies=5hi/10lo"));
+                saw_summary = true;
+            }
+        }
+        assert!(saw_summary);
     }
 }

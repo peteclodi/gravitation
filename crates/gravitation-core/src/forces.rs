@@ -2,12 +2,23 @@ use crate::config::{PhysicsConfig, RelativityMode};
 use crate::units::G;
 use crate::vec3::Vec3;
 
+/// Cached pairwise separation geometry reused across Newtonian, 1PN EIH, and 2.5PN passes.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct PairGeom {
+    pub dx: f64,
+    pub dy: f64,
+    pub dz: f64,
+    pub inv_r: f64,
+    pub inv_r2: f64,
+}
+
 /// Pre-allocated scratch buffers for zero-allocation force evaluations inside IAS15.
 #[derive(Clone, Debug, Default)]
 pub struct ForceWorkspace {
     pub acc_newton: Vec<Vec3>,
     pub potentials: Vec<f64>,
     pub v_sq: Vec<f64>,
+    pub pairs: Vec<PairGeom>,
 }
 
 impl ForceWorkspace {
@@ -16,6 +27,10 @@ impl ForceWorkspace {
             self.acc_newton.resize(n, Vec3::ZERO);
             self.potentials.resize(n, 0.0);
             self.v_sq.resize(n, 0.0);
+        }
+        let pair_count = n * n.saturating_sub(1) / 2;
+        if self.pairs.len() != pair_count {
+            self.pairs.resize(pair_count, PairGeom::default());
         }
     }
 }
@@ -48,22 +63,43 @@ pub fn compute_accelerations(
     }
 
     // 1. Symmetrized pairwise Newtonian gravity (exact Newton 3rd law).
+    let cache_pairs = config.relativity_mode != RelativityMode::NewtonianOnly;
+    let mut pair_idx = 0_usize;
     for i in 0..n {
         let mi = masses[i];
         let pi = positions[i];
         for j in (i + 1)..n {
             let mj = masses[j];
             if mi == 0.0 && mj == 0.0 {
+                if cache_pairs {
+                    workspace.pairs[pair_idx] = PairGeom::default();
+                    pair_idx += 1;
+                }
                 continue;
             }
             let x_ij = pi - positions[j];
             let r2 = x_ij.norm_sq();
             if r2 <= 0.0 {
+                if cache_pairs {
+                    workspace.pairs[pair_idx] = PairGeom::default();
+                    pair_idx += 1;
+                }
                 continue;
             }
-            let r = r2.sqrt();
-            let inv_r = 1.0 / r;
-            let inv_r3 = inv_r / r2;
+            let inv_r2 = 1.0 / r2;
+            let inv_r = inv_r2.sqrt();
+            let inv_r3 = inv_r * inv_r2;
+
+            if cache_pairs {
+                workspace.pairs[pair_idx] = PairGeom {
+                    dx: x_ij.x,
+                    dy: x_ij.y,
+                    dz: x_ij.z,
+                    inv_r,
+                    inv_r2,
+                };
+                pair_idx += 1;
+            }
 
             if mj != 0.0 {
                 let g_mj = G * mj;
@@ -91,36 +127,29 @@ pub fn compute_accelerations(
         dtau_dt_out[i] = radicand.max(0.0).sqrt();
     }
 
-    if config.relativity_mode == RelativityMode::NewtonianOnly {
+    if !cache_pairs {
         return;
     }
 
-    // 3. 1PN Einstein-Infeld-Hoffmann (EIH) equations of motion (harmonic gauge).
+    // 3. 1PN Einstein-Infeld-Hoffmann (EIH) equations of motion (harmonic gauge),
+    //    reusing cached pairwise geometry with zero extra sqrts or divisions.
+    pair_idx = 0;
     for i in 0..n {
-        let pi = positions[i];
+        let mi = masses[i];
         let vi = velocities[i];
         let vi2 = workspace.v_sq[i];
         let ui = workspace.potentials[i];
-        let mut a1pn = Vec3::ZERO;
+        let ai_n = workspace.acc_newton[i];
 
-        for j in 0..n {
-            if i == j {
+        for j in (i + 1)..n {
+            let geom = workspace.pairs[pair_idx];
+            pair_idx += 1;
+            if geom.inv_r == 0.0 {
                 continue;
             }
             let mj = masses[j];
-            if mj == 0.0 {
-                continue;
-            }
-
-            let x_ij = pi - positions[j];
-            let r2 = x_ij.norm_sq();
-            if r2 <= 0.0 {
-                continue;
-            }
-            let r = r2.sqrt();
-            let inv_r = 1.0 / r;
-            let inv_r2 = 1.0 / r2;
-            let n_ij = x_ij * inv_r;
+            let x_ij = Vec3::new(geom.dx, geom.dy, geom.dz);
+            let n_ij = x_ij * geom.inv_r;
 
             let vj = velocities[j];
             let vj2 = workspace.v_sq[j];
@@ -128,56 +157,69 @@ pub fn compute_accelerations(
             let aj_n = workspace.acc_newton[j];
 
             let vi_dot_vj = vi.dot(vj);
+            let n_dot_vi = n_ij.dot(vi);
             let n_dot_vj = n_ij.dot(vj);
-            let x_dot_aj = x_ij.dot(aj_n);
+            let v_rel = vi - vj;
 
-            let radial_coeff = -vi2 - 2.0 * vj2
-                + 4.0 * vi_dot_vj
-                + 1.5 * n_dot_vj * n_dot_vj
-                + 4.0 * ui
-                + uj
-                + 0.5 * x_dot_aj;
+            if mj != 0.0 {
+                let x_dot_aj = x_ij.dot(aj_n);
+                let radial_i = -vi2 - 2.0 * vj2
+                    + 4.0 * vi_dot_vj
+                    + 1.5 * n_dot_vj * n_dot_vj
+                    + 4.0 * ui
+                    + uj
+                    + 0.5 * x_dot_aj;
+                let vel_i = 4.0 * n_dot_vi - 3.0 * n_dot_vj;
+                let gmj_over_r = G * mj * geom.inv_r;
+                let gmj_over_r2 = G * mj * geom.inv_r2;
+                let a1pn_i = n_ij * (gmj_over_r2 * radial_i)
+                    + v_rel * (gmj_over_r2 * vel_i)
+                    + aj_n * (3.5 * gmj_over_r);
+                acc_out[i] += a1pn_i * inv_c2;
+            }
 
-            let vel_coeff = n_ij.dot(4.0 * vi - 3.0 * vj);
-            let gmj_over_r = G * mj * inv_r;
-            let gmj_over_r2 = G * mj * inv_r2;
-
-            a1pn += n_ij * (gmj_over_r2 * radial_coeff)
-                + (vi - vj) * (gmj_over_r2 * vel_coeff)
-                + aj_n * (3.5 * gmj_over_r);
+            if mi != 0.0 {
+                // Antisymmetric swap (i <-> j): x_ji = -x_ij, n_ji = -n_ij, v_ji = -v_rel.
+                let x_dot_ai = x_ij.dot(ai_n);
+                let radial_j =
+                    -vj2 - 2.0 * vi2 + 4.0 * vi_dot_vj + 1.5 * n_dot_vi * n_dot_vi + 4.0 * uj + ui
+                        - 0.5 * x_dot_ai;
+                let vel_j = 4.0 * n_dot_vj - 3.0 * n_dot_vi;
+                let gmi_over_r = G * mi * geom.inv_r;
+                let gmi_over_r2 = G * mi * geom.inv_r2;
+                let a1pn_j = -n_ij * (gmi_over_r2 * radial_j)
+                    + v_rel * (gmi_over_r2 * vel_j)
+                    + ai_n * (3.5 * gmi_over_r);
+                acc_out[j] += a1pn_j * inv_c2;
+            }
         }
-
-        acc_out[i] += a1pn * inv_c2;
     }
 
     if config.relativity_mode == RelativityMode::PostNewtonian1PN {
         return;
     }
 
-    // 4. 2.5PN Damour-Deruelle gravitational radiation reaction (harmonic gauge).
+    // 4. 2.5PN Damour-Deruelle gravitational radiation reaction (harmonic gauge),
+    //    reusing cached pairwise geometry with zero extra sqrts or divisions.
     let inv_c5 = inv_c2 * inv_c2 / c;
+    pair_idx = 0;
     for i in 0..n {
         let mi = masses[i];
-        if mi == 0.0 {
-            continue;
-        }
-        let pi = positions[i];
         let vi = velocities[i];
 
         for j in (i + 1)..n {
+            let geom = workspace.pairs[pair_idx];
+            pair_idx += 1;
+            if mi == 0.0 || geom.inv_r == 0.0 {
+                continue;
+            }
             let mj = masses[j];
             if mj == 0.0 {
                 continue;
             }
-            let r_vec = pi - positions[j];
-            let r2 = r_vec.norm_sq();
-            if r2 <= 0.0 {
-                continue;
-            }
-            let r = r2.sqrt();
-            let inv_r = 1.0 / r;
-            let inv_r3 = inv_r / r2;
-            let n_vec = r_vec * inv_r;
+            let x_ij = Vec3::new(geom.dx, geom.dy, geom.dz);
+            let n_vec = x_ij * geom.inv_r;
+            let inv_r3 = geom.inv_r * geom.inv_r2;
 
             let v_vec = vi - velocities[j];
             let v2 = v_vec.norm_sq();
@@ -186,7 +228,7 @@ pub fn compute_accelerations(
             let m_tot = mi + mj;
             let nu = (mi * mj) / (m_tot * m_tot);
             let gm = G * m_tot;
-            let gm_over_r = gm * inv_r;
+            let gm_over_r = gm * geom.inv_r;
 
             let prefactor = 1.6 * (gm * gm) * nu * inv_r3 * inv_c5;
             let a_rel = prefactor

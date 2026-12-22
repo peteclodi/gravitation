@@ -465,8 +465,34 @@ impl Ias15State {
         config: &PhysicsConfig,
         target_dt: f64,
         max_substeps: usize,
-        mut on_substep: F,
+        on_substep: F,
     ) -> f64
+    where
+        F: FnMut(&mut Vec<Body>) -> bool,
+    {
+        self.step_exact_budgeted_with_hook(
+            bodies,
+            config,
+            target_dt,
+            max_substeps,
+            None,
+            on_substep,
+        )
+        .0
+    }
+
+    /// Advance toward `target_dt` bounded by both `max_substeps` and an optional wall-clock
+    /// microsecond budget (`max_wall_us`, enforced on non-WASM targets), returning
+    /// `(actual_dt, substeps_used)`.
+    pub fn step_exact_budgeted_with_hook<F>(
+        &mut self,
+        bodies: &mut Vec<Body>,
+        config: &PhysicsConfig,
+        target_dt: f64,
+        max_substeps: usize,
+        max_wall_us: Option<u64>,
+        mut on_substep: F,
+    ) -> (f64, usize)
     where
         F: FnMut(&mut Vec<Body>) -> bool,
     {
@@ -475,9 +501,14 @@ impl Ias15State {
             if n > 0 {
                 self.refresh_rates(bodies, config);
             }
-            return 0.0;
+            return (0.0, 0);
         }
         self.ensure_body_count(n);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        let deadline = max_wall_us.map(|us| (std::time::Instant::now(), u128::from(us)));
+        #[cfg(target_arch = "wasm32")]
+        let _ = max_wall_us;
 
         let sign = target_dt.signum();
         let target_abs = target_dt.abs();
@@ -513,6 +544,7 @@ impl Ias15State {
             if on_substep(bodies) {
                 self.reset_buffers(bodies.len());
                 if bodies.is_empty() {
+                    substeps += 1;
                     break;
                 }
                 self.refresh_rates(bodies, config);
@@ -524,8 +556,16 @@ impl Ias15State {
             if substeps >= max_substeps {
                 break;
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            if substeps >= 2 {
+                if let Some((start, budget_us)) = deadline {
+                    if start.elapsed().as_micros() >= budget_us {
+                        break;
+                    }
+                }
+            }
         }
-        sign * (target_abs - remaining.max(0.0))
+        (sign * (target_abs - remaining.max(0.0)), substeps)
     }
 
     /// Advance by a single adaptive IAS15 substep, returning `(dt_used, dt_next_suggested)`.

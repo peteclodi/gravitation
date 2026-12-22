@@ -118,23 +118,26 @@ fn noise3(p: vec3<f32>) -> f32 {
     return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z);
 }
 
-fn fbm3(p: vec3<f32>) -> f32 {
-    var val = 0.0;
-    var amp = 0.5;
-    var freq = 1.0;
-    for (var i = 0; i < 4; i = i + 1) {
-        val += amp * noise3(p * freq);
-        freq *= 2.03;
-        amp *= 0.5;
-    }
-    return val;
+fn fbm3_2oct(p: vec3<f32>) -> f32 {
+    return 0.5 * noise3(p) + 0.25 * noise3(p * 2.03);
+}
+
+fn fbm3_3oct(p: vec3<f32>) -> f32 {
+    return 0.5 * noise3(p) + 0.25 * noise3(p * 2.03) + 0.125 * noise3(p * 4.12);
 }
 
 // Compute procedural surface color for the 5 new major moons (Io, Europa, Ganymede, Callisto, Titan).
-fn procedural_moon_albedo(kind_code: i32, lp: vec3<f32>, time: f32) -> vec3<f32> {
+fn procedural_moon_albedo(kind_code: i32, lp: vec3<f32>, time: f32, uv_footprint: f32) -> vec3<f32> {
+    if (uv_footprint > 0.035) {
+        if (kind_code == 19) { return vec3<f32>(0.85, 0.72, 0.22); }
+        if (kind_code == 20) { return vec3<f32>(0.86, 0.83, 0.78); }
+        if (kind_code == 21) { return vec3<f32>(0.54, 0.50, 0.45); }
+        if (kind_code == 22) { return vec3<f32>(0.34, 0.31, 0.28); }
+        return vec3<f32>(0.83, 0.59, 0.27);
+    }
     let dir = normalize(lp);
-    let n1 = fbm3(dir * 5.2);
-    let n2 = fbm3(dir * 13.5 + vec3<f32>(2.4, -1.7, 3.1));
+    let n1 = fbm3_2oct(dir * 5.2);
+    let n2 = fbm3_2oct(dir * 13.5 + vec3<f32>(2.4, -1.7, 3.1));
 
     // Io (19): volcanic sulfur plains, rust silicate patches, dark calderas
     if (kind_code == 19) {
@@ -199,6 +202,13 @@ fn saturn_ring_shadow(world_pos: vec3<f32>, light_dir: vec3<f32>, tilt: f32, cen
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    // Evaluate screen-space derivatives unconditionally in uniform control flow for DX12 safety.
+    let duv_x = dpdx(in.uv);
+    let duv_y = dpdy(in.uv);
+    let dp_x = dpdx(in.world_pos);
+    let dp_y = dpdy(in.world_pos);
+    let uv_footprint = length(duv_x) + length(duv_y);
+
     let n = normalize(in.world_normal);
     let v = normalize(frame.eye_rel.xyz - in.world_pos);
     let ndotv = clamp(dot(n, v), 0.0, 1.0);
@@ -225,16 +235,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // Calibrated HDR boiling SDO Sun: stays in 0.42..1.65 so ACES keeps rich orange/amber fire!
         if (kind_code == 1) {
             let p_dir = normalize(in.local_pos);
-            let boil_a = fbm3(p_dir * 7.5 + vec3<f32>(time * 0.08, -time * 0.05, time * 0.06));
-            let boil_b = fbm3(p_dir * 18.0 - vec3<f32>(time * 0.14, time * 0.09, -time * 0.11));
-            let conv = clamp(boil_a * 0.62 + boil_b * 0.48, 0.0, 1.0);
-            let spot_mask = smoothstep(0.24, 0.11, fbm3(p_dir * 4.8 + vec3<f32>(1.7, -2.3, 0.5)));
-            let faculae = smoothstep(0.70, 0.90, boil_b);
+            let boil_a = fbm3_3oct(p_dir * 7.5 + vec3<f32>(time * 0.08, -time * 0.05, time * 0.06));
+            let boil_b = fbm3_2oct(p_dir * 18.0 - vec3<f32>(time * 0.14, time * 0.09, -time * 0.11));
+            let conv = clamp(boil_a * 0.68 + boil_b * 0.54, 0.0, 1.0);
+            let spot_mask = smoothstep(0.24, 0.11, noise3(p_dir * 4.8 + vec3<f32>(1.7, -2.3, 0.5)));
+            let faculae = smoothstep(0.62, 0.85, boil_b);
 
             var tex_lum = 0.62;
             if (tex_idx >= 0) {
                 let drift_uv = vec2<f32>(in.uv.x + time * 0.0028, in.uv.y);
-                let tex_col = textureSample(planet_tex, planet_samp, drift_uv, tex_idx).rgb;
+                let tex_col = textureSampleGrad(planet_tex, planet_samp, drift_uv, tex_idx, duv_x, duv_y).rgb;
                 tex_lum = dot(tex_col, vec3<f32>(0.299, 0.587, 0.114));
             }
             let heat = clamp(tex_lum * 0.48 + conv * 0.62 + faculae * 0.22 - spot_mask * 0.52, 0.05, 1.0);
@@ -264,11 +274,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let p_dir = normalize(in.local_pos);
         if (tex_idx >= 0) {
             let drift_uv = vec2<f32>(in.uv.x + time * 0.004, in.uv.y);
-            let tex_col = textureSample(planet_tex, planet_samp, drift_uv, tex_idx).rgb;
-            let gran = 0.82 + 0.36 * fbm3(p_dir * 10.0 + vec3<f32>(time * 0.08, -time * 0.06, 0.0));
+            let tex_col = textureSampleGrad(planet_tex, planet_samp, drift_uv, tex_idx, duv_x, duv_y).rgb;
+            let gran = 0.82 + 0.36 * fbm3_2oct(p_dir * 10.0 + vec3<f32>(time * 0.08, -time * 0.06, 0.0));
             base_col = mix(base_col, tex_col * vec3<f32>(1.15, 1.0, 0.88), 0.72) * gran;
         } else {
-            let plasma = 0.70 + 0.56 * fbm3(p_dir * 8.5 + vec3<f32>(time * 0.12, time * 0.07, -time * 0.05));
+            let plasma = 0.70 + 0.56 * fbm3_2oct(p_dir * 8.5 + vec3<f32>(time * 0.12, time * 0.07, -time * 0.05));
             base_col *= plasma;
         }
         let limb = 0.44 + 0.56 * pow(ndotv, 0.48);
@@ -301,20 +311,23 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var is_ocean = 0.0;
     var n_shaded = n;
     if (kind_code >= 19 && kind_code <= 23) {
-        albedo = procedural_moon_albedo(kind_code, in.local_pos, time);
+        albedo = procedural_moon_albedo(kind_code, in.local_pos, time, uv_footprint);
     } else if (tex_idx >= 0) {
-        albedo = textureSample(planet_tex, planet_samp, in.uv, tex_idx).rgb;
-        // Micro-bump luminance relief normal perturbation (subtle tactile depth on craters & clouds).
-        let lum = dot(albedo, vec3<f32>(0.299, 0.587, 0.114));
-        let d_lum_x = dpdx(lum);
-        let d_lum_y = dpdy(lum);
-        let dp_x = dpdx(in.world_pos);
-        let dp_y = dpdy(in.world_pos);
-        let bump_str = select(1.8, 0.85, kind_code == 4 || kind_code == 11 || kind_code == 17 || kind_code == 18);
-        let grad_t = dp_x * d_lum_x + dp_y * d_lum_y;
-        let grad_len = length(grad_t);
-        if (grad_len > 1e-6) {
-            n_shaded = normalize(n - (grad_t / max(length(dp_x) + length(dp_y), 1e-5)) * bump_str);
+        albedo = textureSampleGrad(planet_tex, planet_samp, in.uv, tex_idx, duv_x, duv_y).rgb;
+        // Close-up micro-bump relief via explicit gradient taps (legal in non-uniform branches).
+        if (uv_footprint < 0.018) {
+            let luma_w = vec3<f32>(0.299, 0.587, 0.114);
+            let lum = dot(albedo, luma_w);
+            let lum_x = dot(textureSampleGrad(planet_tex, planet_samp, in.uv + duv_x, tex_idx, duv_x, duv_y).rgb, luma_w);
+            let lum_y = dot(textureSampleGrad(planet_tex, planet_samp, in.uv + duv_y, tex_idx, duv_x, duv_y).rgb, luma_w);
+            let d_lum_x = lum_x - lum;
+            let d_lum_y = lum_y - lum;
+            let bump_str = select(1.8, 0.85, kind_code == 4 || kind_code == 11 || kind_code == 17 || kind_code == 18);
+            let grad_t = dp_x * d_lum_x + dp_y * d_lum_y;
+            let grad_len = length(grad_t);
+            if (grad_len > 1e-6) {
+                n_shaded = normalize(n - (grad_t / max(length(dp_x) + length(dp_y), 1e-5)) * bump_str);
+            }
         }
         if (kind_code == 5) {
             is_ocean = smoothstep(0.02, 0.14, albedo.b - max(albedo.r * 1.08, albedo.g * 0.92));
@@ -333,8 +346,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         boil_factor = smoothstep(355.0, 430.0, temp_k);
         // Subtract time offset so cloud features advance toward increasing u (west -> east).
         let cloud_uv = vec2<f32>(in.uv.x - time * 0.0025, in.uv.y);
-        let clouds = textureSample(planet_tex, planet_samp, cloud_uv, 3).rgb;
-        let c_shadow_sample = textureSample(planet_tex, planet_samp, cloud_uv + vec2<f32>(0.004, 0.002), 3).rgb;
+        let clouds = textureSampleGrad(planet_tex, planet_samp, cloud_uv, 3, duv_x, duv_y).rgb;
+        let c_shadow_sample = textureSampleGrad(planet_tex, planet_samp, cloud_uv + vec2<f32>(0.004, 0.002), 3, duv_x, duv_y).rgb;
         cloud_alpha = smoothstep(0.28, 0.78, clouds.r) * 0.78 * (1.0 - boil_factor);
         cloud_shadow = smoothstep(0.32, 0.78, c_shadow_sample.r) * 0.34 * (1.0 - cloud_alpha) * (1.0 - boil_factor);
         albedo = albedo * (1.0 - cloud_shadow);

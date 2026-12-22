@@ -88,6 +88,7 @@ pub enum HudAction {
     SyncLiveSolarSystemDate,
     CheckForUpdates,
     InstallAvailableUpdate,
+    OpenLogFolder,
 }
 
 /// Lifecycle state for the native cloud auto-updater.
@@ -134,7 +135,10 @@ impl Default for UpdateHudState {
 #[derive(Debug, Copy, Clone, Default, PartialEq)]
 pub struct PerfTelemetrySummary {
     pub sim_ms: f32,
+    pub hud_ms: f32,
     pub render_ms: f32,
+    pub present_ms: f32,
+    pub substeps: usize,
     pub draw_calls: u32,
     pub gpu_particles: usize,
     pub cpu_particles: usize,
@@ -753,8 +757,17 @@ fn draw_relativity_lab_contents(
     );
     ui.label(
         RichText::new(format!(
-            "Sim {:.2} ms • Render {:.2} ms",
-            perf.sim_ms, perf.render_ms
+            "Sim {:.2}ms (sub {}) • HUD {:.2}ms",
+            perf.sim_ms, perf.substeps, perf.hud_ms
+        ))
+        .color(TEXT_MUTED)
+        .monospace()
+        .small(),
+    );
+    ui.label(
+        RichText::new(format!(
+            "Enc {:.2}ms • Pres {:.2}ms",
+            perf.render_ms, perf.present_ms
         ))
         .color(TEXT_MUTED)
         .monospace()
@@ -783,6 +796,9 @@ fn draw_relativity_lab_contents(
         .monospace()
         .small(),
     );
+    if ui.small_button("Open Log Folder").clicked() {
+        actions.push(HudAction::OpenLogFolder);
+    }
 
     if state.auto_downgraded {
         ui.label(

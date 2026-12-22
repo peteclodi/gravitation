@@ -92,6 +92,7 @@ pub struct AppSession {
     pub gpu_compute_available: bool,
     pub pending_gpu_galaxy_seed: bool,
     pub pending_gpu_particle_clear: bool,
+    pub pending_open_log_folder: bool,
     pub pending_visual_events: Vec<SimEvent>,
     pub sim_time_sec: f32,
     pub updater: UpdateManager,
@@ -179,6 +180,7 @@ impl AppSession {
             gpu_compute_available: false,
             pending_gpu_galaxy_seed: false,
             pending_gpu_particle_clear: false,
+            pending_open_log_folder: false,
             pending_visual_events: Vec::new(),
             sim_time_sec: 0.0,
             updater,
@@ -232,6 +234,12 @@ impl AppSession {
         }
 
         if let Some(msg) = self.perf_guard.record_frame(clamped_dt, &mut self.quality) {
+            crate::diag::log_warn(&format!(
+                "QUALITY_GUARD_DOWNGRADE fps={:.1} avg_ms={:.1} -> {}",
+                self.perf_guard.fps(),
+                self.perf_guard.avg_frame_ms(),
+                msg
+            ));
             self.runtime.set_max_particles(self.quality.max_particles);
             self.hud.state.auto_downgraded = true;
             self.hud.state.push_toast(msg, 5.0);
@@ -250,7 +258,8 @@ impl AppSession {
         };
         if dt_days > 0.0 {
             let t0 = std::time::Instant::now();
-            self.runtime.step(dt_days);
+            // Cap CPU physics at 8 ms per frame so high time warp never spirals into a freeze.
+            self.runtime.step_realtime(dt_days, 8_000);
             let sim_ms = t0.elapsed().as_secs_f32() * 1000.0;
             let prev = self.hud.state.perf_telemetry.sim_ms;
             self.hud.state.perf_telemetry.sim_ms = if prev <= 0.0 {
@@ -258,6 +267,9 @@ impl AppSession {
             } else {
                 prev * 0.85 + sim_ms * 0.15
             };
+            self.hud.state.perf_telemetry.substeps = self.runtime.last_substeps();
+        } else {
+            self.hud.state.perf_telemetry.substeps = 0;
         }
 
         // Drain astrophysical events for audio cues, HUD toasts, and challenge tracking.
@@ -408,6 +420,7 @@ impl AppSession {
         // Run HUD frame and capture virtual touch thrust.
         let fps = self.perf_guard.fps();
         let challenge_snapshot = self.challenges.snapshot();
+        let hud_t0 = std::time::Instant::now();
         let hud_out = self.hud.run_frame(
             raw_egui_input,
             clamped_dt,
@@ -417,6 +430,13 @@ impl AppSession {
             &challenge_snapshot,
             fps,
         );
+        let hud_ms = hud_t0.elapsed().as_secs_f32() * 1000.0;
+        let prev_hud = self.hud.state.perf_telemetry.hud_ms;
+        self.hud.state.perf_telemetry.hud_ms = if prev_hud <= 0.0 {
+            hud_ms
+        } else {
+            prev_hud * 0.85 + hud_ms * 0.15
+        };
 
         if self.runtime.spaceship().is_active() {
             let input = self.held_keys.to_input(
@@ -464,6 +484,10 @@ impl AppSession {
                 let use_gpu_galaxies = kind == ScenarioKind::CollidingGalaxies
                     && self.gpu_compute_available
                     && self.quality.enable_compute_particles;
+                crate::diag::log_info(&format!(
+                    "Loading scenario '{}' (gpu_galaxies={use_gpu_galaxies}, max_particles={})",
+                    desc.title, self.quality.max_particles
+                ));
                 let budget = if kind == ScenarioKind::CollidingGalaxies {
                     self.quality.max_particles.min(100_000)
                 } else {
@@ -509,6 +533,10 @@ impl AppSession {
             }
             HudAction::SetDaysPerSecond(warp) => {
                 self.hud.state.days_per_second = warp.clamp(1e-4, 2_000.0);
+                crate::diag::log_info(&format!(
+                    "Time warp set to {:.2} d/s",
+                    self.hud.state.days_per_second
+                ));
             }
             HudAction::ToggleFlightMode => {
                 self.space_pan_held = false;
@@ -740,6 +768,9 @@ impl AppSession {
             HudAction::InstallAvailableUpdate => {
                 self.updater.install_available_update_async();
                 self.hud.state.update.phase = self.updater.phase().clone();
+            }
+            HudAction::OpenLogFolder => {
+                self.pending_open_log_folder = true;
             }
         }
     }

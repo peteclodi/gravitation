@@ -285,8 +285,22 @@ impl SimRuntime {
         self.skip_cpu_galaxy_particles = enabled;
     }
 
+    pub fn last_substeps(&self) -> usize {
+        self.sim.last_substeps()
+    }
+
     pub fn step(&mut self, dt_days: f64) {
         let actual_dt = self.sim.step_bounded(dt_days, 256);
+        self.post_step(actual_dt);
+    }
+
+    /// Real-time budgeted simulation step bounded by a wall-clock microsecond cap.
+    pub fn step_realtime(&mut self, dt_days: f64, max_wall_us: u64) {
+        let actual_dt = self.sim.step_realtime(dt_days, 128, max_wall_us);
+        self.post_step(actual_dt);
+    }
+
+    fn post_step(&mut self, actual_dt: f64) {
         self.particles.step_verlet(self.sim.bodies(), actual_dt);
         self.record_gw_sample();
 

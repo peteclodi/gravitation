@@ -219,12 +219,9 @@ impl LimitsExt for wgpu::Limits {
 }
 
 /// Step down one quality notch when sustained frame rate drops below 30 FPS.
+/// Cuts high-impact GPU fillrate/MSAA cost first so frame times recover immediately.
 /// Returns `true` if any setting was reduced.
 pub fn step_down_quality(settings: &mut RenderQualitySettings) -> bool {
-    if settings.max_particles > 4_000 {
-        settings.max_particles = (settings.max_particles / 2).max(4_000);
-        return true;
-    }
     if settings.msaa_samples > 1 {
         settings.msaa_samples = 1;
         return true;
@@ -234,19 +231,15 @@ pub fn step_down_quality(settings: &mut RenderQualitySettings) -> bool {
         return true;
     }
     if settings.render_scale > 0.72 {
-        settings.render_scale = 0.68;
-        return true;
-    }
-    if settings.bh_raymarch_steps > 16 {
-        settings.bh_raymarch_steps = 14;
-        return true;
-    }
-    if settings.bh_raymarch_steps > 12 {
-        settings.bh_raymarch_steps = 12;
+        settings.render_scale = 0.65;
         return true;
     }
     if settings.bloom_mips > 2 {
         settings.bloom_mips = 2;
+        return true;
+    }
+    if settings.bh_raymarch_steps > 14 {
+        settings.bh_raymarch_steps = 14;
         return true;
     }
     if settings.enable_hdr_bloom {
@@ -255,6 +248,10 @@ pub fn step_down_quality(settings: &mut RenderQualitySettings) -> bool {
     }
     if settings.enable_gravitational_lensing {
         settings.enable_gravitational_lensing = false;
+        return true;
+    }
+    if settings.max_particles > 4_000 {
+        settings.max_particles = (settings.max_particles / 4).max(4_000);
         return true;
     }
     match settings.tier {

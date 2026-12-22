@@ -228,6 +228,8 @@ pub struct RenderPerfStats {
     pub bloom_mips: usize,
     pub bh_steps: u32,
     pub compute_active: bool,
+    pub hi_bodies: u32,
+    pub lo_bodies: u32,
 }
 
 #[derive(Debug)]
@@ -528,10 +530,14 @@ pub struct GravitationRenderer {
     sphere_lo_ib: wgpu::Buffer,
     sphere_lo_index_count: u32,
 
+    sky_shader: wgpu::ShaderModule,
+    sky_bgl: wgpu::BindGroupLayout,
     sky_uniform_buf: wgpu::Buffer,
     sky_bg: wgpu::BindGroup,
     sky_pipeline: wgpu::RenderPipeline,
 
+    body_shader: wgpu::ShaderModule,
+    body_tex_bgl: wgpu::BindGroupLayout,
     body_frame_buf: wgpu::Buffer,
     body_instance_buf: wgpu::Buffer,
     max_body_uniforms: usize,
@@ -540,6 +546,8 @@ pub struct GravitationRenderer {
     body_tex_bg: wgpu::BindGroup,
     body_pipeline: wgpu::RenderPipeline,
 
+    particle_shader: wgpu::ShaderModule,
+    particle_bgl: wgpu::BindGroupLayout,
     particle_uniform_buf: wgpu::Buffer,
     particle_instance_buf: wgpu::Buffer,
     particle_capacity: usize,
@@ -552,6 +560,8 @@ pub struct GravitationRenderer {
 
     compute: Option<ComputeParticleResources>,
 
+    grid_shader: wgpu::ShaderModule,
+    grid_bgl: wgpu::BindGroupLayout,
     grid_uniform_buf: wgpu::Buffer,
     grid_vb: wgpu::Buffer,
     grid_ib: wgpu::Buffer,
@@ -560,12 +570,16 @@ pub struct GravitationRenderer {
     grid_bg: wgpu::BindGroup,
     grid_pipeline: wgpu::RenderPipeline,
 
+    line_shader: wgpu::ShaderModule,
+    line_bgl: wgpu::BindGroupLayout,
     line_uniform_buf: wgpu::Buffer,
     line_vb: wgpu::Buffer,
     line_capacity: usize,
     line_bg: wgpu::BindGroup,
     line_pipeline: wgpu::RenderPipeline,
 
+    spectacle_shader: wgpu::ShaderModule,
+    spectacle_bgl: wgpu::BindGroupLayout,
     spectacle_uniform_buf: wgpu::Buffer,
     spectacle_instance_buf: wgpu::Buffer,
     spectacle_bg: wgpu::BindGroup,
@@ -573,6 +587,8 @@ pub struct GravitationRenderer {
     spectacle_slots: Vec<SpectacleSlot>,
     spectacle_cursor: usize,
     spectacle_scratch: Vec<SpectacleInstance>,
+    ring_disk_shader: wgpu::ShaderModule,
+    ring_disk_bgl: wgpu::BindGroupLayout,
     ring_disk_uniform_buf: wgpu::Buffer,
     ring_disk_instance_buf: wgpu::Buffer,
     ring_disk_bg: wgpu::BindGroup,
@@ -1206,9 +1222,13 @@ impl GravitationRenderer {
             sphere_lo_vb,
             sphere_lo_ib,
             sphere_lo_index_count: sphere_lo_indices.len() as u32,
+            sky_shader,
+            sky_bgl,
             sky_uniform_buf,
             sky_bg,
             sky_pipeline,
+            body_shader,
+            body_tex_bgl,
             body_frame_buf,
             body_instance_buf,
             max_body_uniforms,
@@ -1216,6 +1236,8 @@ impl GravitationRenderer {
             body_frame_bg,
             body_tex_bg,
             body_pipeline,
+            particle_shader,
+            particle_bgl,
             particle_uniform_buf,
             particle_instance_buf,
             particle_capacity,
@@ -1225,6 +1247,8 @@ impl GravitationRenderer {
             gpu_particle_bg,
             gpu_particle_pipeline,
             compute,
+            grid_shader,
+            grid_bgl,
             grid_uniform_buf,
             grid_vb,
             grid_ib,
@@ -1232,11 +1256,15 @@ impl GravitationRenderer {
             grid_segments_built,
             grid_bg,
             grid_pipeline,
+            line_shader,
+            line_bgl,
             line_uniform_buf,
             line_vb,
             line_capacity,
             line_bg,
             line_pipeline,
+            spectacle_shader,
+            spectacle_bgl,
             spectacle_uniform_buf,
             spectacle_instance_buf,
             spectacle_bg,
@@ -1244,6 +1272,8 @@ impl GravitationRenderer {
             spectacle_slots: vec![SpectacleSlot::default(); SPECTACLE_POOL_SIZE],
             spectacle_cursor: 0,
             spectacle_scratch: Vec::with_capacity(MAX_SPECTACLE_INSTANCES),
+            ring_disk_shader,
+            ring_disk_bgl,
             ring_disk_uniform_buf,
             ring_disk_instance_buf,
             ring_disk_bg,
@@ -1309,6 +1339,10 @@ impl GravitationRenderer {
 
     pub fn last_perf_stats(&self) -> RenderPerfStats {
         self.last_stats
+    }
+
+    pub fn hdr_dimensions(&self) -> (u32, u32) {
+        (self.targets.hdr_width, self.targets.hdr_height)
     }
 
     pub fn clear_gpu_particles(&mut self) {
@@ -1460,12 +1494,14 @@ impl GravitationRenderer {
         );
     }
 
+    /// Apply updated quality settings, returning `(targets_rebuilt, pipelines_rebuilt)`.
+    /// Reuses cached shader modules and bind-group layouts to avoid WGSL re-parsing stalls.
     pub fn set_quality(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         mut quality: RenderQualitySettings,
-    ) {
+    ) -> (bool, bool) {
         quality.msaa_samples = normalize_msaa_samples(quality.msaa_samples, self.max_msaa_samples);
         quality.render_scale = quality.render_scale.clamp(0.5, 1.0);
         quality.bloom_mips = quality.bloom_mips.clamp(1, BLOOM_MIPS);
@@ -1495,125 +1531,59 @@ impl GravitationRenderer {
             );
         }
         if msaa_changed {
-            let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("skybox_wgsl"),
-                source: wgpu::ShaderSource::Wgsl(SKYBOX_WGSL.into()),
-            });
-            let sky_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("sky_bgl"),
-                entries: &[uniform_entry(0, wgpu::ShaderStages::FRAGMENT)],
-            });
-            self.sky_pipeline =
-                create_sky_pipeline(device, &sky_shader, &sky_bgl, self.quality.msaa_samples);
-
-            let body_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("body_pbr_wgsl"),
-                source: wgpu::ShaderSource::Wgsl(BODY_PBR_WGSL.into()),
-            });
-            let body_tex_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("body_tex_bgl"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2Array,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                ],
-            });
-            self.body_pipeline = create_body_pipeline(
+            self.sky_pipeline = create_sky_pipeline(
                 device,
-                &body_shader,
-                &self.body_frame_bgl,
-                &body_tex_bgl,
+                &self.sky_shader,
+                &self.sky_bgl,
                 self.quality.msaa_samples,
             );
-
-            let particle_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("particles_wgsl"),
-                source: wgpu::ShaderSource::Wgsl(PARTICLES_WGSL.into()),
-            });
-            let particle_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("particle_bgl"),
-                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
-            });
+            self.body_pipeline = create_body_pipeline(
+                device,
+                &self.body_shader,
+                &self.body_frame_bgl,
+                &self.body_tex_bgl,
+                self.quality.msaa_samples,
+            );
             self.particle_pipeline = create_particle_pipeline(
                 device,
-                &particle_shader,
-                &particle_bgl,
+                &self.particle_shader,
+                &self.particle_bgl,
                 self.quality.msaa_samples,
                 std::mem::size_of::<[f32; 4]>() as u64,
             );
             self.gpu_particle_pipeline = create_particle_pipeline(
                 device,
-                &particle_shader,
-                &particle_bgl,
+                &self.particle_shader,
+                &self.particle_bgl,
                 self.quality.msaa_samples,
                 std::mem::size_of::<GpuParticle>() as u64,
             );
-
-            let grid_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("spacetime_grid_wgsl"),
-                source: wgpu::ShaderSource::Wgsl(SPACETIME_GRID_WGSL.into()),
-            });
-            let grid_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("grid_bgl"),
-                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
-            });
-            self.grid_pipeline =
-                create_grid_pipeline(device, &grid_shader, &grid_bgl, self.quality.msaa_samples);
-
-            let line_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("lines_wgsl"),
-                source: wgpu::ShaderSource::Wgsl(LINES_WGSL.into()),
-            });
-            let line_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("line_bgl"),
-                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX)],
-            });
-            self.line_pipeline =
-                create_line_pipeline(device, &line_shader, &line_bgl, self.quality.msaa_samples);
-
-            let spectacle_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("spectacle_wgsl"),
-                source: wgpu::ShaderSource::Wgsl(SPECTACLE_WGSL.into()),
-            });
-            let spectacle_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("spectacle_bgl"),
-                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
-            });
-            self.spectacle_pipeline = create_spectacle_pipeline(
+            self.grid_pipeline = create_grid_pipeline(
                 device,
-                &spectacle_shader,
-                &spectacle_bgl,
+                &self.grid_shader,
+                &self.grid_bgl,
                 self.quality.msaa_samples,
             );
-
-            let ring_disk_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("ring_disk_wgsl"),
-                source: wgpu::ShaderSource::Wgsl(RING_DISK_WGSL.into()),
-            });
-            let ring_disk_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("ring_disk_bgl"),
-                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
-            });
+            self.line_pipeline = create_line_pipeline(
+                device,
+                &self.line_shader,
+                &self.line_bgl,
+                self.quality.msaa_samples,
+            );
+            self.spectacle_pipeline = create_spectacle_pipeline(
+                device,
+                &self.spectacle_shader,
+                &self.spectacle_bgl,
+                self.quality.msaa_samples,
+            );
             self.ring_disk_pipeline = create_ring_disk_pipeline(
                 device,
-                &ring_disk_shader,
-                &ring_disk_bgl,
+                &self.ring_disk_shader,
+                &self.ring_disk_bgl,
                 self.quality.msaa_samples,
             );
         }
+        (targets_changed, msaa_changed)
     }
 
     pub fn trigger_event(&mut self, event: &SimEvent, camera_distance_au: f64) {
@@ -2716,6 +2686,8 @@ impl GravitationRenderer {
             },
             bh_steps: self.quality.bh_raymarch_steps,
             compute_active,
+            hi_bodies: hi_body_count as u32,
+            lo_bodies: lo_body_count as u32,
         };
     }
 }

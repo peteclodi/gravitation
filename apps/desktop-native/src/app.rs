@@ -12,6 +12,7 @@ use gravitation_render_wgpu::{
     supports_hdr_render_and_filter, GravitationRenderer, RenderQualitySettings,
 };
 use gravitation_sim::gravitation_core::{BodyKind, Vec3 as SimVec3};
+use gravitation_sim::scenario_descriptor;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
@@ -47,6 +48,7 @@ struct GpuState {
     adapter_label: String,
     last_frame: Instant,
     trail_accum_sec: f32,
+    perf_tracker: diag::FramePerfTracker,
 }
 
 impl std::fmt::Debug for GpuState {
@@ -102,7 +104,7 @@ impl DesktopApp {
         settings_path: Option<PathBuf>,
         config: LaunchConfig,
     ) -> Result<(), String> {
-        event_loop.set_control_flow(ControlFlow::Poll);
+        event_loop.set_control_flow(ControlFlow::Wait);
         let mut app = Self {
             custom_settings_path: settings_path,
             config,
@@ -162,15 +164,23 @@ impl DesktopApp {
 
             match attempt {
                 Ok(Ok(gpu)) => {
+                    let (hdr_w, hdr_h) = gpu.renderer.hdr_dimensions();
                     diag::log_info(&format!(
-                        "GPU initialized successfully: backend={} adapter='{}' tier={:?} msaa={}x (max={}x) format={:?} compute={}",
+                        "GPU initialized successfully: backend={} adapter='{}' tier={:?} msaa={}x (max={}x) format={:?} present={:?} scale={:.2} bloom_mips={} bh_steps={} compute={} hdr={}x{} log='{}'",
                         gpu.backend_label,
                         gpu.adapter_label,
                         gpu.session.quality.tier,
                         gpu.session.quality.msaa_samples,
                         gpu.max_msaa_samples,
                         gpu.surface_config.format,
-                        gpu.session.quality.enable_compute_particles
+                        gpu.surface_config.present_mode,
+                        gpu.session.quality.render_scale,
+                        gpu.session.quality.bloom_mips,
+                        gpu.session.quality.bh_raymarch_steps,
+                        gpu.session.quality.enable_compute_particles,
+                        hdr_w,
+                        hdr_h,
+                        diag::current_log_path().display()
                     ));
                     return Ok(gpu);
                 }
@@ -246,7 +256,8 @@ impl DesktopApp {
             }
         }
 
-        let now = Instant::now();
+        let frame_t0 = Instant::now();
+        let now = frame_t0;
         let dt_sec = now
             .duration_since(gpu.last_frame)
             .as_secs_f32()
@@ -258,6 +269,10 @@ impl DesktopApp {
         let height = gpu.surface_config.height.max(1);
 
         let (full_output, dt_days) = gpu.session.step_frame(dt_sec, width, height, raw_input);
+        if gpu.session.pending_open_log_folder {
+            gpu.session.pending_open_log_folder = false;
+            diag::open_log_folder();
+        }
         if gpu.session.exit_requested {
             diag::log_info("Exiting cleanly to complete in-app update");
             gpu.session.save_settings();
@@ -270,8 +285,22 @@ impl DesktopApp {
         if gpu.session.quality_dirty {
             gpu.session.quality.msaa_samples =
                 normalize_msaa_samples(gpu.session.quality.msaa_samples, gpu.max_msaa_samples);
-            gpu.renderer
-                .set_quality(&gpu.device, &gpu.queue, gpu.session.quality.clone());
+            let q_t0 = Instant::now();
+            let (targets_rebuilt, pipelines_rebuilt) =
+                gpu.renderer
+                    .set_quality(&gpu.device, &gpu.queue, gpu.session.quality.clone());
+            let q_ms = q_t0.elapsed().as_secs_f32() * 1000.0;
+            diag::log_info(&format!(
+                "QUALITY_APPLIED tier={:?} scale={:.2} msaa={}x bloom={}({}) lensing={} bh_steps={} particles={} targets_rebuilt={targets_rebuilt} pipelines_rebuilt={pipelines_rebuilt} rebuild_ms={q_ms:.2}",
+                gpu.session.quality.tier,
+                gpu.session.quality.render_scale,
+                gpu.session.quality.msaa_samples,
+                gpu.session.quality.enable_hdr_bloom,
+                gpu.session.quality.bloom_mips,
+                gpu.session.quality.enable_gravitational_lensing,
+                gpu.session.quality.bh_raymarch_steps,
+                gpu.session.quality.max_particles,
+            ));
             gpu.session.quality_dirty = false;
         }
         if gpu.session.pending_gpu_particle_clear {
@@ -316,17 +345,26 @@ impl DesktopApp {
             gpu.trail_accum_sec = 0.0;
         }
 
+        let acq_t0 = Instant::now();
         let frame = match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(tex)
             | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                diag::log_warn("Surface outdated/lost — reconfiguring swapchain");
                 gpu.surface.configure(&gpu.device, &gpu.surface_config);
                 return Ok(());
             }
-            wgpu::CurrentSurfaceTexture::Timeout
-            | wgpu::CurrentSurfaceTexture::Occluded
-            | wgpu::CurrentSurfaceTexture::Validation => return Ok(()),
+            wgpu::CurrentSurfaceTexture::Timeout => {
+                diag::log_warn("Surface acquire timed out");
+                return Ok(());
+            }
+            wgpu::CurrentSurfaceTexture::Occluded => return Ok(()),
+            wgpu::CurrentSurfaceTexture::Validation => {
+                diag::log_error("Surface acquire reported validation error");
+                return Ok(());
+            }
         };
+        let acquire_ms = acq_t0.elapsed().as_secs_f32() * 1000.0;
         let target_view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -378,6 +416,7 @@ impl DesktopApp {
             size_in_pixels: [width, height],
             pixels_per_point: scale_factor,
         };
+        let sub_t0 = Instant::now();
         gpu.hud_renderer.encode(
             &gpu.device,
             &gpu.queue,
@@ -390,6 +429,45 @@ impl DesktopApp {
 
         gpu.queue.submit(Some(encoder.finish()));
         gpu.queue.present(frame);
+        let _ = gpu.device.poll(wgpu::PollType::Poll);
+        let submit_ms = sub_t0.elapsed().as_secs_f32() * 1000.0;
+
+        let prev_pres = gpu.session.hud.state.perf_telemetry.present_ms;
+        gpu.session.hud.state.perf_telemetry.present_ms = if prev_pres <= 0.0 {
+            submit_ms
+        } else {
+            prev_pres * 0.85 + submit_ms * 0.15
+        };
+
+        let total_ms = frame_t0.elapsed().as_secs_f32() * 1000.0;
+        if smoke_target.is_none() {
+            let sample = diag::FramePerfSample {
+                total_ms,
+                sim_ms: gpu.session.hud.state.perf_telemetry.sim_ms,
+                hud_ms: gpu.session.hud.state.perf_telemetry.hud_ms,
+                acquire_ms,
+                encode_ms,
+                submit_ms,
+                substeps: gpu.session.hud.state.perf_telemetry.substeps,
+                draw_calls: stats.draw_calls,
+                hi_bodies: stats.hi_bodies,
+                lo_bodies: stats.lo_bodies,
+                gpu_particles: stats.gpu_particles,
+                cpu_particles: stats.cpu_particles,
+                hdr_width: stats.hdr_width,
+                hdr_height: stats.hdr_height,
+                tier_label: gpu.session.quality.tier.label(),
+                scenario_label: scenario_descriptor(gpu.session.hud.state.active_scenario).title,
+                days_per_second: gpu.session.hud.state.days_per_second,
+            };
+            let (slow_msg, summary_msg) = gpu.perf_tracker.record(&sample);
+            if let Some(msg) = slow_msg {
+                diag::log_warn(&msg);
+            }
+            if let Some(msg) = summary_msg {
+                diag::log_perf(&msg);
+            }
+        }
 
         if let Some(scope) = smoke_scope {
             let _ = gpu.device.poll(wgpu::PollType::Wait {
@@ -501,6 +579,8 @@ impl ApplicationHandler for DesktopApp {
                 gpu.surface_config.height = h;
                 gpu.surface.configure(&gpu.device, &gpu.surface_config);
                 gpu.renderer.resize(&gpu.device, &gpu.queue, w, h);
+                let (hdr_w, hdr_h) = gpu.renderer.hdr_dimensions();
+                diag::log_info(&format!("Window resized to {w}x{h} (HDR {hdr_w}x{hdr_h})"));
             }
             WindowEvent::RedrawRequested => {
                 if let Err(err) = Self::render_frame(gpu, event_loop, self.config.smoke_test_frames)
@@ -508,9 +588,7 @@ impl ApplicationHandler for DesktopApp {
                     diag::log_error(&format!("Fatal render error: {err}"));
                     self.init_error = Some(err);
                     event_loop.exit();
-                    return;
                 }
-                gpu.window.request_redraw();
             }
             WindowEvent::CursorMoved { position, .. } => {
                 if !egui_resp.consumed || gpu.session.space_pan_held {
@@ -779,6 +857,13 @@ fn try_init_candidate(
             }
         };
 
+    device.on_uncaptured_error(Arc::new(|err| {
+        diag::log_error(&format!("wgpu uncaptured error: {err}"));
+    }));
+    device.set_device_lost_callback(|reason, msg| {
+        diag::log_error(&format!("wgpu device lost (reason={reason:?}): {msg}"));
+    });
+
     let caps = surface.get_capabilities(&adapter);
     if caps.formats.is_empty() || caps.present_modes.is_empty() || caps.alpha_modes.is_empty() {
         return Err(Box::new((
@@ -893,6 +978,7 @@ fn try_init_candidate(
         adapter_label: info.name,
         last_frame: Instant::now(),
         trail_accum_sec: 0.0,
+        perf_tracker: diag::FramePerfTracker::new(),
     })
 }
 

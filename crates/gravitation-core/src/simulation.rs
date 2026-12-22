@@ -20,6 +20,7 @@ pub struct Simulation {
     events: Vec<SimEvent>,
     initial_energy: Option<f64>,
     next_id: u64,
+    last_substeps: usize,
 }
 
 impl Simulation {
@@ -32,6 +33,7 @@ impl Simulation {
             events: Vec::new(),
             initial_energy: None,
             next_id: 1,
+            last_substeps: 0,
         }
     }
 
@@ -49,6 +51,7 @@ impl Simulation {
             events: Vec::new(),
             initial_energy: None,
             next_id: max_id + 1,
+            last_substeps: 0,
         };
         sim.sync_after_mutation();
         sim
@@ -80,6 +83,10 @@ impl Simulation {
 
     pub fn time_days(&self) -> f64 {
         self.time_days
+    }
+
+    pub fn last_substeps(&self) -> usize {
+        self.last_substeps
     }
 
     pub fn add_body(&mut self, mut body: Body) -> u64 {
@@ -193,17 +200,43 @@ impl Simulation {
     /// during grazing near-singular encounters.
     pub fn step_bounded(&mut self, dt_days: f64, max_substeps: usize) -> f64 {
         if self.bodies.is_empty() || dt_days == 0.0 {
+            self.last_substeps = 0;
             return 0.0;
         }
         let events_ref = &mut self.events;
         let config_ref = &self.config;
-        let actual_dt = self.ias15.step_exact_bounded_with_hook(
+        let (actual_dt, substeps) = self.ias15.step_exact_budgeted_with_hook(
             &mut self.bodies,
             config_ref,
             dt_days,
             max_substeps,
+            None,
             |bodies| resolve_interactions(bodies, config_ref, events_ref),
         );
+        self.last_substeps = substeps;
+        self.time_days += actual_dt;
+        update_radiative_temperatures(&mut self.bodies);
+        actual_dt
+    }
+
+    /// Real-time budgeted step bounded by both `max_substeps` and a wall-clock microsecond cap
+    /// so interactive frames never spiral into CPU freezes at high time warp.
+    pub fn step_realtime(&mut self, dt_days: f64, max_substeps: usize, max_wall_us: u64) -> f64 {
+        if self.bodies.is_empty() || dt_days == 0.0 {
+            self.last_substeps = 0;
+            return 0.0;
+        }
+        let events_ref = &mut self.events;
+        let config_ref = &self.config;
+        let (actual_dt, substeps) = self.ias15.step_exact_budgeted_with_hook(
+            &mut self.bodies,
+            config_ref,
+            dt_days,
+            max_substeps,
+            Some(max_wall_us),
+            |bodies| resolve_interactions(bodies, config_ref, events_ref),
+        );
+        self.last_substeps = substeps;
         self.time_days += actual_dt;
         update_radiative_temperatures(&mut self.bodies);
         actual_dt

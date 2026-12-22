@@ -333,7 +333,7 @@ mod tests {
         }
         assert!(toast.is_some());
         assert!(guard.is_auto_downgraded());
-        assert!(quality.max_particles < 120_000);
+        assert_eq!(quality.msaa_samples, 1);
 
         let saved = PersistedNativeSettings::from_state(&quality, true, true, true);
         assert!(!saved.show_spacetime_grid);
