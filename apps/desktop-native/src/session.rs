@@ -18,6 +18,7 @@ use gravitation_sim::{
     SpaceshipTelemetry, AUTO_ZOOM_STANDOFF_KM,
 };
 
+use crate::bug_smasher::{DesktopBugSmasher, SimulationStateSnapshot};
 use crate::interaction::{
     compute_slingshot_velocity_and_preview, extract_preview_world_points,
     intersect_horizontal_plane, pick_body_at_ndc, preview_color_for_classification, screen_to_ndc,
@@ -96,6 +97,7 @@ pub struct AppSession {
     pub pending_visual_events: Vec<SimEvent>,
     pub sim_time_sec: f32,
     pub updater: UpdateManager,
+    pub bug_smasher: DesktopBugSmasher,
     pub exit_requested: bool,
     pub space_pan_held: bool,
 }
@@ -150,6 +152,9 @@ impl AppSession {
             .clone_from(&updater.local_identity().app_version);
         hud.state.update.current_short_sha = updater.local_identity().short_sha();
 
+        let bug_smasher = DesktopBugSmasher::from_env(updater.local_identity().clone());
+        hud.state.bug_reporter_enabled = bug_smasher.is_configured();
+
         Self {
             runtime,
             orbit_camera,
@@ -184,9 +189,53 @@ impl AppSession {
             pending_visual_events: Vec::new(),
             sim_time_sec: 0.0,
             updater,
+            bug_smasher,
             exit_requested: false,
             space_pan_held: false,
         }
+    }
+
+    /// Replaces the session's [`DesktopBugSmasher`] (for tests or platform overrides such as Android).
+    pub fn set_bug_smasher(&mut self, bug_smasher: DesktopBugSmasher) {
+        self.hud.state.bug_reporter_enabled = bug_smasher.is_configured();
+        self.bug_smasher = bug_smasher;
+    }
+
+    /// Captures a structured snapshot of live simulation and renderer state for bug reports.
+    pub fn simulation_state_snapshot(&self) -> SimulationStateSnapshot {
+        let camera_mode = if self.runtime.spaceship().is_active() {
+            "Spaceship"
+        } else {
+            "Orbit"
+        };
+        SimulationStateSnapshot {
+            body_count: self.runtime.body_count(),
+            sim_time_days: self.runtime.time_days(),
+            relativity_mode: format!("{:?}", self.hud.state.relativity_mode),
+            camera_mode: camera_mode.to_owned(),
+            quality_tier: self.quality.tier.label().to_owned(),
+            gpu_backend: self.bug_smasher.gpu_backend().to_owned(),
+            scenario: scenario_descriptor(self.hud.state.active_scenario)
+                .title
+                .to_owned(),
+            paused: self.hud.state.paused,
+            days_per_second: self.hud.state.days_per_second,
+        }
+    }
+
+    /// Serializes live simulation & renderer state into JSON for Bug Smasher custom state attachment.
+    pub fn simulation_state_json(&self) -> serde_json::Value {
+        self.simulation_state_snapshot().to_json_value()
+    }
+
+    /// Opens the Bug Smasher capture modal, attaches fresh diagnostics, and requests a framebuffer PNG.
+    pub fn open_bug_report(&mut self) -> bool {
+        if !self.bug_smasher.is_configured() {
+            return false;
+        }
+        let state_json = self.simulation_state_json();
+        let _ = self.bug_smasher.attach_default_diagnostics(&state_json);
+        self.bug_smasher.open_modal()
     }
 
     pub fn active_camera_view(&self, aspect: f32) -> CameraRenderView {
@@ -234,12 +283,18 @@ impl AppSession {
         }
 
         if let Some(msg) = self.perf_guard.record_frame(clamped_dt, &mut self.quality) {
-            crate::diag::log_warn(&format!(
+            let log_msg = format!(
                 "QUALITY_GUARD_DOWNGRADE fps={:.1} avg_ms={:.1} -> {}",
                 self.perf_guard.fps(),
                 self.perf_guard.avg_frame_ms(),
                 msg
-            ));
+            );
+            crate::diag::log_warn(&log_msg);
+            self.bug_smasher.log_breadcrumb(
+                bug_smasher_rust::LogLevel::Warn,
+                "perf_guard",
+                log_msg,
+            );
             self.runtime.set_max_particles(self.quality.max_particles);
             self.hud.state.auto_downgraded = true;
             self.hud.state.push_toast(msg, 5.0);
@@ -418,10 +473,17 @@ impl AppSession {
         }
 
         // Run HUD frame and capture virtual touch thrust.
+        self.hud.state.bug_reporter_enabled = self.bug_smasher.is_configured();
+        let runtime_state_json = if self.bug_smasher.is_configured() {
+            Some(self.simulation_state_json())
+        } else {
+            None
+        };
         let fps = self.perf_guard.fps();
         let challenge_snapshot = self.challenges.snapshot();
         let hud_t0 = std::time::Instant::now();
-        let hud_out = self.hud.run_frame(
+        let bug_smasher = &mut self.bug_smasher;
+        let hud_out = self.hud.run_frame_with_overlay(
             raw_egui_input,
             clamped_dt,
             &self.runtime,
@@ -429,6 +491,11 @@ impl AppSession {
             &self.quality,
             &challenge_snapshot,
             fps,
+            |ctx| {
+                if let Some(ref state_json) = runtime_state_json {
+                    let _ = bug_smasher.show_egui(ctx, state_json);
+                }
+            },
         );
         let hud_ms = hud_t0.elapsed().as_secs_f32() * 1000.0;
         let prev_hud = self.hud.state.perf_telemetry.hud_ms;
@@ -484,10 +551,16 @@ impl AppSession {
                 let use_gpu_galaxies = kind == ScenarioKind::CollidingGalaxies
                     && self.gpu_compute_available
                     && self.quality.enable_compute_particles;
-                crate::diag::log_info(&format!(
+                let load_msg = format!(
                     "Loading scenario '{}' (gpu_galaxies={use_gpu_galaxies}, max_particles={})",
                     desc.title, self.quality.max_particles
-                ));
+                );
+                crate::diag::log_info(&load_msg);
+                self.bug_smasher.log_breadcrumb(
+                    bug_smasher_rust::LogLevel::Info,
+                    "session",
+                    load_msg,
+                );
                 let budget = if kind == ScenarioKind::CollidingGalaxies {
                     self.quality.max_particles.min(100_000)
                 } else {
@@ -771,6 +844,9 @@ impl AppSession {
             }
             HudAction::OpenLogFolder => {
                 self.pending_open_log_folder = true;
+            }
+            HudAction::OpenBugReport => {
+                let _ = self.open_bug_report();
             }
         }
     }

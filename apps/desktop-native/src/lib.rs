@@ -1,12 +1,17 @@
 //! True native zero-WebView Windows (DX12/Vulkan/GL) and Linux/Crostini desktop application.
 
 pub mod app;
+pub mod bug_smasher;
 pub mod diag;
 pub mod interaction;
 pub mod session;
 pub mod updater;
 
 pub use app::DesktopApp;
+pub use bug_smasher::{
+    build_environment_info, default_native_platform, format_adapter_summary, latest_minidump_path,
+    BugSmasherRuntimeConfig, DesktopBugSmasher, DiagnosticsAttachSummary, SimulationStateSnapshot,
+};
 pub use diag::{BackendChoice, LaunchConfig};
 pub use interaction::{
     compute_slingshot_velocity_and_preview, extract_preview_world_points,

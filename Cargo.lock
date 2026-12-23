@@ -224,6 +224,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bug-smasher-rust"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "image",
+ "serde",
+ "serde_json",
+ "sha2",
+ "ureq",
+ "wgpu",
+]
+
+[[package]]
 name = "bug-smasher-wasm"
 version = "0.1.0"
 dependencies = [
@@ -974,6 +987,7 @@ version = "0.1.0"
 name = "gravitation-desktop"
 version = "0.1.0"
 dependencies = [
+ "bug-smasher-rust",
  "egui-winit",
  "glam",
  "gravitation-audio",
@@ -2931,6 +2945,8 @@ dependencies = [
  "once_cell",
  "rustls",
  "rustls-pki-types",
+ "serde",
+ "serde_json",
  "url",
  "webpki-roots 0.26.11",
 ]

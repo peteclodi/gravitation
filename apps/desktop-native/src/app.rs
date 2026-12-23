@@ -9,7 +9,7 @@ use gravitation_hud::egui_wgpu;
 use gravitation_hud::{HudAction, HudWgpuRenderer, PersistedNativeSettings};
 use gravitation_render_wgpu::{
     classify_adapter, normalize_msaa_samples, supported_msaa_samples,
-    supports_hdr_render_and_filter, GravitationRenderer, RenderQualitySettings,
+    supports_hdr_render_and_filter, CameraRenderView, GravitationRenderer, RenderQualitySettings,
 };
 use gravitation_sim::gravitation_core::{BodyKind, Vec3 as SimVec3};
 use gravitation_sim::scenario_descriptor;
@@ -39,6 +39,7 @@ struct GpuState {
     device: wgpu::Device,
     queue: wgpu::Queue,
     surface_config: wgpu::SurfaceConfiguration,
+    surface_supports_copy_src: bool,
     // Keep the wgpu::Instance alive strictly until AFTER surface/device/queue drop.
     _instance: wgpu::Instance,
     minimized: bool,
@@ -146,6 +147,8 @@ impl DesktopApp {
             let window_clone = Arc::clone(window);
             let settings_clone = settings_path.cloned();
             let tier_override = config.tier_override;
+            let log_path_override = config.log_path.clone();
+            let dump_dir_override = config.dump_dir.clone();
             let taken_session = session_slot.take();
 
             let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -159,6 +162,8 @@ impl DesktopApp {
                     settings_clone,
                     taken_session,
                     tier_override,
+                    log_path_override,
+                    dump_dir_override,
                 )
             }));
 
@@ -428,6 +433,24 @@ impl DesktopApp {
         );
 
         gpu.queue.submit(Some(encoder.finish()));
+
+        if gpu.session.bug_smasher.take_pending_screenshot() {
+            match capture_active_frame_png(gpu, &frame.texture, &camera, dt_days) {
+                Ok(png_bytes) => {
+                    let byte_len = png_bytes.len();
+                    gpu.session.bug_smasher.set_screenshot_png(png_bytes);
+                    diag::log_info(&format!(
+                        "Bug Smasher captured framebuffer PNG ({width}x{height}, {byte_len} bytes)"
+                    ));
+                }
+                Err(err) => {
+                    diag::log_warn(&format!(
+                        "Bug Smasher framebuffer capture unavailable (continuing without screenshot): {err}"
+                    ));
+                }
+            }
+        }
+
         gpu.queue.present(frame);
         let _ = gpu.device.poll(wgpu::PollType::Poll);
         let submit_ms = sub_t0.elapsed().as_secs_f32() * 1000.0;
@@ -579,6 +602,9 @@ impl ApplicationHandler for DesktopApp {
                 gpu.surface_config.height = h;
                 gpu.surface.configure(&gpu.device, &gpu.surface_config);
                 gpu.renderer.resize(&gpu.device, &gpu.queue, w, h);
+                gpu.session
+                    .bug_smasher
+                    .update_viewport(w, h, gpu.window.scale_factor());
                 let (hdr_w, hdr_h) = gpu.renderer.hdr_dimensions();
                 diag::log_info(&format!("Window resized to {w}x{h} (HDR {hdr_w}x{hdr_h})"));
             }
@@ -780,6 +806,8 @@ fn try_init_candidate(
     settings_path: Option<PathBuf>,
     existing_session: Option<AppSession>,
     tier_override: Option<gravitation_render_wgpu::NativeQualityTier>,
+    log_path_override: Option<PathBuf>,
+    dump_dir_override: Option<PathBuf>,
 ) -> Result<GpuState, CandidateInitError> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends,
@@ -883,8 +911,14 @@ fn try_init_candidate(
         caps.present_modes[0]
     };
 
+    let surface_supports_copy_src = caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
+    let surface_usage = if surface_supports_copy_src {
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC
+    } else {
+        wgpu::TextureUsages::RENDER_ATTACHMENT
+    };
     let surface_config = wgpu::SurfaceConfiguration {
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        usage: surface_usage,
         format: surface_format,
         color_space: wgpu::SurfaceColorSpace::Auto,
         width,
@@ -960,6 +994,19 @@ fn try_init_candidate(
         Some(device.limits().max_texture_dimension_2d as usize),
     );
 
+    let backend_label = format!("{label} ({:?})", info.backend);
+    let adapter_summary = crate::bug_smasher::format_adapter_summary(&info);
+    session
+        .bug_smasher
+        .set_paths(log_path_override, dump_dir_override);
+    session.bug_smasher.set_gpu_info(
+        backend_label.clone(),
+        adapter_summary,
+        width,
+        height,
+        window.scale_factor(),
+    );
+
     Ok(GpuState {
         window,
         renderer,
@@ -970,16 +1017,81 @@ fn try_init_candidate(
         device,
         queue,
         surface_config,
+        surface_supports_copy_src,
         _instance: instance,
         minimized: false,
         frames_rendered: 0,
         max_msaa_samples,
-        backend_label: format!("{label} ({:?})", info.backend),
+        backend_label,
         adapter_label: info.name,
         last_frame: Instant::now(),
         trail_accum_sec: 0.0,
         perf_tracker: diag::FramePerfTracker::new(),
     })
+}
+
+fn capture_active_frame_png(
+    gpu: &mut GpuState,
+    frame_texture: &wgpu::Texture,
+    camera: &CameraRenderView,
+    dt_days: f64,
+) -> Result<Vec<u8>, String> {
+    let width = gpu.surface_config.width.max(1);
+    let height = gpu.surface_config.height.max(1);
+    let format = gpu.surface_config.format;
+
+    if gpu.surface_supports_copy_src {
+        return bug_smasher_rust::copy_texture_to_png(
+            &gpu.device,
+            &gpu.queue,
+            frame_texture,
+            width,
+            height,
+            format,
+        );
+    }
+
+    // Fallback when swapchain surfaces do not advertise COPY_SRC: render a one-shot offscreen copy.
+    let offscreen = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("bug_smasher_offscreen_capture"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let offscreen_view = offscreen.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("bug_smasher_offscreen_capture_encoder"),
+        });
+    gpu.renderer.encode_frame(
+        &gpu.device,
+        &gpu.queue,
+        &mut encoder,
+        &offscreen_view,
+        &gpu.session.runtime,
+        camera,
+        dt_days,
+        gpu.session.sim_time_sec,
+    );
+    gpu.queue.submit(Some(encoder.finish()));
+
+    bug_smasher_rust::copy_texture_to_png(
+        &gpu.device,
+        &gpu.queue,
+        &offscreen,
+        width,
+        height,
+        format,
+    )
 }
 
 fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {

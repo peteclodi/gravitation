@@ -164,6 +164,13 @@ pub fn current_log_path() -> PathBuf {
         .unwrap_or_else(default_log_path)
 }
 
+pub fn current_dump_dir() -> PathBuf {
+    DUMP_DIR_VALUE
+        .get()
+        .cloned()
+        .unwrap_or_else(default_dump_dir)
+}
+
 pub fn log_info(msg: &str) {
     write_log_line("INFO", msg);
 }

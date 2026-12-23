@@ -107,6 +107,33 @@ impl GravitationHud {
         challenges: &ChallengeSnapshot,
         fps: f32,
     ) -> HudFrameOutput {
+        self.run_frame_with_overlay(
+            raw_input,
+            dt_sec,
+            runtime,
+            ship_telemetry,
+            quality,
+            challenges,
+            fps,
+            |_| {},
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_frame_with_overlay<F>(
+        &mut self,
+        raw_input: egui::RawInput,
+        dt_sec: f32,
+        runtime: &SimRuntime,
+        ship_telemetry: &SpaceshipTelemetry,
+        quality: &RenderQualitySettings,
+        challenges: &ChallengeSnapshot,
+        fps: f32,
+        mut overlay: F,
+    ) -> HudFrameOutput
+    where
+        F: FnMut(&egui::Context),
+    {
         self.state.tick_toast(dt_sec);
         self.thumbnails.ensure_loaded(&self.ctx);
         let mut actions = Vec::new();
@@ -137,6 +164,7 @@ impl GravitationHud {
             }
             panels::draw_challenges_window(&ui_ctx, &mut self.state, challenges, &mut actions);
             panels::draw_toast(&ui_ctx, &self.state);
+            overlay(&ui_ctx);
         });
 
         let wants_pointer = ctx.egui_wants_pointer_input();

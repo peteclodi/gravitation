@@ -89,6 +89,7 @@ pub enum HudAction {
     CheckForUpdates,
     InstallAvailableUpdate,
     OpenLogFolder,
+    OpenBugReport,
 }
 
 /// Lifecycle state for the native cloud auto-updater.
@@ -181,6 +182,7 @@ pub struct HudState {
     pub toast: Option<ToastMessage>,
     pub update: UpdateHudState,
     pub perf_telemetry: PerfTelemetrySummary,
+    pub bug_reporter_enabled: bool,
 }
 
 impl Default for HudState {
@@ -210,6 +212,7 @@ impl Default for HudState {
             toast: None,
             update: UpdateHudState::default(),
             perf_telemetry: PerfTelemetrySummary::default(),
+            bug_reporter_enabled: false,
         }
     }
 }
@@ -796,9 +799,14 @@ fn draw_relativity_lab_contents(
         .monospace()
         .small(),
     );
-    if ui.small_button("Open Log Folder").clicked() {
-        actions.push(HudAction::OpenLogFolder);
-    }
+    ui.horizontal(|ui| {
+        if ui.small_button("Open Log Folder").clicked() {
+            actions.push(HudAction::OpenLogFolder);
+        }
+        if state.bug_reporter_enabled && ui.small_button("Report Bug (F9)").clicked() {
+            actions.push(HudAction::OpenBugReport);
+        }
+    });
 
     if state.auto_downgraded {
         ui.label(
