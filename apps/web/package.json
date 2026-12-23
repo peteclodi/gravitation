@@ -18,6 +18,8 @@
     "@angular/platform-browser": "22.3.4",
     "@angular/router": "22.3.4",
     "@angular/service-worker": "22.3.4",
+    "@bug-smasher/shared": "file:../../../bug-smasher/packages/shared",
+    "@bug-smasher/web-sdk": "file:../../../bug-smasher/packages/web-sdk",
     "@gravitation/engine": "*",
     "rxjs": "^7.8.2"
   },

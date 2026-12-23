@@ -29,16 +29,19 @@ import { computeDisplayRadiusAu, getCatalogEntry } from '../domain/catalog.js';
 import {
   BodyKind,
   GraphicsBackend,
+  OrbitClassification,
   ParticleComputeMode,
   QualityTier,
   RelativityMode,
   SimEventKind,
+  VisualScaleMode,
 } from '../domain/enums.js';
 import type { RendererPort, RenderFrameInput } from '../domain/ports.js';
 import {
   BODY_BUFFER_STRIDE,
   PARTICLE_BUFFER_STRIDE,
   type GpuProfile,
+  type ProjectedBodyBounds,
   type ProjectedBodyLabel,
   type SimEventData,
   type Vec3Data,
@@ -1153,6 +1156,149 @@ export class GravitationRenderer implements RendererPort {
 
     items.sort((a, b) => a.distSq - b.distSq);
     return items.slice(0, 16).map((item) => item.label);
+  }
+
+  /**
+   * Projects all visible celestial bodies into canvas-relative CSS pixel coordinates and
+   * screen-space radii for object picking and Bug Smasher visual/marquee capture.
+   */
+  public projectBodiesToScreen(
+    bodiesBuffer: Float32Array,
+    bodyIds: Uint32Array,
+    focusOriginAu: Vec3Data,
+    scaleMode: VisualScaleMode,
+  ): ProjectedBodyBounds[] {
+    if (this.canvas === null) {
+      return [];
+    }
+    const w = this.width;
+    const h = this.height;
+    if (w <= 0 || h <= 0) {
+      return [];
+    }
+    const bodyCount = Math.floor(bodiesBuffer.length / BODY_BUFFER_STRIDE);
+    if (bodyCount === 0) {
+      return [];
+    }
+
+    // Identify dominant attractor (highest mass) for instantaneous Keplerian orbit classification.
+    let dominantIdx = -1;
+    let dominantMass = -1;
+    for (let i = 0; i < bodyCount; i += 1) {
+      const mass = bodiesBuffer[i * BODY_BUFFER_STRIDE + 7] ?? 0;
+      if (mass > dominantMass) {
+        dominantMass = mass;
+        dominantIdx = i;
+      }
+    }
+
+    const domBase = dominantIdx >= 0 ? dominantIdx * BODY_BUFFER_STRIDE : 0;
+    const domRx = dominantIdx >= 0 ? (bodiesBuffer[domBase] ?? 0) : 0;
+    const domRy = dominantIdx >= 0 ? (bodiesBuffer[domBase + 1] ?? 0) : 0;
+    const domRz = dominantIdx >= 0 ? (bodiesBuffer[domBase + 2] ?? 0) : 0;
+    const domVx = dominantIdx >= 0 ? (bodiesBuffer[domBase + 4] ?? 0) : 0;
+    const domVy = dominantIdx >= 0 ? (bodiesBuffer[domBase + 5] ?? 0) : 0;
+    const domVz = dominantIdx >= 0 ? (bodiesBuffer[domBase + 6] ?? 0) : 0;
+
+    const G_AU = 2.959_122_082_855_911e-4;
+    const halfFovRad = (this.camera.fov * Math.PI) / 360;
+    const focalPx = h / (2 * Math.tan(Math.max(0.05, halfFovRad)));
+
+    const items: Array<{ distSq: number; body: ProjectedBodyBounds }> = [];
+
+    for (let i = 0; i < bodyCount; i += 1) {
+      const base = i * BODY_BUFFER_STRIDE;
+      const rx = bodiesBuffer[base] ?? 0;
+      const ry = bodiesBuffer[base + 1] ?? 0;
+      const rz = bodiesBuffer[base + 2] ?? 0;
+      const radiusAu = bodiesBuffer[base + 3] ?? 0;
+      const vx = bodiesBuffer[base + 4] ?? 0;
+      const vy = bodiesBuffer[base + 5] ?? 0;
+      const vz = bodiesBuffer[base + 6] ?? 0;
+      const massSolar = bodiesBuffer[base + 7] ?? 0;
+      const effectiveTempK = bodiesBuffer[base + 8] ?? 0;
+      const properTimeRate = bodiesBuffer[base + 9] ?? 1;
+      const kind = Math.round(bodiesBuffer[base + 11] ?? 13) as BodyKind;
+
+      this.tempVec.set(rx, ry, rz);
+      const distSq = this.tempVec.distanceToSquared(this.camera.position);
+      const camDist = Math.sqrt(Math.max(distSq, 1e-12));
+      this.tempVec.project(this.camera);
+      if (this.tempVec.z < -1 || this.tempVec.z > 1) {
+        continue;
+      }
+
+      const canvasX = (this.tempVec.x * 0.5 + 0.5) * w;
+      const canvasY = (-this.tempVec.y * 0.5 + 0.5) * h;
+      const displayRadiusAu = computeDisplayRadiusAu(kind, radiusAu, scaleMode, camDist);
+      const rawRadiusPx = (displayRadiusAu / camDist) * focalPx;
+      const screenRadiusPx = Math.max(14, Math.min(96, rawRadiusPx));
+
+      if (
+        canvasX + screenRadiusPx < 0 ||
+        canvasX - screenRadiusPx > w ||
+        canvasY + screenRadiusPx < 0 ||
+        canvasY - screenRadiusPx > h
+      ) {
+        continue;
+      }
+
+      let orbitClassification = OrbitClassification.FreeSpace;
+      if (i !== dominantIdx && dominantMass > 0) {
+        const dx = rx - domRx;
+        const dy = ry - domRy;
+        const dz = rz - domRz;
+        const r = Math.hypot(dx, dy, dz);
+        if (r > 1e-9) {
+          const dvx = vx - domVx;
+          const dvy = vy - domVy;
+          const dvz = vz - domVz;
+          const vSq = dvx * dvx + dvy * dvy + dvz * dvz;
+          const mu = G_AU * (dominantMass + massSolar);
+          const specificEnergy = 0.5 * vSq - mu / r;
+          if (specificEnergy >= 0) {
+            orbitClassification = OrbitClassification.EscapeTrajectory;
+          } else {
+            const rDotV = dx * dvx + dy * dvy + dz * dvz;
+            const c1 = vSq - mu / r;
+            const ex = (c1 * dx - rDotV * dvx) / mu;
+            const ey = (c1 * dy - rDotV * dvy) / mu;
+            const ez = (c1 * dz - rDotV * dvz) / mu;
+            const ecc = Math.hypot(ex, ey, ez);
+            orbitClassification =
+              ecc < 0.08 ? OrbitClassification.StableCircular : OrbitClassification.BoundEllipse;
+          }
+        }
+      }
+
+      const entry = getCatalogEntry(kind);
+      items.push({
+        distSq,
+        body: {
+          id: bodyIds[i] ?? i,
+          kind,
+          name: entry.name,
+          shortName: entry.shortName,
+          massSolar,
+          radiusAu,
+          positionAu: {
+            x: rx + focusOriginAu.x,
+            y: ry + focusOriginAu.y,
+            z: rz + focusOriginAu.z,
+          },
+          velocityAuDay: { x: vx, y: vy, z: vz },
+          effectiveTempK,
+          properTimeRate,
+          orbitClassification,
+          canvasX,
+          canvasY,
+          screenRadiusPx,
+        },
+      });
+    }
+
+    items.sort((a, b) => a.distSq - b.distSq);
+    return items.map((item) => item.body);
   }
 
   public dispose(): void {

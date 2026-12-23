@@ -9,6 +9,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { BodyKind, FlightMode } from '@gravitation/engine';
+import { GravitationBugSmasherService } from '../bug-smasher/bug-smasher.service';
 import { BodyInspectorComponent } from '../components/body-inspector.component';
 import { CelestialDockComponent } from '../components/celestial-dock.component';
 import { ChallengesDrawerComponent } from '../components/challenges-drawer.component';
@@ -190,16 +191,23 @@ const SHORTCUT_KINDS: Readonly<Record<string, BodyKind>> = {
 })
 export class SimulatorPageComponent implements OnDestroy {
   protected readonly store = inject(GravitationStore);
+  private readonly bugSmasher = inject(GravitationBugSmasherService);
   private readonly viewportRef = viewChild.required<ElementRef<HTMLElement>>('viewport');
   private spacePanHeld = false;
 
   public constructor() {
     afterNextRender(() => {
-      void this.store.mount(this.viewportRef().nativeElement);
+      void this.initializeSimulator();
     });
   }
 
+  private async initializeSimulator(): Promise<void> {
+    await this.store.mount(this.viewportRef().nativeElement);
+    await this.bugSmasher.initialize();
+  }
+
   public ngOnDestroy(): void {
+    this.bugSmasher.dispose();
     this.store.dispose();
   }
 
@@ -208,7 +216,10 @@ export class SimulatorPageComponent implements OnDestroy {
     const target = event.target as HTMLElement | null;
     if (
       target !== null &&
-      (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'SELECT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'BUG-SMASHER-WIDGET')
     ) {
       return;
     }

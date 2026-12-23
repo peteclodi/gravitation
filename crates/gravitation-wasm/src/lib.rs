@@ -3,12 +3,24 @@
 //! Exposes pre-allocated flat linear-memory buffers (`f32`/`f64`/`u32`) for zero-copy
 //! GPU uploads and zero GC pauses inside the browser render loop.
 
-use gravitation_core::Vec3;
+use bug_smasher_wasm::BugSmasherWasmCollector;
+use gravitation_core::{RelativityMode, Vec3};
 use gravitation_sim::{
     decode_body_kind, decode_relativity_mode, decode_scenario_kind, encode_orbit_classification,
     SimRuntime,
 };
 use wasm_bindgen::prelude::*;
+
+const BUG_SMASHER_MODULE_NAME: &str = "gravitation-wasm";
+const BUG_SMASHER_LOG_CAPACITY: usize = 256;
+
+fn relativity_mode_label(mode: RelativityMode) -> &'static str {
+    match mode {
+        RelativityMode::NewtonianOnly => "NewtonianOnly",
+        RelativityMode::PostNewtonian1PN => "PostNewtonian1PN",
+        RelativityMode::PostNewtonianFull => "PostNewtonianFull",
+    }
+}
 
 pub use gravitation_sim::{
     AUTO_ORBIT_LEN, BODY_STRIDE, DIAGNOSTICS_LEN, EVENT_STRIDE, PARTICLE_STRIDE,
@@ -20,6 +32,7 @@ pub use gravitation_sim::{
 #[derive(Debug)]
 pub struct WasmSimulation {
     inner: SimRuntime,
+    bug_smasher: BugSmasherWasmCollector,
 }
 
 #[wasm_bindgen]
@@ -28,7 +41,53 @@ impl WasmSimulation {
     pub fn new(scenario_code: u8) -> Self {
         Self {
             inner: SimRuntime::new(decode_scenario_kind(scenario_code)),
+            bug_smasher: BugSmasherWasmCollector::new(
+                BUG_SMASHER_MODULE_NAME.to_string(),
+                BUG_SMASHER_LOG_CAPACITY,
+            ),
         }
+    }
+
+    /// Installs the idempotent Bug Smasher WASM panic hook for this simulation instance.
+    pub fn install_bug_smasher_panic_hook(&self) {
+        self.bug_smasher.install_panic_hook();
+    }
+
+    /// Records a structured log message in the bounded Bug Smasher WASM diagnostic ring buffer.
+    pub fn record_bug_smasher_log(&self, level: &str, message: &str) {
+        self.bug_smasher.record_log(level, message);
+    }
+
+    /// Snapshots live simulation & linear-memory telemetry and drains buffered WASM logs/panics as JSON.
+    pub fn drain_bug_smasher_diagnostics_json(&self) -> String {
+        let config = self.inner.sim().config();
+        self.bug_smasher
+            .set_state_entry("body_count", &self.inner.body_count().to_string());
+        self.bug_smasher
+            .set_state_entry("particle_count", &self.inner.particle_count().to_string());
+        self.bug_smasher
+            .set_state_entry("sim_time_days", &self.inner.time_days().to_string());
+        self.bug_smasher.set_state_entry(
+            "relativity_mode",
+            &format!("\"{}\"", relativity_mode_label(config.relativity_mode)),
+        );
+        self.bug_smasher.set_state_entry(
+            "collisions_enabled",
+            if config.enable_collisions {
+                "true"
+            } else {
+                "false"
+            },
+        );
+        self.bug_smasher.set_state_entry(
+            "memory_pages",
+            &BugSmasherWasmCollector::memory_pages().to_string(),
+        );
+        self.bug_smasher.set_state_entry(
+            "memory_bytes",
+            &BugSmasherWasmCollector::memory_bytes().to_string(),
+        );
+        self.bug_smasher.drain_diagnostics_json()
     }
 
     pub fn load_scenario(&mut self, scenario_code: u8) {
@@ -355,5 +414,62 @@ mod tests {
         let speed_y = f64::from(ws.inner.render_f32()[BODY_STRIDE + 5]);
         let expected = (G / 2.0).sqrt();
         assert!((speed_y - expected).abs() / expected < 1e-3);
+    }
+
+    #[test]
+    fn bug_smasher_diagnostics_json_captures_sim_state_and_logs() {
+        let mut ws = WasmSimulation::new(1); // OurSolarSystem
+        ws.set_relativity_mode(2); // PostNewtonianFull
+        ws.set_collisions_enabled(false);
+        ws.step(1.5);
+        ws.record_bug_smasher_log("warn", "high eccentricity body detected");
+
+        let json = ws.drain_bug_smasher_diagnostics_json();
+        let parsed: serde_json::Value =
+            serde_json::from_str(&json).expect("diagnostics JSON should parse cleanly");
+
+        assert_eq!(parsed["modules"][0]["name"], "gravitation-wasm");
+        assert_eq!(parsed["customState"]["body_count"], 15);
+        assert_eq!(
+            parsed["customState"]["relativity_mode"],
+            "PostNewtonianFull"
+        );
+        assert_eq!(parsed["customState"]["collisions_enabled"], false);
+        assert!(parsed["customState"]["sim_time_days"]
+            .as_f64()
+            .is_some_and(|t| t >= 1.5));
+        assert!(parsed["customState"]["memory_pages"].is_number());
+        assert!(parsed["customState"]["memory_bytes"].is_number());
+
+        let logs = parsed["logs"].as_array().expect("logs array present");
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0]["level"], "warn");
+        assert_eq!(logs[0]["source"], "wasm:gravitation-wasm");
+        assert_eq!(logs[0]["message"], "high eccentricity body detected");
+
+        // Second drain should have drained the log buffer while preserving current customState
+        let second: serde_json::Value =
+            serde_json::from_str(&ws.drain_bug_smasher_diagnostics_json()).expect("second drain");
+        assert_eq!(second["logs"].as_array().map(Vec::len), Some(0));
+    }
+
+    #[test]
+    fn bug_smasher_panic_hook_is_idempotent_and_captures_panics() {
+        let ws = WasmSimulation::new(0);
+        ws.install_bug_smasher_panic_hook();
+        ws.install_bug_smasher_panic_hook();
+
+        let caught = std::panic::catch_unwind(|| {
+            panic!("synthetic gravitation wasm panic");
+        });
+        assert!(caught.is_err());
+
+        let parsed: serde_json::Value =
+            serde_json::from_str(&ws.drain_bug_smasher_diagnostics_json()).expect("panic drain");
+        assert_eq!(parsed["panicCount"], 1);
+        assert_eq!(
+            parsed["modules"][0]["lastPanicMessage"],
+            "synthetic gravitation wasm panic"
+        );
     }
 }

@@ -25,11 +25,13 @@ import {
   type OrbitPreviewData,
   type OverlaySettings,
   type PersistedPerformanceSettings,
+  type ProjectedBodyBounds,
   type RecentEventBanner,
   type SimEventData,
   type SpaceshipTelemetry,
   type TierBudget,
   type Vec3Data,
+  type WasmDiagnosticsHandle,
 } from './domain/types.js';
 import { AdaptivePerformanceGuard } from './gpu/adaptive-performance-guard.js';
 import { FrameGovernor } from './gpu/frame-governor.js';
@@ -1128,6 +1130,36 @@ export class GravitationEngine {
     this.emitTelemetry(true);
     return () => {
       this.listeners.delete(listener);
+    };
+  }
+
+  public getActiveCanvas(): HTMLCanvasElement | null {
+    return this.renderer.getActiveCanvas();
+  }
+
+  public getProjectedBodyBounds(): readonly ProjectedBodyBounds[] {
+    const cam = this.camera.getState();
+    const origin =
+      this.flightMode === FlightMode.Spaceship ? this.spaceship.getPosition() : cam.focusOriginAu;
+    return this.renderer.projectBodiesToScreen(
+      this.sim.getBodyBufferView(),
+      this.sim.getBodyIdsView(),
+      origin,
+      this.scaleMode,
+    );
+  }
+
+  public getWasmDiagnosticsHandle(): WasmDiagnosticsHandle {
+    return {
+      moduleName: 'gravitation-wasm',
+      memory: this.sim.getWasmMemory(),
+      installPanicHook: () => {
+        this.sim.installBugSmasherPanicHook();
+      },
+      recordLog: (level: string, message: string) => {
+        this.sim.recordBugSmasherLog(level, message);
+      },
+      drainDiagnosticsJson: () => this.sim.drainBugSmasherDiagnosticsJson(),
     };
   }
 

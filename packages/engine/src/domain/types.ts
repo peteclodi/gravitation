@@ -167,6 +167,31 @@ export interface ProjectedBodyLabel {
   readonly yPx: number;
 }
 
+export interface ProjectedBodyBounds {
+  readonly id: number;
+  readonly kind: BodyKind;
+  readonly name: string;
+  readonly shortName: string;
+  readonly massSolar: number;
+  readonly radiusAu: number;
+  readonly positionAu: Vec3Data;
+  readonly velocityAuDay: Vec3Data;
+  readonly effectiveTempK: number;
+  readonly properTimeRate: number;
+  readonly orbitClassification: OrbitClassification;
+  readonly canvasX: number;
+  readonly canvasY: number;
+  readonly screenRadiusPx: number;
+}
+
+export interface WasmDiagnosticsHandle {
+  readonly moduleName: string;
+  readonly memory: WebAssembly.Memory;
+  installPanicHook(): void;
+  recordLog(level: string, message: string): void;
+  drainDiagnosticsJson(): string;
+}
+
 export interface CameraState {
   readonly focusOriginAu: Vec3Data;
   readonly distanceAu: number;

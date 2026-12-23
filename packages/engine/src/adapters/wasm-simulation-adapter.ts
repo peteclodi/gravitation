@@ -357,6 +357,22 @@ export class WasmSimulationAdapter implements SimulationPort {
     };
   }
 
+  public installBugSmasherPanicHook(): void {
+    this.sim.install_bug_smasher_panic_hook();
+  }
+
+  public recordBugSmasherLog(level: string, message: string): void {
+    this.sim.record_bug_smasher_log(level, message);
+  }
+
+  public drainBugSmasherDiagnosticsJson(): string {
+    return this.sim.drain_bug_smasher_diagnostics_json();
+  }
+
+  public getWasmMemory(): WebAssembly.Memory {
+    return this.memory;
+  }
+
   public dispose(): void {
     this.sim.free();
   }

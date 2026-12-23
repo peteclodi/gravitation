@@ -66,6 +66,11 @@ export interface SimulationPort {
     snappedToCircular: boolean,
   ): OrbitPreviewData;
 
+  installBugSmasherPanicHook(): void;
+  recordBugSmasherLog(level: string, message: string): void;
+  drainBugSmasherDiagnosticsJson(): string;
+  getWasmMemory(): WebAssembly.Memory;
+
   dispose(): void;
 }
 

@@ -9,9 +9,13 @@ description = "WebAssembly SIMD bridge for gravitation-core with zero-copy rende
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+bug-smasher-wasm = { path = "../../../bug-smasher/crates/bug-smasher-wasm" }
 gravitation-core = { path = "../gravitation-core" }
 gravitation-sim = { path = "../gravitation-sim" }
 wasm-bindgen = "0.2"
+
+[dev-dependencies]
+serde_json = "1"
 
 [lints]
 workspace = true

@@ -16,6 +16,8 @@ import {
   type CatalogEntry,
   type EngineTelemetry,
   type OverlaySettings,
+  type ProjectedBodyBounds,
+  type WasmDiagnosticsHandle,
 } from '@gravitation/engine';
 import {
   auPerDayToKmPerSec,
@@ -286,6 +288,18 @@ export class GravitationStore {
     this.unsubscribe = null;
     this.engine?.dispose();
     this.engine = null;
+  }
+
+  public getActiveCanvas(): HTMLCanvasElement | null {
+    return this.engine?.getActiveCanvas() ?? null;
+  }
+
+  public getProjectedBodyBounds(): readonly ProjectedBodyBounds[] {
+    return this.engine?.getProjectedBodyBounds() ?? [];
+  }
+
+  public getWasmDiagnosticsHandle(): WasmDiagnosticsHandle | null {
+    return this.engine?.getWasmDiagnosticsHandle() ?? null;
   }
 
   public setActiveTab(tab: CatalogTab): void {
