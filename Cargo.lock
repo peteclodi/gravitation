@@ -968,6 +968,9 @@ name = "gravitation-android"
 version = "0.1.0"
 dependencies = [
  "gravitation-desktop",
+ "gravitation-hud",
+ "gravitation-render-wgpu",
+ "serde_json",
  "winit",
 ]
 

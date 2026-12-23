@@ -42,6 +42,8 @@ pub struct BugSmasherRuntimeConfig {
     pub ingest_key: String,
     pub project_id: Option<String>,
     pub platform: BugPlatform,
+    pub touch_friendly: Option<bool>,
+    pub extra_tags: Vec<String>,
 }
 
 impl fmt::Debug for BugSmasherRuntimeConfig {
@@ -51,6 +53,8 @@ impl fmt::Debug for BugSmasherRuntimeConfig {
             .field("ingest_key", &"[REDACTED]")
             .field("project_id", &self.project_id)
             .field("platform", &self.platform)
+            .field("touch_friendly", &self.touch_friendly)
+            .field("extra_tags", &self.extra_tags)
             .finish()
     }
 }
@@ -63,6 +67,8 @@ impl BugSmasherRuntimeConfig {
             ingest_key: ingest_key.into(),
             project_id: None,
             platform: default_native_platform(),
+            touch_friendly: None,
+            extra_tags: Vec::new(),
         }
     }
 
@@ -70,6 +76,36 @@ impl BugSmasherRuntimeConfig {
     #[must_use]
     pub const fn with_platform(mut self, platform: BugPlatform) -> Self {
         self.platform = platform;
+        self
+    }
+
+    /// Overrides whether the floating `egui` trigger pill uses larger touch-friendly targets.
+    #[must_use]
+    pub const fn with_touch_friendly(mut self, touch_friendly: bool) -> Self {
+        self.touch_friendly = Some(touch_friendly);
+        self
+    }
+
+    /// Appends a single default tag attached to every submitted report (deduplicated).
+    #[must_use]
+    pub fn with_tag(mut self, tag: impl Into<String>) -> Self {
+        let trimmed = tag.into().trim().to_owned();
+        if !trimmed.is_empty() && !self.extra_tags.contains(&trimmed) {
+            self.extra_tags.push(trimmed);
+        }
+        self
+    }
+
+    /// Appends multiple default tags attached to every submitted report (deduplicated).
+    #[must_use]
+    pub fn with_tags<I, S>(mut self, tags: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        for tag in tags {
+            self = self.with_tag(tag);
+        }
         self
     }
 
@@ -121,6 +157,8 @@ impl BugSmasherRuntimeConfig {
             ingest_key: clean_key.to_owned(),
             project_id: clean_project,
             platform: default_native_platform(),
+            touch_friendly: None,
+            extra_tags: Vec::new(),
         })
     }
 }
@@ -333,6 +371,8 @@ pub struct DesktopBugSmasher {
     widget: BugSmasherEguiWidget,
     build_identity: BuildIdentity,
     platform: BugPlatform,
+    touch_friendly: bool,
+    default_tags: Vec<String>,
     adapter_summary: Option<String>,
     gpu_backend: String,
     viewport_width: Option<u32>,
@@ -356,6 +396,46 @@ impl DesktopBugSmasher {
         Self::from_config(None, build_identity)
     }
 
+    /// Initializes Bug Smasher tailored for Android (`BugPlatform::Android`, touch-friendly
+    /// trigger targets, and app-private internal log/dump paths).
+    ///
+    /// Stays gracefully dormant when `config` is `None`.
+    pub fn for_android(
+        config: Option<BugSmasherRuntimeConfig>,
+        build_identity: BuildIdentity,
+        log_path: Option<PathBuf>,
+        dump_dir: Option<PathBuf>,
+        adapter_summary: Option<&str>,
+    ) -> Self {
+        let mut bs = match config {
+            Some(cfg) => {
+                let android_cfg = cfg
+                    .with_platform(BugPlatform::Android)
+                    .with_touch_friendly(true);
+                Self::from_config(Some(android_cfg), build_identity)
+            }
+            None => Self::new_unconfigured(build_identity, BugPlatform::Android)
+                .with_touch_friendly(true),
+        };
+        bs.set_paths(log_path, dump_dir);
+        if let Some(summary) = adapter_summary
+            .map(str::trim)
+            .filter(|summary| !summary.is_empty())
+        {
+            let lower = summary.to_ascii_lowercase();
+            bs.gpu_backend = if lower.contains("vulkan") {
+                "Vulkan (Android)".to_owned()
+            } else if lower.contains("gles") || lower.contains("opengl") || lower.contains("gl") {
+                "GLES (Android)".to_owned()
+            } else {
+                "Android GPU".to_owned()
+            };
+            bs.adapter_summary = Some(summary.to_owned());
+            bs.sync_environment_to_client();
+        }
+        bs
+    }
+
     /// Initializes Bug Smasher from an optional [`BugSmasherRuntimeConfig`].
     pub fn from_config(
         config: Option<BugSmasherRuntimeConfig>,
@@ -366,23 +446,37 @@ impl DesktopBugSmasher {
         };
 
         let platform = cfg.platform;
+        let touch_friendly = cfg
+            .touch_friendly
+            .unwrap_or(platform == BugPlatform::Android);
         let mut sdk_config = BugSmasherConfig::new(cfg.endpoint, cfg.ingest_key);
         sdk_config.project_id = cfg.project_id;
         sdk_config.platform = platform;
         sdk_config.app_version = Some(build_identity.app_version.clone());
         sdk_config.commit_sha = Some(build_identity.commit_sha.clone());
-        sdk_config.default_tags = vec![
+        let mut default_tags = vec![
             "gravitation".to_owned(),
             format!("run:{}", build_identity.run_id.trim()),
         ];
+        for tag in cfg.extra_tags {
+            if !default_tags.contains(&tag) {
+                default_tags.push(tag);
+            }
+        }
+        sdk_config.default_tags.clone_from(&default_tags);
 
         match BugSmasherClient::new(sdk_config) {
-            Ok(client) => Self::with_client(client, build_identity, platform),
+            Ok(client) => {
+                let mut bs = Self::with_client(client, build_identity, platform)
+                    .with_touch_friendly(touch_friendly);
+                bs.default_tags = default_tags;
+                bs
+            }
             Err(err) => {
                 diag::log_warn(&format!(
                     "Bug Smasher disabled due to invalid configuration: {err}"
                 ));
-                Self::new_unconfigured(build_identity, platform)
+                Self::new_unconfigured(build_identity, platform).with_touch_friendly(touch_friendly)
             }
         }
     }
@@ -406,8 +500,9 @@ impl DesktopBugSmasher {
             ),
         );
 
+        let touch_friendly = platform == BugPlatform::Android;
         let widget = BugSmasherEguiWidget::new(BugSmasherWidgetConfig {
-            touch_friendly: platform == BugPlatform::Android,
+            touch_friendly,
             ..BugSmasherWidgetConfig::default()
         });
 
@@ -416,6 +511,8 @@ impl DesktopBugSmasher {
             widget,
             build_identity,
             platform,
+            touch_friendly,
+            default_tags: Vec::new(),
             adapter_summary: None,
             gpu_backend: "uninitialized".to_owned(),
             viewport_width: None,
@@ -429,11 +526,17 @@ impl DesktopBugSmasher {
     }
 
     fn new_unconfigured(build_identity: BuildIdentity, platform: BugPlatform) -> Self {
+        let touch_friendly = platform == BugPlatform::Android;
         Self {
             client: None,
-            widget: BugSmasherEguiWidget::default(),
+            widget: BugSmasherEguiWidget::new(BugSmasherWidgetConfig {
+                touch_friendly,
+                ..BugSmasherWidgetConfig::default()
+            }),
             build_identity,
             platform,
+            touch_friendly,
+            default_tags: Vec::new(),
             adapter_summary: None,
             gpu_backend: "uninitialized".to_owned(),
             viewport_width: None,
@@ -444,6 +547,49 @@ impl DesktopBugSmasher {
             pending_screenshot: false,
             show_pill_when_configured: true,
         }
+    }
+
+    /// Configures touch-friendly sizing (`>= 44pt` pill/button targets) on the `egui` widget.
+    #[must_use]
+    pub fn with_touch_friendly(mut self, touch_friendly: bool) -> Self {
+        if self.touch_friendly != touch_friendly {
+            self.touch_friendly = touch_friendly;
+            self.widget = BugSmasherEguiWidget::new(BugSmasherWidgetConfig {
+                touch_friendly,
+                ..BugSmasherWidgetConfig::default()
+            });
+        }
+        self
+    }
+
+    /// Returns `true` when touch-friendly `egui` trigger targets are enabled.
+    pub const fn is_touch_friendly(&self) -> bool {
+        self.touch_friendly
+    }
+
+    /// Returns the configured [`BugPlatform`].
+    pub const fn platform(&self) -> BugPlatform {
+        self.platform
+    }
+
+    /// Returns the default tags configured on the underlying Bug Smasher SDK client.
+    pub fn default_tags(&self) -> &[String] {
+        &self.default_tags
+    }
+
+    /// Returns the configured log file path override, if any.
+    pub fn log_path(&self) -> Option<&Path> {
+        self.log_path.as_deref()
+    }
+
+    /// Returns the configured dump directory override, if any.
+    pub fn dump_dir(&self) -> Option<&Path> {
+        self.dump_dir.as_deref()
+    }
+
+    /// Returns the configured GPU adapter summary string, if any.
+    pub fn adapter_summary(&self) -> Option<&str> {
+        self.adapter_summary.as_deref()
     }
 
     /// Returns `true` when an active [`BugSmasherClient`] is configured.

@@ -12,6 +12,7 @@ pub use bug_smasher::{
     build_environment_info, default_native_platform, format_adapter_summary, latest_minidump_path,
     BugSmasherRuntimeConfig, DesktopBugSmasher, DiagnosticsAttachSummary, SimulationStateSnapshot,
 };
+pub use bug_smasher_rust;
 pub use diag::{BackendChoice, LaunchConfig};
 pub use interaction::{
     compute_slingshot_velocity_and_preview, extract_preview_world_points,

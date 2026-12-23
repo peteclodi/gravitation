@@ -1,7 +1,7 @@
 //! `winit` + `wgpu` native desktop application shell (DX12 / Vulkan / Metal / OpenGL / WARP fallback).
 #![allow(clippy::cast_possible_truncation)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -23,6 +23,7 @@ use winit::window::{CursorIcon, Fullscreen, Icon, Window, WindowId};
 #[cfg(target_os = "android")]
 use winit::window::{Fullscreen, Window, WindowId};
 
+use crate::bug_smasher::DesktopBugSmasher;
 use crate::diag::{self, BackendChoice, LaunchConfig};
 use crate::session::{AppSession, TouchPhaseKind};
 
@@ -73,6 +74,7 @@ pub struct DesktopApp {
     gpu: Option<GpuState>,
     custom_settings_path: Option<PathBuf>,
     saved_session: Option<AppSession>,
+    initial_bug_smasher: Option<DesktopBugSmasher>,
     config: LaunchConfig,
     init_error: Option<String>,
 }
@@ -105,9 +107,19 @@ impl DesktopApp {
         settings_path: Option<PathBuf>,
         config: LaunchConfig,
     ) -> Result<(), String> {
+        Self::run_with_event_loop_config_and_bug_smasher(event_loop, settings_path, config, None)
+    }
+
+    pub fn run_with_event_loop_config_and_bug_smasher(
+        event_loop: EventLoop<()>,
+        settings_path: Option<PathBuf>,
+        config: LaunchConfig,
+        bug_smasher: Option<DesktopBugSmasher>,
+    ) -> Result<(), String> {
         event_loop.set_control_flow(ControlFlow::Wait);
         let mut app = Self {
             custom_settings_path: settings_path,
+            initial_bug_smasher: bug_smasher,
             config,
             ..Self::default()
         };
@@ -542,6 +554,33 @@ impl ApplicationHandler for DesktopApp {
             &self.config,
         ) {
             Ok(mut gpu) => {
+                if let Some(mut bs) = self.initial_bug_smasher.take() {
+                    let log_path = self
+                        .config
+                        .log_path
+                        .clone()
+                        .or_else(|| bs.log_path().map(Path::to_path_buf));
+                    let dump_dir = self
+                        .config
+                        .dump_dir
+                        .clone()
+                        .or_else(|| bs.dump_dir().map(Path::to_path_buf));
+                    bs.set_paths(log_path, dump_dir);
+                    let adapter_summary = gpu
+                        .session
+                        .bug_smasher
+                        .adapter_summary()
+                        .unwrap_or(&gpu.adapter_label)
+                        .to_owned();
+                    bs.set_gpu_info(
+                        gpu.backend_label.clone(),
+                        adapter_summary,
+                        gpu.surface_config.width,
+                        gpu.surface_config.height,
+                        gpu.window.scale_factor(),
+                    );
+                    gpu.session.set_bug_smasher(bs);
+                }
                 if self.config.smoke_test_frames.is_none()
                     && self.config.write_diagnostic_dump.is_none()
                     && cfg!(not(target_os = "android"))
@@ -996,9 +1035,11 @@ fn try_init_candidate(
 
     let backend_label = format!("{label} ({:?})", info.backend);
     let adapter_summary = crate::bug_smasher::format_adapter_summary(&info);
-    session
-        .bug_smasher
-        .set_paths(log_path_override, dump_dir_override);
+    let effective_log =
+        log_path_override.or_else(|| session.bug_smasher.log_path().map(Path::to_path_buf));
+    let effective_dump =
+        dump_dir_override.or_else(|| session.bug_smasher.dump_dir().map(Path::to_path_buf));
+    session.bug_smasher.set_paths(effective_log, effective_dump);
     session.bug_smasher.set_gpu_info(
         backend_label.clone(),
         adapter_summary,

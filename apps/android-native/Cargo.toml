@@ -12,6 +12,11 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 gravitation-desktop = { path = "../desktop-native" }
 
+[dev-dependencies]
+gravitation-hud = { path = "../../crates/gravitation-hud" }
+gravitation-render-wgpu = { path = "../../crates/gravitation-render-wgpu" }
+serde_json = "1"
+
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "android-native-activity"] }
 
