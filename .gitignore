@@ -29,6 +29,7 @@ ui-debug.log
 .env
 .env.local
 .env.*.local
+apps/web/public/bug-smasher-config.json
 *.jks
 *.keystore
 
