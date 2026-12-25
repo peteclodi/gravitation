@@ -914,8 +914,7 @@ fn json_value_to_attribute(value: &serde_json::Value) -> AttributeValue {
             if let Some(i) = num.as_i64() {
                 AttributeValue::Integer(i)
             } else if let Some(u) = num.as_u64() {
-                i64::try_from(u)
-                    .map_or_else(|_| AttributeValue::Float(u as f64), AttributeValue::Integer)
+                i64::try_from(u).map_or(AttributeValue::Float(u as f64), AttributeValue::Integer)
             } else if let Some(f) = num.as_f64() {
                 AttributeValue::from(f)
             } else {
