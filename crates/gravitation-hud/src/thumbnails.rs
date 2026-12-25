@@ -254,12 +254,15 @@ fn shade_sun(nx: f32, ny: f32, layers: &[Vec<u8>]) -> [f32; 4] {
         let sy = (ny / sr).clamp(-1.0, 1.0);
         let sz = (1.0 - sx * sx - sy * sy).max(0.0).sqrt();
         let (u, v) = sphere_uv(sx, sy, sz, 0.18);
-        let tex = sample_layer(layers, PlanetTextureId::Sun, u, v, [1.0, 0.80, 0.34]);
-        let limb = sz.powf(0.42);
+        let tex = sample_layer(layers, PlanetTextureId::Sun, u, v, [1.0, 0.85, 0.46]);
+        let tex_lum = 0.299 * tex[0] + 0.587 * tex[1] + 0.114 * tex[2];
+        let tex_mod = 0.86 + 0.24 * tex_lum;
+        let mu = sz.max(0.02).powf(0.55);
+        let limb = 0.52 + 0.48 * mu;
         let col = [
-            (tex[0] * (0.72 + 0.45 * limb) + 0.18 * limb).clamp(0.0, 1.0),
-            (tex[1] * (0.58 + 0.50 * limb) + 0.08 * limb).clamp(0.0, 1.0),
-            (tex[2] * (0.35 + 0.52 * limb)).clamp(0.0, 1.0),
+            (lerp(0.94, 1.0, mu) * tex_mod * (0.82 + 0.24 * limb)).clamp(0.0, 1.0),
+            (lerp(0.42, 0.92, mu) * tex_mod * (0.76 + 0.30 * limb)).clamp(0.0, 1.0),
+            (lerp(0.08, 0.68, mu * mu) * tex_mod * (0.70 + 0.34 * limb)).clamp(0.0, 1.0),
         ];
         out = blend_over(out, [col[0], col[1], col[2], mask]);
     }

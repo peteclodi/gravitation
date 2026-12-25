@@ -13,5 +13,6 @@ export * from './renderer/camera-controller.js';
 export * from './renderer/spaceship-controller.js';
 export * from './renderer/gpu-particle-compute.js';
 export * from './renderer/spectacle-effects.js';
+export * from './renderer/label-lod.js';
 export * from './renderer/gravitation-renderer.js';
 export * from './engine.js';

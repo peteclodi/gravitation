@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "sync:wasm": "node -e \"import('node:fs').then(fs=>{fs.mkdirSync('public/wasm',{recursive:true});fs.copyFileSync('../../crates/gravitation-wasm/pkg/gravitation_wasm_bg.wasm','public/wasm/gravitation_wasm_bg.wasm');})\"",
+    "sync:wasm": "node ../../scripts/sync-wasm.mjs",
     "prestart": "npm run sync:wasm",
     "start": "ng serve --host 127.0.0.1 --port 4200",
     "prebuild": "npm run sync:wasm",

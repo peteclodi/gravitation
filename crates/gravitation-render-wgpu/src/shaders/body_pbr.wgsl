@@ -232,37 +232,39 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Stars & emissive compact remnants (Blue Giant, Sun, Red Dwarf, White Dwarf, Neutron Star, Pulsar).
     let is_emissive = in.inst_color_emissive.w > 0.01;
     if (is_emissive) {
-        // Calibrated HDR boiling SDO Sun: stays in 0.42..1.65 so ACES keeps rich orange/amber fire!
+        // Physically calibrated 5,778 K G2V solar photosphere:
+        // Fine granulation + subtle SDO texture modulation + rare compact sunspots + Eddington limb darkening.
         if (kind_code == 1) {
             let p_dir = normalize(in.local_pos);
-            let boil_a = fbm3_3oct(p_dir * 7.5 + vec3<f32>(time * 0.08, -time * 0.05, time * 0.06));
-            let boil_b = fbm3_2oct(p_dir * 18.0 - vec3<f32>(time * 0.14, time * 0.09, -time * 0.11));
-            let conv = clamp(boil_a * 0.68 + boil_b * 0.54, 0.0, 1.0);
-            let spot_mask = smoothstep(0.24, 0.11, noise3(p_dir * 4.8 + vec3<f32>(1.7, -2.3, 0.5)));
-            let faculae = smoothstep(0.62, 0.85, boil_b);
+            let boil_a = fbm3_3oct(p_dir * 16.0 + vec3<f32>(time * 0.05, -time * 0.03, time * 0.04));
+            let boil_b = fbm3_2oct(p_dir * 34.0 - vec3<f32>(time * 0.08, time * 0.05, -time * 0.06));
+            let grain = clamp(boil_a * 0.56 + boil_b * 0.44, 0.0, 1.0);
+            let spot_mask = smoothstep(0.14, 0.05, noise3(p_dir * 5.2 + vec3<f32>(1.7, -2.3, 0.5)));
 
-            var tex_lum = 0.62;
+            var tex_factor = 1.0;
             if (tex_idx >= 0) {
-                let drift_uv = vec2<f32>(in.uv.x + time * 0.0028, in.uv.y);
+                let drift_uv = vec2<f32>(in.uv.x + time * 0.0018, in.uv.y);
                 let tex_col = textureSampleGrad(planet_tex, planet_samp, drift_uv, tex_idx, duv_x, duv_y).rgb;
-                tex_lum = dot(tex_col, vec3<f32>(0.299, 0.587, 0.114));
+                let tex_lum = dot(tex_col, vec3<f32>(0.299, 0.587, 0.114));
+                tex_factor = 0.84 + 0.28 * tex_lum;
             }
-            let heat = clamp(tex_lum * 0.48 + conv * 0.62 + faculae * 0.22 - spot_mask * 0.52, 0.05, 1.0);
 
-            let c_spot = vec3<f32>(0.22, 0.03, 0.005);
-            let c_crimson = vec3<f32>(0.88, 0.18, 0.02);
-            let c_orange = vec3<f32>(1.28, 0.46, 0.06);
-            let c_gold = vec3<f32>(1.48, 0.92, 0.24);
-            let c_hot = vec3<f32>(1.68, 1.38, 0.85);
+            let c_spot = vec3<f32>(0.28, 0.06, 0.01);
+            let c_limb = vec3<f32>(1.05, 0.26, 0.04);
+            let c_amber = vec3<f32>(1.28, 0.56, 0.12);
+            let c_gold = vec3<f32>(1.52, 1.16, 0.50);
+            let c_core = vec3<f32>(1.72, 1.58, 1.24);
 
-            var sun_c = mix(c_spot, c_crimson, smoothstep(0.05, 0.28, heat));
-            sun_c = mix(sun_c, c_orange, smoothstep(0.25, 0.54, heat));
-            sun_c = mix(sun_c, c_gold, smoothstep(0.50, 0.80, heat));
-            sun_c = mix(sun_c, c_hot, smoothstep(0.78, 0.99, heat));
+            // Authentic Eddington center-to-limb darkening (white-gold core -> amber -> fiery limb)
+            let mu = pow(max(ndotv, 0.02), 0.55);
+            let limb = 0.46 + 0.54 * mu;
+            var sun_c = mix(c_limb, c_amber, smoothstep(0.06, 0.34, mu));
+            sun_c = mix(sun_c, c_gold, smoothstep(0.28, 0.66, mu));
+            sun_c = mix(sun_c, c_core, smoothstep(0.60, 0.94, mu) * (0.72 + 0.28 * grain));
+            sun_c = sun_c * (0.88 + 0.24 * grain) * tex_factor;
+            sun_c = mix(sun_c, c_spot, spot_mask * 0.78);
 
-            // Realistic solar limb darkening (warm orange-red edge fading from bright center)
-            let limb = 0.38 + 0.62 * pow(ndotv, 0.52);
-            let chromo_rim = pow(1.0 - ndotv, 2.8) * vec3<f32>(1.15, 0.28, 0.04) * 0.92;
+            let chromo_rim = pow(1.0 - ndotv, 2.8) * vec3<f32>(1.15, 0.34, 0.05) * 0.72;
             var out_sun = sun_c * limb + chromo_rim;
             if (in.inst_extra.y > 0.5) {
                 out_sun += vec3<f32>(0.3, 0.9, 1.0) * pow(1.0 - ndotv, 3.0) * 0.7;

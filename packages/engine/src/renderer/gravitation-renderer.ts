@@ -36,6 +36,7 @@ import {
   SimEventKind,
   VisualScaleMode,
 } from '../domain/enums.js';
+import { filterProjectedLabels, type LabelCandidate } from './label-lod.js';
 import type { RendererPort, RenderFrameInput } from '../domain/ports.js';
 import {
   BODY_BUFFER_STRIDE,
@@ -1099,7 +1100,13 @@ export class GravitationRenderer implements RendererPort {
     return this.renderer.info.render.calls;
   }
 
-  public projectBodyLabels(bodiesBuffer: Float32Array, bodyIds: Uint32Array): ProjectedBodyLabel[] {
+  public projectBodyLabels(
+    bodiesBuffer: Float32Array,
+    bodyIds: Uint32Array,
+    scaleMode: VisualScaleMode = VisualScaleMode.Exhibit,
+    selectedBodyId: number | null = null,
+    followedBodyId: number | null = null,
+  ): ProjectedBodyLabel[] {
     if (this.canvas === null) {
       return [];
     }
@@ -1109,28 +1116,35 @@ export class GravitationRenderer implements RendererPort {
       return [];
     }
     const bodyCount = Math.floor(bodiesBuffer.length / BODY_BUFFER_STRIDE);
-    const items: Array<{ distSq: number; label: ProjectedBodyLabel }> = [];
+    const halfFovRad = (this.camera.fov * Math.PI) / 360;
+    const focalPx = h / (2 * Math.tan(Math.max(0.05, halfFovRad)));
+    const candidates: LabelCandidate[] = [];
 
     for (let i = 0; i < bodyCount; i += 1) {
       const base = i * BODY_BUFFER_STRIDE;
       const rx = bodiesBuffer[base] ?? 0;
       const ry = bodiesBuffer[base + 1] ?? 0;
       const rz = bodiesBuffer[base + 2] ?? 0;
+      const radiusAu = bodiesBuffer[base + 3] ?? 0;
       const massSolar = bodiesBuffer[base + 7] ?? 0;
       const tempK = bodiesBuffer[base + 8] ?? 0;
       const kind = Math.round(bodiesBuffer[base + 11] ?? 13) as BodyKind;
 
       this.tempVec.set(rx, ry, rz);
-      const distSq = this.tempVec.distanceToSquared(this.camera.position);
+      const camDistAu = Math.sqrt(
+        Math.max(this.tempVec.distanceToSquared(this.camera.position), 1e-12),
+      );
       this.tempVec.project(this.camera);
       if (this.tempVec.z < -1 || this.tempVec.z > 1) {
         continue;
       }
-      const xPx = (this.tempVec.x * 0.5 + 0.5) * w;
-      const yPx = (-this.tempVec.y * 0.5 + 0.5) * h;
-      if (xPx < 24 || xPx > w - 24 || yPx < 56 || yPx > h - 96) {
+      const screenX = (this.tempVec.x * 0.5 + 0.5) * w;
+      const screenY = (-this.tempVec.y * 0.5 + 0.5) * h;
+      if (screenX < 24 || screenX > w - 24 || screenY < 56 || screenY > h - 96) {
         continue;
       }
+      const displayRadiusAu = computeDisplayRadiusAu(kind, radiusAu, scaleMode, camDistAu);
+      const screenRadiusPx = (displayRadiusAu / camDistAu) * focalPx;
       const entry = getCatalogEntry(kind);
       const massLabel =
         massSolar >= 0.01
@@ -1138,24 +1152,39 @@ export class GravitationRenderer implements RendererPort {
           : massSolar > 0
             ? `${(massSolar / 3.003_489_6e-6).toFixed(1)} M⊕`
             : 'probe';
-      items.push({
-        distSq,
-        label: {
-          id: bodyIds[i] ?? i,
-          name: entry.name,
-          shortName: entry.shortName,
-          massLabel,
-          tempK: Math.round(tempK),
-          accentHex: entry.accentHex,
-          habitable: kind === BodyKind.Earth && tempK >= 273 && tempK <= 373,
-          xPx,
-          yPx,
-        },
+      candidates.push({
+        id: bodyIds[i] ?? i,
+        kind,
+        name: entry.name,
+        shortName: entry.shortName,
+        massLabel,
+        tempK: Math.round(tempK),
+        accentHex: entry.accentHex,
+        habitable: kind === BodyKind.Earth && tempK >= 273 && tempK <= 373,
+        rx,
+        ry,
+        rz,
+        massSolar,
+        camDistAu,
+        screenX,
+        screenY,
+        screenRadiusPx,
       });
     }
 
-    items.sort((a, b) => a.distSq - b.distSq);
-    return items.slice(0, 16).map((item) => item.label);
+    return filterProjectedLabels(candidates, selectedBodyId, followedBodyId, 16).map((item) => ({
+      id: item.candidate.id,
+      name: item.candidate.name,
+      shortName: item.candidate.shortName,
+      massLabel: item.candidate.massLabel,
+      tempK: item.candidate.tempK,
+      accentHex: item.candidate.accentHex,
+      habitable: item.candidate.habitable,
+      detailLevel: item.detailLevel,
+      significance: item.significance,
+      xPx: item.candidate.screenX,
+      yPx: item.candidate.screenY,
+    }));
   }
 
   /**

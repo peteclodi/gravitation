@@ -111,9 +111,76 @@ export function createBodyMaterial(
               ? rgb('#ff4124')
               : rgb('#80d4ff');
 
-      const speed = kind === BodyKind.WhiteDwarf ? float(0.85) : float(0.42);
+      const speed = kind === BodyKind.WhiteDwarf ? float(0.85) : float(0.28);
       const t = mul(timeUniform, speed);
-      // Multi-octave convective granulation cells + cooler magnetic starspots.
+
+      if (kind === BodyKind.Sun) {
+        // Physically calibrated 5,778 K G2V solar photosphere:
+        // Fine convective granulation + subtle SDO filament texture + rare tiny sunspots
+        // + authentic Eddington center-to-limb darkening (warm white-gold core -> amber -> fiery limb).
+        const f1 = sin(add(mul(p.x, float(22.0)), add(mul(p.y, float(13.0)), t)));
+        const f2 = cos(add(mul(p.y, float(29.0)), add(mul(p.z, float(19.0)), mul(t, float(-0.7)))));
+        const f3 = sin(
+          add(mul(p.z, float(37.0)), add(mul(p.x, float(-23.0)), mul(t, float(0.55)))),
+        );
+        const f4 = cos(add(mul(add(p.x, p.y), float(49.0)), mul(t, float(-0.9))));
+        const f5 = sin(add(mul(sub(p.z, p.x), float(54.0)), mul(t, float(0.6))));
+        const grain = clamp(
+          add(
+            float(0.5),
+            mul(add(add(f1, f2), add(f3, mul(add(f4, f5), float(0.6)))), float(0.085)),
+          ),
+          float(0.0),
+          float(1.0),
+        );
+
+        // Rare localized magnetic sunspot groups (< 2% disk area) instead of broad dark blotches.
+        const spotField = add(
+          mul(sin(add(mul(p.x, float(5.8)), float(1.1))), cos(mul(p.y, float(6.3)))),
+          mul(sin(add(mul(p.z, float(7.1)), float(-0.8))), float(0.6)),
+        );
+        const spotMask = smoothstep(float(1.42), float(1.56), spotField);
+
+        const texFactor =
+          textures?.sun !== undefined
+            ? add(
+                float(0.84),
+                mul(
+                  dot(
+                    texture(
+                      textures.sun,
+                      vec2(add(uv().x, mul(timeUniform, float(0.0018))), uv().y),
+                    ).rgb,
+                    vec3(0.299, 0.587, 0.114),
+                  ),
+                  float(0.28),
+                ),
+              )
+            : float(1.0);
+
+        // Authentic Eddington center-to-limb darkening.
+        const mu = pow(max(nDotV, float(0.02)), float(0.55));
+        const limb = add(float(0.46), mul(mu, float(0.54)));
+        const innerDisk = mix(
+          rgb('#e6520a'),
+          rgb('#ffae24'),
+          smoothstep(float(0.08), float(0.46), mu),
+        );
+        const photosphereColor = mix(
+          innerDisk,
+          mix(rgb('#ffeaa6'), rgb('#fffbe6'), smoothstep(float(0.62), float(0.95), grain)),
+          smoothstep(float(0.36), float(0.82), mu),
+        );
+        const granulated = mul(
+          photosphereColor,
+          mul(add(float(0.88), mul(grain, float(0.24))), texFactor),
+        );
+        const withSpots = mix(granulated, rgb('#4a1404'), mul(spotMask, float(0.78)));
+        mat.colorNode = add(mul(withSpots, limb), mul(rgb('#ff7b1c'), mul(fresnel, float(0.72))));
+        return mat;
+      }
+
+      // Multi-octave convective granulation cells + cooler magnetic starspots for other stars.
       const g1 = sin(add(mul(p.x, float(8.5)), t));
       const g2 = cos(add(mul(p.y, float(10.5)), mul(t, float(-0.65))));
       const g3 = sin(add(mul(p.z, float(12.0)), mul(t, float(0.5))));
@@ -127,34 +194,10 @@ export function createBodyMaterial(
       const spotMask = smoothstep(float(0.18), float(0.38), gran);
       const limbDark = pow(max(nDotV, float(0.02)), float(0.55));
       const photosphere = mix(spotColor, mix(baseColor, hotColor, gran), spotMask);
-      if (kind === BodyKind.Sun && textures?.sun !== undefined) {
-        const texUv = uv();
-        const shiftedUv = vec2(add(texUv.x, mul(timeUniform, float(0.0028))), texUv.y);
-        const sunTex = texture(textures.sun, shiftedUv).rgb;
-        const texLum = dot(sunTex, vec3(0.299, 0.587, 0.114));
-        const heat = clamp(
-          add(
-            mul(texLum, float(0.55)),
-            sub(mul(gran, float(0.62)), mul(sub(float(1.0), spotMask), float(0.35))),
-          ),
-          float(0.05),
-          float(1.0),
-        );
-        const sunRamp = mix(
-          mix(rgb('#781203'), rgb('#e8560a'), smoothstep(float(0.05), float(0.48), heat)),
-          mix(rgb('#ffaa2b'), rgb('#ffdf8a'), smoothstep(float(0.68), float(0.98), heat)),
-          smoothstep(float(0.38), float(0.76), heat),
-        );
-        mat.colorNode = add(
-          mul(sunRamp, add(float(0.38), mul(limbDark, float(0.66)))),
-          mul(rgb('#d93c08'), mul(fresnel, float(0.92))),
-        );
-      } else {
-        mat.colorNode = add(
-          mul(photosphere, add(float(0.32), mul(limbDark, float(0.84)))),
-          mul(rimColor, mul(fresnel, float(1.45))),
-        );
-      }
+      mat.colorNode = add(
+        mul(photosphere, add(float(0.32), mul(limbDark, float(0.84)))),
+        mul(rimColor, mul(fresnel, float(1.45))),
+      );
       return mat;
     }
 

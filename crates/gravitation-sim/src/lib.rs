@@ -8,6 +8,7 @@ pub mod catalog;
 pub mod challenges;
 pub mod codes;
 pub mod gw;
+pub mod label_lod;
 pub mod particles;
 pub mod runtime;
 pub mod spaceship;
@@ -24,6 +25,10 @@ pub use codes::{
     encode_orbit_classification, encode_relativity_mode, encode_scenario_kind,
 };
 pub use gw::{GwHistoryRing, GwSample, GW_HISTORY_CAPACITY};
+pub use label_lod::{
+    classify_label_significance, filter_projected_labels, FilteredLabelRef, LabelCandidate,
+    LabelDetailLevel, LabelSignificance,
+};
 pub use particles::{
     TestParticleCloud, Xorshift64, MAX_DEFAULT_PARTICLES, PARTICLE_STRIDE, SATURN_AXIAL_TILT_RAD,
     URANUS_AXIAL_TILT_RAD,

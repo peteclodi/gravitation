@@ -5,6 +5,8 @@ import {
   FlightMode,
   GoldilocksZoneState,
   GraphicsBackend,
+  LabelDetailLevel,
+  LabelSignificance,
   OrbitClassification,
   ParticleComputeMode,
   PlacementMode,
@@ -163,6 +165,8 @@ export interface ProjectedBodyLabel {
   readonly tempK: number;
   readonly accentHex: string;
   readonly habitable: boolean;
+  readonly detailLevel: LabelDetailLevel;
+  readonly significance: LabelSignificance;
   readonly xPx: number;
   readonly yPx: number;
 }

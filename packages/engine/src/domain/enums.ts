@@ -160,3 +160,20 @@ export enum GoldilocksZoneState {
   JustRight = 'just-right',
   TooHot = 'too-hot',
 }
+
+/**
+ * Label hierarchy tier for zoom-aware floating body labels.
+ */
+export enum LabelSignificance {
+  Primary = 'primary',
+  MinorPlanet = 'minor-planet',
+  Satellite = 'satellite',
+}
+
+/**
+ * Information density shown inside a floating body label.
+ */
+export enum LabelDetailLevel {
+  Minimal = 'minimal',
+  Detailed = 'detailed',
+}

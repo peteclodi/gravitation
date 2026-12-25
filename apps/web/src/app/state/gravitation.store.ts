@@ -28,6 +28,7 @@ import {
   formatSimTime,
   type ClimateStatus,
 } from './telemetry-format';
+import { WASM_BUILD_HASH } from './wasm-version';
 
 export interface PreviewPillView {
   readonly label: string;
@@ -263,7 +264,10 @@ export class GravitationStore {
     this.loading.set(true);
     this.errorMessage.set(null);
     try {
-      const wasmUrl = new URL('wasm/gravitation_wasm_bg.wasm', document.baseURI);
+      const wasmUrl = new URL(
+        `wasm/gravitation_wasm_bg.wasm?v=${WASM_BUILD_HASH}`,
+        document.baseURI,
+      );
       const engine = await GravitationEngine.mount(container, {
         initialScenario: ScenarioKind.OurSolarSystem,
         wasmUrl,

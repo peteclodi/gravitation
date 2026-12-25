@@ -1116,7 +1116,13 @@ export class GravitationEngine {
       rapidFirePlacement: this.rapidFirePlacement,
       projectedLabels:
         this.overlays.showFloatingLabels && this.flightMode !== FlightMode.Spaceship
-          ? this.renderer.projectBodyLabels(this.sim.getBodyBufferView(), this.sim.getBodyIdsView())
+          ? this.renderer.projectBodyLabels(
+              this.sim.getBodyBufferView(),
+              this.sim.getBodyIdsView(),
+              this.scaleMode,
+              this.selectedBodyId,
+              cam.followedBodyId,
+            )
           : [],
       challenges: this.challenges.getSnapshot(),
     };

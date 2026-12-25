@@ -428,7 +428,10 @@ impl AppSession {
                 },
                 |r| (r.width().max(1.0), r.height().max(1.0)),
             );
-            let mut projected: Vec<(f32, gravitation_hud::ProjectedHudLabel)> = Vec::new();
+            let half_fov_tan = (cam.fov_y_rad * 0.5).tan().max(0.05);
+            let focal_px = vh / (2.0 * half_fov_tan);
+            let mut candidates: Vec<gravitation_sim::LabelCandidate> = Vec::new();
+            let mut meta: Vec<gravitation_hud::ProjectedHudLabel> = Vec::new();
             for b in self.runtime.bodies() {
                 let rel_d = b.position - cam.origin_au;
                 let rel_f = glam::Vec3::new(rel_d.x as f32, rel_d.y as f32, rel_d.z as f32);
@@ -452,22 +455,42 @@ impl AppSession {
                 let temp_k = b.effective_temp_k.clamp(0.0, f64::from(u32::MAX)) as u32;
                 let habitable =
                     b.kind == BodyKind::Earth && (273.0..=373.0).contains(&b.effective_temp_k);
-                let dist_sq = (rel_f - cam.eye_rel).length_squared();
-                projected.push((
-                    dist_sq,
-                    gravitation_hud::ProjectedHudLabel {
-                        short_name: entry.short_name.to_owned(),
-                        mass_str,
-                        temp_k,
-                        accent_rgb: entry.accent_rgb,
-                        habitable,
-                        screen_x: sx,
-                        screen_y: sy,
-                    },
-                ));
+                let cam_dist_au = f64::from((rel_f - cam.eye_rel).length().max(1e-6));
+                let disp_r = gravitation_sim::compute_exhibit_radius_au(
+                    b.kind,
+                    b.radius,
+                    cam.reference_distance_au,
+                );
+                let screen_radius_px = ((disp_r / cam_dist_au) as f32) * focal_px;
+                candidates.push(gravitation_sim::LabelCandidate {
+                    id: b.id,
+                    kind: b.kind,
+                    rel_pos: [rel_d.x, rel_d.y, rel_d.z],
+                    mass_solar: b.mass,
+                    cam_dist_au,
+                    screen_x: sx,
+                    screen_y: sy,
+                    screen_radius_px,
+                });
+                meta.push(gravitation_hud::ProjectedHudLabel {
+                    short_name: entry.short_name.to_owned(),
+                    mass_str,
+                    temp_k,
+                    accent_rgb: entry.accent_rgb,
+                    habitable,
+                    detail_level: gravitation_sim::LabelDetailLevel::Minimal,
+                    screen_x: sx,
+                    screen_y: sy,
+                });
             }
-            projected.sort_by(|a, b| a.0.total_cmp(&b.0));
-            for (_, lbl) in projected.into_iter().take(16) {
+            for item in gravitation_sim::filter_projected_labels(
+                &candidates,
+                self.hud.state.selected_body_id,
+                self.orbit_camera.followed_body_id,
+                16,
+            ) {
+                let mut lbl = meta[item.candidate_index].clone();
+                lbl.detail_level = item.detail_level;
                 self.hud.floating_labels.push(lbl);
             }
         }

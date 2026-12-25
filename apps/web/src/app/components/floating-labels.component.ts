@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { LabelDetailLevel } from '@gravitation/engine';
 import { GravitationStore } from '../state/gravitation.store';
 
 @Component({
@@ -12,17 +13,20 @@ import { GravitationStore } from '../state/gravitation.store';
           @for (lbl of t.projectedLabels; track lbl.id) {
             <div
               class="body-tag mono"
-              [class.habitable]="lbl.habitable"
+              [class.minimal]="lbl.detailLevel === detailMinimal"
+              [class.habitable]="lbl.habitable && lbl.detailLevel !== detailMinimal"
               [style.transform]="'translate3d(' + lbl.xPx + 'px, ' + lbl.yPx + 'px, 0)'"
             >
               <span class="tag-dot" [style.background]="lbl.accentHex"></span>
               <span class="tag-name">{{ lbl.shortName }}</span>
-              <span class="tag-meta">{{ lbl.massLabel }}</span>
-              @if (lbl.tempK > 0) {
-                <span class="tag-meta">{{ lbl.tempK.toLocaleString() }} K</span>
-              }
-              @if (lbl.habitable) {
-                <span class="tag-hab">HZ</span>
+              @if (lbl.detailLevel !== detailMinimal) {
+                <span class="tag-meta">{{ lbl.massLabel }}</span>
+                @if (lbl.tempK > 0) {
+                  <span class="tag-meta">{{ lbl.tempK.toLocaleString() }} K</span>
+                }
+                @if (lbl.habitable) {
+                  <span class="tag-hab">HZ</span>
+                }
               }
             </div>
           }
@@ -60,6 +64,12 @@ import { GravitationStore } from '../state/gravitation.store';
         will-change: transform;
       }
 
+      .body-tag.minimal {
+        padding: 1px 6px;
+        background: rgba(6, 12, 26, 0.56);
+        border-color: rgba(120, 175, 240, 0.22);
+      }
+
       .body-tag.habitable {
         border-color: rgba(77, 255, 158, 0.65);
       }
@@ -92,4 +102,5 @@ import { GravitationStore } from '../state/gravitation.store';
 })
 export class FloatingLabelsComponent {
   protected readonly store = inject(GravitationStore);
+  protected readonly detailMinimal = LabelDetailLevel.Minimal;
 }

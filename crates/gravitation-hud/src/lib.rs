@@ -9,7 +9,7 @@ pub mod theme;
 pub mod thumbnails;
 
 use gravitation_render_wgpu::RenderQualitySettings;
-use gravitation_sim::{ChallengeSnapshot, SimRuntime, SpaceshipTelemetry};
+use gravitation_sim::{ChallengeSnapshot, LabelDetailLevel, SimRuntime, SpaceshipTelemetry};
 
 pub use cockpit::{draw_spaceship_cockpit, TouchThrustInput};
 pub use egui;
@@ -54,6 +54,7 @@ pub struct ProjectedHudLabel {
     pub temp_k: u32,
     pub accent_rgb: [f32; 3],
     pub habitable: bool,
+    pub detail_level: LabelDetailLevel,
     pub screen_x: f32,
     pub screen_y: f32,
 }
@@ -193,7 +194,9 @@ fn draw_floating_labels(ctx: &egui::Context, labels: &[ProjectedHudLabel]) {
             (lbl.accent_rgb[1].clamp(0.0, 1.0) * 255.0) as u8,
             (lbl.accent_rgb[2].clamp(0.0, 1.0) * 255.0) as u8,
         );
-        let text = if lbl.habitable {
+        let text = if lbl.detail_level == LabelDetailLevel::Minimal {
+            lbl.short_name.clone()
+        } else if lbl.habitable {
             format!("{}  {}  {}K  HZ", lbl.short_name, lbl.mass_str, lbl.temp_k)
         } else if lbl.temp_k > 0 {
             format!("{}  {}  {}K", lbl.short_name, lbl.mass_str, lbl.temp_k)
@@ -210,7 +213,8 @@ fn draw_floating_labels(ctx: &egui::Context, labels: &[ProjectedHudLabel]) {
             egui::pos2(pos.x - 10.0, pos.y - 2.0),
             egui::vec2(galley.size().x + 22.0, galley.size().y + 4.0),
         );
-        let stroke_col = if lbl.habitable {
+        let is_detailed_hab = lbl.habitable && lbl.detail_level == LabelDetailLevel::Detailed;
+        let stroke_col = if is_detailed_hab {
             egui::Color32::from_rgba_unmultiplied(77, 255, 158, 185)
         } else {
             egui::Color32::from_rgba_unmultiplied(120, 175, 240, 80)
