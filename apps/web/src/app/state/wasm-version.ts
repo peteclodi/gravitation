@@ -1,1 +1,1 @@
-export const WASM_BUILD_HASH = 'b481cec4788e';
+export const WASM_BUILD_HASH = '9ceffc258d55';

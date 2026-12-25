@@ -3,6 +3,8 @@ node_modules/
 
 # Build outputs
 dist/
+!vendor/bug-smasher/packages/*/dist/
+!vendor/bug-smasher/packages/*/dist/**
 out/
 target/
 crates/gravitation-wasm/pkg/

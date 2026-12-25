@@ -1121,14 +1121,14 @@ mod tests {
         let manifest = sample_manifest("2.0.20", "ccccccc3333333", Some("100"));
 
         let msi_kind = detect_windows_install_kind(Path::new(
-            r"C:\Users\pete\AppData\Local\Programs\Gravitation\gravitation.exe",
+            r"C:\Users\user\AppData\Local\Programs\Gravitation\gravitation.exe",
         ));
         assert_eq!(msi_kind, WindowsInstallKind::PerUserMsi);
         let msi_update = select_update_artifact(&manifest, msi_kind).expect("msi update");
         assert_eq!(msi_update.artifact_id, "windows-msi");
 
         let portable_kind =
-            detect_windows_install_kind(Path::new(r"C:\Users\pete\Downloads\gravitation.exe"));
+            detect_windows_install_kind(Path::new(r"C:\Users\user\Downloads\gravitation.exe"));
         assert_eq!(portable_kind, WindowsInstallKind::PortableExe);
         let exe_update = select_update_artifact(&manifest, portable_kind).expect("exe update");
         assert_eq!(exe_update.artifact_id, "windows-exe");

@@ -22,7 +22,7 @@ gravitation-sim = { path = "../../crates/gravitation-sim" }
 gravitation-render-wgpu = { path = "../../crates/gravitation-render-wgpu" }
 gravitation-hud = { path = "../../crates/gravitation-hud" }
 gravitation-audio = { path = "../../crates/gravitation-audio" }
-bug-smasher-rust = { path = "../../../bug-smasher/crates/bug-smasher-rust", features = ["wgpu-capture", "egui-widget"] }
+bug-smasher-rust = { path = "../../vendor/bug-smasher/crates/bug-smasher-rust", features = ["wgpu-capture", "egui-widget"] }
 wgpu = "30"
 glam = "0.34"
 pollster = "0.4"

@@ -50,6 +50,7 @@ export default tseslint.config(
       '**/dist/**',
       '**/pkg/**',
       '**/target/**',
+      'vendor/**',
       '**/.angular/**',
       'apps/android-native/android/**',
       'apps/desktop-native/**',

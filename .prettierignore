@@ -7,3 +7,4 @@ apps/web/.angular/
 apps/desktop/src-tauri/target/
 apps/mobile/android/
 package-lock.json
+vendor/

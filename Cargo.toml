@@ -1,5 +1,9 @@
 [workspace]
 members = ["crates/gravitation-core", "crates/gravitation-sim", "crates/gravitation-render-wgpu", "crates/gravitation-audio", "crates/gravitation-hud", "crates/gravitation-wasm", "apps/desktop-native", "apps/android-native"]
+exclude = [
+  "vendor/bug-smasher/crates/bug-smasher-wasm",
+  "vendor/bug-smasher/crates/bug-smasher-rust",
+]
 resolver = "2"
 
 [workspace.package]
