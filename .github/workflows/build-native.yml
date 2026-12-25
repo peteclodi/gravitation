@@ -45,6 +45,13 @@ jobs:
       - name: Test (Rust release + Vitest)
         run: make test
 
+      - name: Generate Bug Smasher runtime config (when configured)
+        env:
+          BUG_SMASHER_ENDPOINT: ${{ secrets.BUG_SMASHER_ENDPOINT }}
+          BUG_SMASHER_INGEST_KEY: ${{ secrets.BUG_SMASHER_INGEST_KEY }}
+          BUG_SMASHER_APP_VERSION: "2.0.${{ github.run_number }}"
+        run: npm run config:bug-smasher
+
       - name: Build Angular 22 PWA
         run: npm run build:web
 
