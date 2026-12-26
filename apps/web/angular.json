@@ -56,6 +56,16 @@
         "serve": {
           "builder": "@angular/build:dev-server",
           "options": {
+            "host": "127.0.0.1",
+            "port": 4304,
+            "ssl": true,
+            "sslCert": "../../.certs/localhost.pem",
+            "sslKey": "../../.certs/localhost-key.pem",
+            "headers": {
+              "Cross-Origin-Opener-Policy": "same-origin",
+              "Cross-Origin-Embedder-Policy": "require-corp"
+            },
+            "proxyConfig": "proxy.conf.cjs",
             "prebundle": {
               "exclude": ["@bug-smasher/web-sdk", "@bug-smasher/shared"]
             }

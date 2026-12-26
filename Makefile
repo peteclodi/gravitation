@@ -4,7 +4,7 @@ SHELL := /bin/bash
 export PATH := $(HOME)/.cargo/bin:$(PATH)
 .DEFAULT_GOAL := help
 
-.PHONY: help list-targets completion \
+.PHONY: help list-targets completion check-ports install-hooks setup-ssl \
 	install \
 	dev-web run-desktop \
 	config-bug-smasher sync-bug-smasher wasm-build build-web build-desktop build-android-so \
@@ -53,6 +53,15 @@ completion: ## Output bash target completion script (eval "$(make -s completion)
 
 install: ## Install npm dependencies
 	npm ci
+
+setup-ssl: ## Generate local HTTPS certificates via mkcert into .certs/
+	./scripts/setup-ssl.sh
+
+install-hooks: ## Configure native Git hooks (.githooks/pre-commit)
+	git config core.hooksPath .githooks && chmod +x .githooks/pre-commit
+
+check-ports: ## Verify ports.json has no collisions or range violations
+	node scripts/verify-ports.mjs
 
 ##@ Development
 
