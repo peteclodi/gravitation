@@ -774,21 +774,10 @@ export class GravitationEngine {
     if (followedId === null) {
       return;
     }
-    this.sim.syncRenderBuffers({ x: 0, y: 0, z: 0 });
-    const ids = this.sim.getBodyIdsView();
-    const buf = this.sim.getBodyBufferView();
-    for (let i = 0; i < ids.length; i += 1) {
-      if (ids[i] === followedId) {
-        const base = i * BODY_BUFFER_STRIDE;
-        this.camera.setState({
-          focusOriginAu: {
-            x: buf[base] ?? 0,
-            y: buf[base + 1] ?? 0,
-            z: buf[base + 2] ?? 0,
-          },
-        });
-        return;
-      }
+    const pos = this.sim.getBodyPosition(followedId);
+    if (pos !== null) {
+      this.camera.setState({ focusOriginAu: pos });
+      return;
     }
     this.camera.followBody(null);
   }
@@ -893,7 +882,8 @@ export class GravitationEngine {
     let renderOriginAu: Vec3Data;
     let spaceshipCamera: { readonly yawRad: number; readonly pitchRad: number } | null = null;
     if (this.flightMode === FlightMode.Spaceship) {
-      this.sim.syncRenderBuffers({ x: 0, y: 0, z: 0 });
+      const shipPos = this.spaceship.getPosition();
+      this.sim.syncRenderBuffers(shipPos);
       const worldBodies = this.sim.getBodyBufferView();
       const worldIds = this.sim.getBodyIdsView();
       const bCount = Math.floor(worldBodies.length / BODY_BUFFER_STRIDE);
@@ -917,9 +907,9 @@ export class GravitationEngine {
           accentHex: entry.accentHex,
           massSolar: worldBodies[base + 7] ?? 0,
           position: {
-            x: worldBodies[base] ?? 0,
-            y: worldBodies[base + 1] ?? 0,
-            z: worldBodies[base + 2] ?? 0,
+            x: shipPos.x + (worldBodies[base] ?? 0),
+            y: shipPos.y + (worldBodies[base + 1] ?? 0),
+            z: shipPos.z + (worldBodies[base + 2] ?? 0),
           },
           safeRadiusAu,
         });
@@ -1310,22 +1300,21 @@ export class GravitationEngine {
    */
   public focusAndZoomToBody(id: number, targetDistanceKm = 1_000_000): void {
     this.selectedBodyId = id;
-    this.sim.syncRenderBuffers({ x: 0, y: 0, z: 0 });
+    const targetPos = this.sim.getBodyPosition(id);
+    if (targetPos === null) {
+      return;
+    }
+    this.sim.syncRenderBuffers(targetPos);
     const ids = this.sim.getBodyIdsView();
     const buf = this.sim.getBodyBufferView();
-    let targetPos: Vec3Data | null = null;
     let physRadiusAu = 0;
 
     for (let i = 0; i < ids.length; i += 1) {
       if (ids[i] === id) {
         const base = i * BODY_BUFFER_STRIDE;
-        targetPos = { x: buf[base] ?? 0, y: buf[base + 1] ?? 0, z: buf[base + 2] ?? 0 };
         physRadiusAu = buf[base + 3] ?? 0;
         break;
       }
-    }
-    if (targetPos === null) {
-      return;
     }
 
     const targetDistAu = Math.max(
@@ -1445,48 +1434,39 @@ export class GravitationEngine {
    * (barycenter) of all bodies currently in the simulation.
    */
   public recenterOnCenterOfMass(): void {
-    this.sim.syncRenderBuffers({ x: 0, y: 0, z: 0 });
-    const buf = this.sim.getBodyBufferView();
-    const count = Math.floor(buf.length / BODY_BUFFER_STRIDE);
-
-    let totalMass = 0;
-    let wx = 0;
-    let wy = 0;
-    let wz = 0;
-    let cx = 0;
-    let cy = 0;
-    let cz = 0;
-
-    for (let i = 0; i < count; i += 1) {
-      const base = i * BODY_BUFFER_STRIDE;
-      const x = buf[base] ?? 0;
-      const y = buf[base + 1] ?? 0;
-      const z = buf[base + 2] ?? 0;
-      const mass = buf[base + 7] ?? 0;
-      cx += x;
-      cy += y;
-      cz += z;
-      if (mass > 0) {
-        totalMass += mass;
-        wx += x * mass;
-        wy += y * mass;
-        wz += z * mass;
+    const diag = this.sim.getDiagnostics();
+    let centerOfMass: Vec3Data;
+    if (diag.totalMass > 0) {
+      centerOfMass = { ...diag.barycenter };
+      this.sim.syncRenderBuffers(centerOfMass);
+    } else {
+      this.sim.syncRenderBuffers({ x: 0, y: 0, z: 0 });
+      const rawBuf = this.sim.getBodyBufferView();
+      const rawCount = Math.floor(rawBuf.length / BODY_BUFFER_STRIDE);
+      let cx = 0;
+      let cy = 0;
+      let cz = 0;
+      for (let i = 0; i < rawCount; i += 1) {
+        const base = i * BODY_BUFFER_STRIDE;
+        cx += rawBuf[base] ?? 0;
+        cy += rawBuf[base + 1] ?? 0;
+        cz += rawBuf[base + 2] ?? 0;
       }
+      centerOfMass =
+        rawCount === 0
+          ? { x: 0, y: 0, z: 0 }
+          : { x: cx / rawCount, y: cy / rawCount, z: cz / rawCount };
+      this.sim.syncRenderBuffers(centerOfMass);
     }
 
-    const centerOfMass: Vec3Data =
-      count === 0
-        ? { x: 0, y: 0, z: 0 }
-        : totalMass > 0
-          ? { x: wx / totalMass, y: wy / totalMass, z: wz / totalMass }
-          : { x: cx / count, y: cy / count, z: cz / count };
-
+    const buf = this.sim.getBodyBufferView();
+    const count = Math.floor(buf.length / BODY_BUFFER_STRIDE);
     let minSafeDist = 0;
     for (let i = 0; i < count; i += 1) {
       const base = i * BODY_BUFFER_STRIDE;
-      const dx = (buf[base] ?? 0) - centerOfMass.x;
-      const dy = (buf[base + 1] ?? 0) - centerOfMass.y;
-      const dz = (buf[base + 2] ?? 0) - centerOfMass.z;
+      const dx = buf[base] ?? 0;
+      const dy = buf[base + 1] ?? 0;
+      const dz = buf[base + 2] ?? 0;
       const radius = buf[base + 3] ?? 0;
       if (Math.hypot(dx, dy, dz) < radius * 3.0) {
         minSafeDist = Math.max(minSafeDist, radius * 4.0);

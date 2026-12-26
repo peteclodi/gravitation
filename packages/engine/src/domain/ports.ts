@@ -42,6 +42,7 @@ export interface SimulationPort {
   timeDays(): number;
 
   syncRenderBuffers(origin: Vec3Data): void;
+  getBodyPosition(id: number): Vec3Data | null;
   getBodyBufferView(): Float32Array;
   getBodyIdsView(): Uint32Array;
   getParticleBufferView(): Float32Array;

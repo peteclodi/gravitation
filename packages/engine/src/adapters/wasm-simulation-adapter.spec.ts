@@ -120,4 +120,34 @@ describe('WasmSimulationAdapter (real compiled Rust WASM binary)', () => {
       adapter.dispose();
     }
   });
+
+  it('getBodyPosition returns exact f64 floating origin with zero f32 shake on Uranus and Neptune', () => {
+    const bytes = readFileSync(WASM_PATH);
+    const adapter = WasmSimulationAdapter.createFromBytes(bytes, ScenarioKind.OurSolarSystem);
+
+    try {
+      expect(adapter.getBodyPosition(999_999)).toBeNull();
+
+      for (let frame = 0; frame < 10; frame += 1) {
+        adapter.step(0.5);
+        for (const targetId of [9, 10]) {
+          const origin = adapter.getBodyPosition(targetId);
+          expect(origin).not.toBeNull();
+          if (origin === null) {
+            throw new Error(`Expected exact f64 position for body ${targetId}`);
+          }
+          adapter.syncRenderBuffers(origin);
+          const ids = adapter.getBodyIdsView();
+          const buf = adapter.getBodyBufferView();
+          const idx = ids.indexOf(targetId);
+          expect(idx).toBeGreaterThanOrEqual(0);
+          const base = idx * BODY_BUFFER_STRIDE;
+          const distFromOrigin = Math.hypot(buf[base] ?? 1, buf[base + 1] ?? 1, buf[base + 2] ?? 1);
+          expect(distFromOrigin).toBe(0);
+        }
+      }
+    } finally {
+      adapter.dispose();
+    }
+  });
 });
