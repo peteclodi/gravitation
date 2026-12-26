@@ -7,11 +7,11 @@ use std::sync::OnceLock;
 
 use crate::body::Body;
 use crate::config::PhysicsConfig;
-use crate::forces::{compute_accelerations, ForceWorkspace};
+use crate::forces::{compute_accelerations, compute_accelerations_with_offsets, ForceWorkspace};
 use crate::vec3::{compensated_add, compensated_add_vec3, Vec3};
 
 const MAX_ITERATIONS: usize = 12;
-const CONVERGENCE_TOL: f64 = 1e-16;
+const CONVERGENCE_TOL: f64 = 1e-15;
 const SAFETY_FACTOR: f64 = 0.25;
 const MAX_STEP_GROWTH: f64 = 4.0;
 const MIN_STEP_SHRINK: f64 = 0.25;
@@ -249,6 +249,7 @@ pub struct Ias15State {
     a0: Vec<Vec3>,
     dtau0: Vec<f64>,
     x_sub: Vec<Vec3>,
+    dx_sub: Vec<Vec3>,
     v_sub: Vec<Vec3>,
     a_sub: Vec<Vec3>,
     dtau_sub: Vec<f64>,
@@ -283,6 +284,7 @@ impl Ias15State {
             a0: Vec::new(),
             dtau0: Vec::new(),
             x_sub: Vec::new(),
+            dx_sub: Vec::new(),
             v_sub: Vec::new(),
             a_sub: Vec::new(),
             dtau_sub: Vec::new(),
@@ -323,6 +325,7 @@ impl Ias15State {
         self.a0.resize(n, Vec3::ZERO);
         self.dtau0.resize(n, 1.0);
         self.x_sub.resize(n, Vec3::ZERO);
+        self.dx_sub.resize(n, Vec3::ZERO);
         self.v_sub.resize(n, Vec3::ZERO);
         self.a_sub.resize(n, Vec3::ZERO);
         self.dtau_sub.resize(n, 1.0);
@@ -534,10 +537,10 @@ impl Ias15State {
             if remaining <= 1e-15 * target_abs.max(1.0) {
                 remaining = 0.0;
             }
-            if !is_final_remainder || remaining != 0.0 || used_abs >= dt_next * 0.5 {
+            if !is_final_remainder || (remaining != 0.0 && used_abs >= dt_try * 0.5) {
                 dt_next = dt_suggested.abs();
                 self.dt_recommended = dt_next;
-            } else {
+            } else if used_abs < dt_next * 0.5 {
                 self.first_step = true;
             }
 
@@ -598,12 +601,14 @@ impl Ias15State {
             self.tau_rates[i][0] = self.dtau0[i];
         }
 
-        for _retry in 0..MAX_STEP_RETRIES {
+        let mut prev_err_ratio = f64::INFINITY;
+        for retry in 0..MAX_STEP_RETRIES {
             self.predict_b_and_g(n, dt, tables);
 
             let dt2 = dt * dt;
             // Fixed-point predictor-corrector iteration across all 7 implicit Gauss-Radau nodes.
-            for _iter in 0..MAX_ITERATIONS {
+            let mut prev_max_delta_b6 = f64::INFINITY;
+            for iter in 0..MAX_ITERATIONS {
                 let mut max_delta_b6 = 0.0_f64;
                 let mut max_acc = 0.0_f64;
 
@@ -633,14 +638,17 @@ impl Ias15State {
                             + (bi[5] * (hp[6] / 7.0))
                             + (bi[6] * (hp[6] * h / 8.0));
 
-                        self.x_sub[i] =
-                            self.x0[i] + self.v0[i] * dt_h + a0i * dt2_h2_half + x_poly * dt2;
+                        let dx = self.v0[i] * dt_h + a0i * dt2_h2_half + x_poly * dt2;
+                        self.dx_sub[i] = dx;
+                        self.x_sub[i] = self.x0[i] + dx;
                         self.v_sub[i] = self.v0[i] + a0i * dt_h + v_poly * dt;
                     }
 
-                    compute_accelerations(
+                    compute_accelerations_with_offsets(
                         &self.masses,
-                        &self.x_sub,
+                        &self.x0,
+                        &self.csx,
+                        &self.dx_sub,
                         &self.v_sub,
                         config,
                         &mut self.workspace,
@@ -681,9 +689,15 @@ impl Ias15State {
                     }
                 }
 
-                if max_acc == 0.0 || max_delta_b6 <= CONVERGENCE_TOL * max_acc {
+                if max_acc == 0.0
+                    || max_delta_b6 <= CONVERGENCE_TOL * max_acc
+                    || (iter >= 2
+                        && max_delta_b6 >= prev_max_delta_b6
+                        && max_delta_b6 <= 1e-12 * max_acc)
+                {
                     break;
                 }
+                prev_max_delta_b6 = max_delta_b6;
             }
 
             // Rein & Spiegel (2015) Eq. 12: normalize max |b6| by global max |a|
@@ -713,9 +727,17 @@ impl Ias15State {
             };
 
             let at_min_step = dt.abs() <= config.min_dt_days * (1.0 + 1e-12);
-            let accept = err_ratio.is_finite() && (err_ratio <= tol / SAFETY_FACTOR || at_min_step);
+            let roundoff_stalled = retry >= 1
+                && err_ratio.is_finite()
+                && err_ratio < 1e-4
+                && err_ratio >= prev_err_ratio * 0.5;
+            let accept = err_ratio.is_finite()
+                && (err_ratio <= tol / SAFETY_FACTOR || at_min_step || roundoff_stalled);
 
             if accept {
+                if roundoff_stalled {
+                    dt_new_abs = dt_new_abs.max(dt.abs());
+                }
                 // Commit position, velocity, and proper time with compensated summation.
                 for (i, body) in bodies.iter_mut().enumerate() {
                     let bi = &self.b[i];
@@ -769,6 +791,7 @@ impl Ias15State {
             }
 
             // Reject step and shrink smoothly.
+            prev_err_ratio = err_ratio;
             let factor = if err_ratio.is_finite() && err_ratio > 0.0 {
                 (0.5 * (tol / err_ratio).powf(1.0 / 7.0)).clamp(MIN_STEP_SHRINK, 0.5)
             } else {

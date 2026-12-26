@@ -19,6 +19,16 @@ export declare enum BugPriority {
     P4 = "p4",
     P5 = "p5"
 }
+export declare enum ReportType {
+    Bug = "bug",
+    Feature = "feature"
+}
+export declare enum ReportSource {
+    Widget = "widget",
+    AdminApp = "admin_app",
+    NativeSdk = "native_sdk",
+    Api = "api"
+}
 export declare enum PriorityShape {
     Octagon = "octagon",
     Triangle = "triangle",
@@ -92,6 +102,10 @@ export declare enum McpScope {
     Triage = "triage",
     Admin = "admin"
 }
+export declare enum McpProjectScopeMode {
+    AllProjects = "all_projects",
+    SelectedProjects = "selected_projects"
+}
 export declare enum CommentAuthorType {
     User = "user",
     Agent = "agent",
@@ -130,6 +144,7 @@ export declare enum UserStatus {
 }
 export declare enum Permission {
     BugsRead = "bugs:read",
+    BugsCreate = "bugs:create",
     BugsTriage = "bugs:triage",
     BugsComment = "bugs:comment",
     ProjectsRead = "projects:read",

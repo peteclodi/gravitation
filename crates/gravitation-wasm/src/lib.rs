@@ -104,7 +104,7 @@ impl WasmSimulation {
     }
 
     pub fn step(&mut self, dt_days: f64) {
-        self.inner.step(dt_days);
+        self.inner.step_bounded(dt_days, 64);
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -10,6 +10,8 @@
   "scripts": {
     "wasm:build": "node -e \"import('node:child_process').then(cp=>cp.execFileSync('wasm-pack',['build','crates/gravitation-wasm','--target','web','--release','--out-dir','pkg'],{stdio:'inherit',env:{...process.env,RUSTFLAGS:'-C target-feature=+simd128'}}))\"",
     "config:bug-smasher": "node scripts/write-bug-smasher-config.mjs",
+    "sync:bug-smasher": "node scripts/sync-bug-smasher.mjs",
+    "sync:bug-smasher:watch": "node scripts/sync-bug-smasher.mjs --watch",
     "build:web": "npm run build --workspace=@gravitation/web",
     "build:desktop": "cargo build -p gravitation-desktop --release",
     "deploy": "npm run config:bug-smasher && npm run wasm:build && npm run build:web && firebase deploy --only hosting:web --project gravitation-8f550 --non-interactive",

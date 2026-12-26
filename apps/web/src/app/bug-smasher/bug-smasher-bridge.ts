@@ -28,6 +28,7 @@ export interface GravitationBugSmasherConfig {
   readonly theme?: WidgetTheme;
   readonly label?: string;
   readonly hotkey?: string;
+  readonly sdkBundleUrl?: string;
 }
 
 declare global {
@@ -94,6 +95,15 @@ export function normalizeBugSmasherConfig(raw: unknown): GravitationBugSmasherCo
     return null;
   }
 
+  const sdkBundleRaw =
+    typeof record['sdkBundleUrl'] === 'string' ? record['sdkBundleUrl'].trim() : '';
+  const sdkBundleUrl =
+    sdkBundleRaw.startsWith('http://') ||
+    sdkBundleRaw.startsWith('https://') ||
+    sdkBundleRaw.startsWith('/')
+      ? sdkBundleRaw
+      : undefined;
+
   return {
     enabled: true,
     endpoint: endpointRaw,
@@ -116,6 +126,7 @@ export function normalizeBugSmasherConfig(raw: unknown): GravitationBugSmasherCo
       typeof record['hotkey'] === 'string' && record['hotkey'].trim().length > 0
         ? record['hotkey'].trim()
         : 'Alt+Shift+B',
+    ...(sdkBundleUrl !== undefined ? { sdkBundleUrl } : {}),
   };
 }
 

@@ -6,11 +6,13 @@ export interface LogCaptureOptions {
     maxEntries?: number;
     captureConsole?: boolean;
     captureGlobalErrors?: boolean;
+    onEntry?: (entry: AppLogEntry) => void;
 }
 export declare class LogCapture {
     private readonly buffer;
     private readonly captureConsole;
     private readonly captureGlobalErrors;
+    private readonly onEntry?;
     private readonly originalConsole;
     private errorListener;
     private rejectionListener;
@@ -18,6 +20,7 @@ export declare class LogCapture {
     constructor(options?: LogCaptureOptions);
     install(): void;
     log(level: LogLevel, source: string, message: string, attributes?: LogAttributes, stack?: string): void;
+    emitToOriginalConsole(level: LogLevel, line: string): void;
     getEntries(): AppLogEntry[];
     clear(): void;
     dispose(): void;

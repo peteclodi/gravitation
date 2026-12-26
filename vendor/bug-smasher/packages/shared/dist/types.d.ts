@@ -1,4 +1,4 @@
-import type { AppCapability, AppParadigm, ArtifactKind, ArtifactMimeType, BugPlatform, BugPriority, BugSeverity, BugStatus, CanvasContextKind, CaptureTargetKind, CommentAuthorType, LogLevel, McpScope, UserRole, UserStatus, WidgetCorner, WidgetTheme } from './enums.js';
+import type { AppCapability, AppParadigm, ArtifactKind, ArtifactMimeType, BugPlatform, BugPriority, BugSeverity, BugStatus, CanvasContextKind, CaptureTargetKind, CommentAuthorType, LogLevel, McpScope, ReportSource, ReportType, UserRole, UserStatus, WidgetCorner, WidgetTheme } from './enums.js';
 export interface BoundingBox {
     x: number;
     y: number;
@@ -130,6 +130,8 @@ export interface ArtifactRef extends ArtifactManifestItem {
 export interface BugReport {
     id: string;
     projectId: string;
+    reportType?: ReportType;
+    reportSource?: ReportSource;
     title: string;
     description: string;
     severity: BugSeverity;
@@ -161,6 +163,7 @@ export interface BugComment {
 export interface McpKeySummary {
     id: string;
     projectId: string;
+    projectIds?: string[] | null;
     name: string;
     keyPrefix: string;
     scopes: McpScope[];
@@ -189,6 +192,8 @@ export interface AuditLogEntry {
 }
 export interface IngestBugRequest {
     projectId?: string;
+    reportType?: ReportType;
+    reportSource?: ReportSource;
     title: string;
     description: string;
     severity?: BugSeverity;
@@ -214,6 +219,17 @@ export interface IngestBugResponse {
     status: BugStatus;
     uploadGrants: ArtifactUploadGrant[];
     createdAt: string;
+    dashboardUrl?: string;
+}
+export interface AdminCreateReportRequest {
+    projectId: string;
+    reportType?: ReportType;
+    title: string;
+    description?: string;
+    priority?: BugPriority;
+    platform?: BugPlatform;
+    tags?: string[];
+    artifacts?: ArtifactManifestItem[];
 }
 export interface FinalizeBugRequest {
     bugId: string;

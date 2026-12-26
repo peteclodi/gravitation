@@ -591,4 +591,70 @@ mod tests {
         rt.sync_render_buffers(Vec3::ZERO);
         assert!(rt.particles_f32().iter().all(|v| v.is_finite()));
     }
+
+    #[test]
+    fn solar_system_400_days_half_day_frames_never_stalls() {
+        let mut rt = SimRuntime::new(ScenarioKind::OurSolarSystem);
+        rt.set_max_particles(0);
+        for step_idx in 0..800 {
+            rt.step_bounded(0.5, 64);
+            assert!(
+                rt.last_substeps() <= 32,
+                "frame {step_idx} at day {:.4} used {} substeps (expected <= 32)",
+                rt.time_days(),
+                rt.last_substeps()
+            );
+        }
+        assert!(
+            (rt.time_days() - 400.0).abs() < 1e-9,
+            "expected time_days == 400.0, got {}",
+            rt.time_days()
+        );
+        rt.sync_render_buffers(Vec3::ZERO);
+        let rel_drift = rt.diagnostics_f64()[14].abs();
+        assert!(
+            rel_drift < 1e-8,
+            "expected relative energy drift < 1e-8 across 400 days, got {rel_drift}"
+        );
+    }
+
+    #[test]
+    fn jupiter_io_at_outer_radii_never_stalls() {
+        use gravitation_core::units::{km_to_au, G};
+        let r_io = km_to_au(421_700.0);
+        for r_jup in [4.1_f64, 5.2_f64, 10.0_f64] {
+            let mut rt = SimRuntime::new(ScenarioKind::BlankCosmos);
+            rt.set_max_particles(0);
+            rt.add_preset_body(BodyKind::Sun, Vec3::ZERO, Vec3::ZERO);
+            let jup_id =
+                rt.add_body_auto_orbit(BodyKind::Jupiter, Vec3::new(r_jup, 0.0, 0.0), false, false);
+            let jup = rt.bodies().iter().find(|b| b.id == jup_id).unwrap().clone();
+            let v_io = (G * jup.mass / r_io).sqrt();
+            rt.add_preset_body(
+                BodyKind::Io,
+                jup.position + Vec3::new(0.0, r_io, 0.0),
+                jup.velocity + Vec3::new(-v_io, 0.0, 0.0),
+            );
+            for step_idx in 0..60 {
+                rt.step_bounded(0.5, 64);
+                assert!(
+                    rt.last_substeps() <= 32,
+                    "r_jup={r_jup} frame {step_idx} at day {:.4} used {} substeps",
+                    rt.time_days(),
+                    rt.last_substeps()
+                );
+            }
+            assert!(
+                (rt.time_days() - 30.0).abs() < 1e-9,
+                "r_jup={r_jup} expected time_days == 30.0, got {}",
+                rt.time_days()
+            );
+            rt.sync_render_buffers(Vec3::ZERO);
+            let rel_drift = rt.diagnostics_f64()[14].abs();
+            assert!(
+                rel_drift < 1e-8,
+                "r_jup={r_jup} expected energy drift < 1e-8, got {rel_drift}"
+            );
+        }
+    }
 }

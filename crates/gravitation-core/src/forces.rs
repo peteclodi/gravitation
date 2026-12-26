@@ -48,6 +48,59 @@ pub fn compute_accelerations(
     acc_out: &mut [Vec3],
     dtau_dt_out: &mut [f64],
 ) {
+    compute_accelerations_impl(
+        masses,
+        positions,
+        None,
+        velocities,
+        config,
+        workspace,
+        acc_out,
+        dtau_dt_out,
+    );
+}
+
+/// Evaluate gravitational accelerations using compensated base positions plus
+/// small offsets (`base + comp + delta`) so pairwise separations `x_i - x_j`
+/// avoid catastrophic cancellation for tightly bound satellites at large
+/// heliocentric radii (e.g., Io orbiting Jupiter beyond `4 AU`).
+#[allow(clippy::too_many_arguments)]
+pub fn compute_accelerations_with_offsets(
+    masses: &[f64],
+    base_positions: &[Vec3],
+    comp_positions: &[Vec3],
+    delta_positions: &[Vec3],
+    velocities: &[Vec3],
+    config: &PhysicsConfig,
+    workspace: &mut ForceWorkspace,
+    acc_out: &mut [Vec3],
+    dtau_dt_out: &mut [f64],
+) {
+    debug_assert_eq!(comp_positions.len(), masses.len());
+    debug_assert_eq!(delta_positions.len(), masses.len());
+    compute_accelerations_impl(
+        masses,
+        base_positions,
+        Some((comp_positions, delta_positions)),
+        velocities,
+        config,
+        workspace,
+        acc_out,
+        dtau_dt_out,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_accelerations_impl(
+    masses: &[f64],
+    positions: &[Vec3],
+    offsets: Option<(&[Vec3], &[Vec3])>,
+    velocities: &[Vec3],
+    config: &PhysicsConfig,
+    workspace: &mut ForceWorkspace,
+    acc_out: &mut [Vec3],
+    dtau_dt_out: &mut [f64],
+) {
     let n = masses.len();
     debug_assert_eq!(positions.len(), n);
     debug_assert_eq!(velocities.len(), n);
@@ -77,7 +130,11 @@ pub fn compute_accelerations(
                 }
                 continue;
             }
-            let x_ij = pi - positions[j];
+            let x_ij = if let Some((comp, delta)) = offsets {
+                (pi - positions[j]) + ((comp[i] - comp[j]) + (delta[i] - delta[j]))
+            } else {
+                pi - positions[j]
+            };
             let r2 = x_ij.norm_sq();
             if r2 <= 0.0 {
                 if cache_pairs {

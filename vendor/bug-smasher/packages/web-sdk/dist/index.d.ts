@@ -11,9 +11,9 @@ export { WasmCapture, detectWasmSimdSupport, installWasmTelemetry } from './wasm
 export type { WasmBridge, WasmBridgeDiagnostics, WasmStateRecord, WasmStateValue, } from './wasm-capture.js';
 export { ObjectPicker, PickerMode, buildSafeCssSelector, computeUnionBoundingBox, describeDomElement, extractComputedStyles, rectsIntersect, } from './object-picker.js';
 export type { CanvasObjectProvider, DescribeDomOptions, ObjectPickerStartOptions, } from './object-picker.js';
-export { captureScreenshot, createFallbackPngBytes } from './screenshot.js';
+export { captureScreenshot, createFallbackPngBytes, paintDomIntoCanvas } from './screenshot.js';
 export type { ScreenshotCaptureOptions, ScreenshotResult } from './screenshot.js';
-export { BugSmasherClient, SubmissionStage, sha256Hex } from './client.js';
-export type { BugSmasherClientConfig, SubmitBugInput, SubmitBugResult } from './client.js';
-export { BUG_SMASHER_WIDGET_TAG, BugSmasherWidgetElement, WidgetCaptureMode, mountBugSmasherWidget, registerBugSmasherWidgetElement, } from './widget.js';
-export type { BugSmasherWidgetConfig, MountedBugSmasherWidget } from './widget.js';
+export { BugSmasherClient, MAX_ATTACHED_IMAGES, SubmissionStage, resolveSafeDashboardUrl, sha256Hex, validateAttachedImage, } from './client.js';
+export type { AllowedAttachmentMimeType, AttachedImageInput, AttachedImageValidationResult, BugSmasherClientConfig, ResolvedDashboardLinks, SubmitBugInput, SubmitBugResult, } from './client.js';
+export { BUG_SMASHER_WIDGET_TAG, BugSmasherWidgetElement, DEFAULT_TOAST_DURATION_MS, WidgetCaptureMode, getCaptureModeSpecs, mountBugSmasherWidget, registerBugSmasherWidgetElement, } from './widget.js';
+export type { BugSmasherWidgetConfig, CaptureModeSpec, MountedBugSmasherWidget } from './widget.js';

@@ -72,31 +72,11 @@ pub enum UploadBannerState {
     },
 }
 
-/// Toggle flags for primary diagnostic payloads in the modal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct DiagnosticToggles {
-    screenshot: bool,
-    logs: bool,
-    custom_state: bool,
-}
-
-impl Default for DiagnosticToggles {
-    fn default() -> Self {
-        Self {
-            screenshot: true,
-            logs: true,
-            custom_state: true,
-        }
-    }
-}
-
 /// Stateful drop-in `egui` Bug Smasher reporting widget.
 #[derive(Debug)]
 pub struct BugSmasherEguiWidget {
     config: BugSmasherWidgetConfig,
     is_open: bool,
-    include_minidump: bool,
-    toggles: DiagnosticToggles,
     title: String,
     description: String,
     severity: BugSeverity,
@@ -118,8 +98,6 @@ impl BugSmasherEguiWidget {
         Self {
             config,
             is_open: false,
-            include_minidump: true,
-            toggles: DiagnosticToggles::default(),
             title: String::new(),
             description: String::new(),
             severity: BugSeverity::Medium,
@@ -234,15 +212,10 @@ impl BugSmasherEguiWidget {
         draft.capture_target = Some(CaptureTarget::native_window(Some(
             "egui_capture_modal".to_owned(),
         )));
-        draft.screenshot_png = if self.toggles.screenshot {
-            self.screenshot_png.clone()
-        } else {
-            None
-        };
-        draft.include_logs = self.toggles.logs;
-        draft.include_custom_state = self.toggles.custom_state;
-        draft.disk_attachments =
-            DiskAttachmentSelection::from_flags(self.toggles.logs, self.include_minidump);
+        draft.screenshot_png.clone_from(&self.screenshot_png);
+        draft.include_logs = true;
+        draft.include_custom_state = true;
+        draft.disk_attachments = DiskAttachmentSelection::from_flags(true, true);
 
         self.active_upload = Some(client.submit_async(draft));
         self.banner = UploadBannerState::Uploading;
@@ -337,88 +310,100 @@ impl BugSmasherEguiWidget {
         let is_uploading = self.active_upload.is_some();
         let is_touch = self.config.touch_friendly || profile.touch_friendly;
 
+        let avail = ctx.content_rect();
+        let max_w = (avail.width() - 16.0).max(240.0);
+        let max_h = (avail.height() - 24.0).max(220.0);
+        let default_w = (if is_touch { 440.0_f32 } else { 400.0_f32 }).min(max_w);
+
         egui::Window::new("Report a Bug")
             .id(Id::unique("bug_smasher_capture_modal"))
             .collapsible(false)
             .resizable(true)
-            .default_width(if is_touch { 440.0 } else { 400.0 })
+            .default_width(default_w)
+            .max_width(max_w)
+            .max_height(max_h)
             .open(&mut open)
             .show(ctx, |ui| {
-                Frame::new()
-                    .fill(Color32::from_rgb(28, 36, 48))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(64, 92, 118)))
-                    .inner_margin(6.0)
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(&profile.summary)
-                                .small()
-                                .strong()
-                                .color(Color32::from_rgb(175, 224, 218)),
+                        Frame::new()
+                            .fill(Color32::from_rgb(28, 36, 48))
+                            .stroke(Stroke::new(1.0, Color32::from_rgb(64, 92, 118)))
+                            .inner_margin(6.0)
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(&profile.summary)
+                                        .small()
+                                        .strong()
+                                        .color(Color32::from_rgb(175, 224, 218)),
+                                );
+                            });
+                        ui.add_space(6.0);
+
+                        self.render_priority_selector(ui, is_uploading);
+                        ui.add_space(8.0);
+
+                        ui.label(RichText::new("Title").strong());
+                        ui.add_enabled(
+                            !is_uploading,
+                            egui::TextEdit::singleline(&mut self.title)
+                                .hint_text("Short summary of the issue")
+                                .desired_width(f32::INFINITY),
                         );
+                        ui.add_space(6.0);
+
+                        ui.label(RichText::new("Description").strong());
+                        ui.add_enabled(
+                            !is_uploading,
+                            egui::TextEdit::multiline(&mut self.description)
+                                .hint_text("Steps to reproduce, expected vs. actual behavior")
+                                .desired_rows(4)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.add_space(8.0);
+
+                        self.render_auto_capture_summary(ui, client, profile, is_uploading, action);
+                        ui.add_space(8.0);
+
+                        render_banner(ui, &self.banner);
+                        ui.add_space(8.0);
+
+                        ui.horizontal_wrapped(|ui| {
+                            let can_submit = !is_uploading && !self.title.trim().is_empty();
+                            let submit_btn = egui::Button::new(
+                                RichText::new(if is_uploading {
+                                    "Uploading..."
+                                } else {
+                                    "Submit Bug Report"
+                                })
+                                .strong(),
+                            )
+                            .min_size(if is_touch {
+                                Vec2::new(150.0, 44.0)
+                            } else {
+                                Vec2::new(130.0, 28.0)
+                            });
+
+                            if ui.add_enabled(can_submit, submit_btn).clicked() {
+                                *action = self.trigger_submit(client);
+                            }
+
+                            let close_btn = egui::Button::new("Close").min_size(if is_touch {
+                                Vec2::new(72.0, 44.0)
+                            } else {
+                                Vec2::new(56.0, 28.0)
+                            });
+                            if ui.add(close_btn).clicked() {
+                                self.is_open = false;
+                            }
+
+                            if self.config.enable_hotkey && profile.platform != BugPlatform::Android
+                            {
+                                ui.label(RichText::new("F9 to toggle").small().weak());
+                            }
+                        });
                     });
-                ui.add_space(6.0);
-
-                ui.label(RichText::new("Title").strong());
-                ui.add_enabled(
-                    !is_uploading,
-                    egui::TextEdit::singleline(&mut self.title)
-                        .hint_text("Short summary of the issue")
-                        .desired_width(f32::INFINITY),
-                );
-                ui.add_space(6.0);
-
-                ui.label(RichText::new("Description").strong());
-                ui.add_enabled(
-                    !is_uploading,
-                    egui::TextEdit::multiline(&mut self.description)
-                        .hint_text("Steps to reproduce, expected vs. actual behavior")
-                        .desired_rows(4)
-                        .desired_width(f32::INFINITY),
-                );
-                ui.add_space(6.0);
-
-                self.render_priority_selector(ui, is_uploading);
-                ui.add_space(8.0);
-
-                self.render_diagnostic_toggles(ui, client, profile, is_uploading, action);
-                ui.add_space(8.0);
-
-                render_banner(ui, &self.banner);
-                ui.add_space(8.0);
-
-                ui.horizontal(|ui| {
-                    let can_submit = !is_uploading && !self.title.trim().is_empty();
-                    let submit_btn = egui::Button::new(
-                        RichText::new(if is_uploading {
-                            "Uploading..."
-                        } else {
-                            "Submit Bug Report"
-                        })
-                        .strong(),
-                    )
-                    .min_size(if is_touch {
-                        Vec2::new(150.0, 44.0)
-                    } else {
-                        Vec2::new(130.0, 28.0)
-                    });
-
-                    if ui.add_enabled(can_submit, submit_btn).clicked() {
-                        *action = self.trigger_submit(client);
-                    }
-
-                    let close_btn = egui::Button::new("Close").min_size(if is_touch {
-                        Vec2::new(72.0, 44.0)
-                    } else {
-                        Vec2::new(56.0, 28.0)
-                    });
-                    if ui.add(close_btn).clicked() {
-                        self.is_open = false;
-                    }
-
-                    if self.config.enable_hotkey && profile.platform != BugPlatform::Android {
-                        ui.label(RichText::new("F9 to toggle").small().weak());
-                    }
-                });
             });
 
         self.is_open = open;
@@ -433,9 +418,10 @@ impl BugSmasherEguiWidget {
                 self.priority.code(),
                 self.priority.label()
             );
+            let combo_width = ui.available_width().clamp(160.0, 280.0);
             ComboBox::from_id_salt("bug_smasher_priority_combo")
                 .selected_text(selected_label)
-                .width(240.0)
+                .width(combo_width)
                 .show_ui(ui, |ui| {
                     for variant in BugPriority::ALL {
                         let text = format!(
@@ -466,45 +452,43 @@ impl BugSmasherEguiWidget {
         );
     }
 
-    fn render_diagnostic_toggles(
-        &mut self,
+    fn render_auto_capture_summary(
+        &self,
         ui: &mut egui::Ui,
         client: &BugSmasherClient,
         profile: &HostAppProfile,
         is_uploading: bool,
         action: &mut WidgetAction,
     ) {
-        ui.label(RichText::new("Diagnostics").strong());
-        ui.add_enabled_ui(!is_uploading, |ui| {
-            ui.horizontal(|ui| {
-                let screenshot_label = match self.screenshot_png.as_ref() {
-                    Some(bytes) => format!("Screenshot ({})", format_byte_size(bytes.len())),
-                    None => "Screenshot (pending capture)".to_owned(),
-                };
-                ui.checkbox(&mut self.toggles.screenshot, screenshot_label);
-                if ui.small_button("Recapture").clicked() {
-                    *action = WidgetAction::RequestScreenshot;
-                }
-            });
-
-            let log_kind = if profile.has_capability(AppCapability::AndroidLogcat) {
-                "App & Breadcrumb Logs"
-            } else {
-                "Application Logs"
-            };
-            let log_label = format!("{log_kind} ({} entries)", client.log_count());
-            ui.checkbox(&mut self.toggles.logs, log_label);
-
-            let state_label = format!("Custom State ({} keys)", client.custom_state_count());
-            ui.checkbox(&mut self.toggles.custom_state, state_label);
-
-            let dump_count = client.attached_minidump_count();
-            if profile.has_capability(AppCapability::CrashMinidump) || dump_count > 0 {
-                let dump_label = format!("Crash Minidump ({dump_count} attached)");
-                ui.add_enabled(
-                    dump_count > 0,
-                    egui::Checkbox::new(&mut self.include_minidump, dump_label),
-                );
+        let log_kind = if profile.has_capability(AppCapability::AndroidLogcat) {
+            "logcat/breadcrumbs"
+        } else {
+            "logs"
+        };
+        let dump_count = client.attached_minidump_count();
+        let screenshot_note = match self.screenshot_png.as_ref() {
+            Some(bytes) => format!("screenshot ({})", format_byte_size(bytes.len())),
+            None => "screenshot (pending)".to_owned(),
+        };
+        let mut parts = vec![
+            screenshot_note,
+            format!("{} {log_kind}", client.log_count()),
+            format!("{} state keys", client.custom_state_count()),
+        ];
+        if dump_count > 0 {
+            parts.push(format!("{dump_count} minidump(s)"));
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("Auto-captured: {}", parts.join(" · ")))
+                    .small()
+                    .weak(),
+            );
+            if ui
+                .add_enabled(!is_uploading, egui::Button::new("Recapture").small())
+                .clicked()
+            {
+                *action = WidgetAction::RequestScreenshot;
             }
         });
     }
@@ -512,10 +496,10 @@ impl BugSmasherEguiWidget {
 
 fn priority_text_color(priority: BugPriority) -> Color32 {
     match priority {
-        BugPriority::P1 => Color32::from_rgb(255, 160, 160),
-        BugPriority::P2 => Color32::from_rgb(255, 196, 138),
-        BugPriority::P3 => Color32::from_rgb(252, 232, 138),
-        BugPriority::P4 => Color32::from_rgb(165, 206, 255),
+        BugPriority::P1 => Color32::from_rgb(248, 113, 113),
+        BugPriority::P2 => Color32::from_rgb(251, 146, 60),
+        BugPriority::P3 => Color32::from_rgb(250, 204, 21),
+        BugPriority::P4 => Color32::from_rgb(96, 165, 250),
         BugPriority::P5 => Color32::from_rgb(203, 213, 225),
     }
 }
@@ -792,5 +776,32 @@ mod tests {
         assert_eq!(widget.priority(), BugPriority::P1);
         widget.set_severity(BugSeverity::Low);
         assert_eq!(widget.priority(), BugPriority::P4);
+    }
+
+    #[test]
+    fn widget_modal_clamps_cleanly_on_narrow_and_short_viewports() {
+        let client = make_client();
+        let ctx = Context::default();
+        let mut widget = BugSmasherEguiWidget::new(BugSmasherWidgetConfig {
+            touch_friendly: true,
+            ..BugSmasherWidgetConfig::default()
+        });
+        assert_eq!(widget.open(), WidgetAction::RequestScreenshot);
+
+        for rect in [
+            egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(360.0, 640.0)),
+            egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(640.0, 360.0)),
+        ] {
+            let raw_input = egui::RawInput {
+                screen_rect: Some(rect),
+                ..egui::RawInput::default()
+            };
+            let mut out = ctx.run_ui(raw_input, |ui| {
+                let act = widget.show(ui.ctx(), &client);
+                assert_eq!(act, WidgetAction::None);
+            });
+            out.textures_delta.clear();
+            assert!(widget.is_open());
+        }
     }
 }

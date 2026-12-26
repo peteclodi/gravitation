@@ -1,5 +1,9 @@
 import { inject, Injectable } from '@angular/core';
-import { mountBugSmasherWidget, type MountedBugSmasherWidget } from '@bug-smasher/web-sdk';
+import {
+  mountBugSmasherWidget,
+  type BugSmasherWidgetConfig,
+  type MountedBugSmasherWidget,
+} from '@bug-smasher/web-sdk';
 import { GravitationStore } from '../state/gravitation.store';
 import {
   createCelestialObjectProvider,
@@ -17,22 +21,54 @@ export {
   type GravitationBugSmasherConfig,
 } from './bug-smasher-bridge';
 
+type MountWidgetFn = (config: BugSmasherWidgetConfig) => MountedBugSmasherWidget;
+
+interface DynamicSdkModule {
+  readonly mountBugSmasherWidget?: unknown;
+}
+
+function appendCacheBust(url: string): string {
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}t=${Date.now()}`;
+}
+
+export async function loadWidgetMountFn(sdkBundleUrl?: string): Promise<MountWidgetFn> {
+  if (sdkBundleUrl === undefined || sdkBundleUrl.length === 0) {
+    return mountBugSmasherWidget;
+  }
+  try {
+    const bustUrl = appendCacheBust(sdkBundleUrl);
+    const mod = (await import(/* @vite-ignore */ bustUrl)) as DynamicSdkModule;
+    if (typeof mod.mountBugSmasherWidget === 'function') {
+      return mod.mountBugSmasherWidget as MountWidgetFn;
+    }
+  } catch {
+    // Fall back silently to vendored widget bundle when offline or unreachable.
+  }
+  return mountBugSmasherWidget;
+}
+
 @Injectable({ providedIn: 'root' })
 export class GravitationBugSmasherService {
   private readonly store = inject(GravitationStore);
   private mountedWidget: MountedBugSmasherWidget | null = null;
   private unregisterProvider: (() => void) | null = null;
   private unregisterWasmBridge: (() => void) | null = null;
+  private lastOverrideConfig: Partial<GravitationBugSmasherConfig> | null | undefined = undefined;
   private disposed = false;
 
   public isActive(): boolean {
     return this.mountedWidget !== null;
   }
 
+  public async reloadWidget(): Promise<boolean> {
+    return this.initialize(this.lastOverrideConfig);
+  }
+
   public async initialize(
     overrideConfig?: Partial<GravitationBugSmasherConfig> | null,
   ): Promise<boolean> {
-    this.disposed = false;
+    this.lastOverrideConfig = overrideConfig;
     this.dispose();
     this.disposed = false;
 
@@ -45,7 +81,12 @@ export class GravitationBugSmasherService {
       return false;
     }
 
-    const mounted = mountBugSmasherWidget({
+    const mountFn = await loadWidgetMountFn(config.sdkBundleUrl);
+    if (this.disposed) {
+      return false;
+    }
+
+    const mounted = mountFn({
       endpoint: config.endpoint,
       ingestKey: config.ingestKey,
       appVersion: config.appVersion,

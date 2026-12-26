@@ -12,7 +12,7 @@ export const appConfig: ApplicationConfig = {
     provideRouter(APP_ROUTES),
     provideServiceWorker('ngsw-worker.js', {
       enabled: !isDevMode() && !isNativeShell,
-      registrationStrategy: 'registerWhenStable:30000',
+      registrationStrategy: 'registerImmediately',
     }),
   ],
 };

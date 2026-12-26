@@ -55,6 +55,11 @@
         },
         "serve": {
           "builder": "@angular/build:dev-server",
+          "options": {
+            "prebundle": {
+              "exclude": ["@bug-smasher/web-sdk", "@bug-smasher/shared"]
+            }
+          },
           "configurations": {
             "production": {
               "buildTarget": "gravitation:build:production"

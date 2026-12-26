@@ -17,4 +17,5 @@ export interface ScreenshotResult {
     usedFallback: boolean;
 }
 export declare function createFallbackPngBytes(): Uint8Array;
+export declare function paintDomIntoCanvas(ctx: CanvasRenderingContext2D, doc: Document, viewportWidth: number, viewportHeight: number, offsetX?: number, offsetY?: number): number;
 export declare function captureScreenshot(options?: ScreenshotCaptureOptions): Promise<ScreenshotResult>;

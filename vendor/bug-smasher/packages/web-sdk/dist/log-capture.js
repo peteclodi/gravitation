@@ -70,6 +70,7 @@ export class LogCapture {
     buffer;
     captureConsole;
     captureGlobalErrors;
+    onEntry;
     originalConsole = new Map();
     errorListener = null;
     rejectionListener = null;
@@ -78,6 +79,7 @@ export class LogCapture {
         this.buffer = new RingBuffer(options.maxEntries ?? DEFAULT_MAX_LOG_ENTRIES);
         this.captureConsole = options.captureConsole ?? true;
         this.captureGlobalErrors = options.captureGlobalErrors ?? true;
+        this.onEntry = options.onEntry;
     }
     install() {
         if (this.installed) {
@@ -152,6 +154,37 @@ export class LogCapture {
             entry.attributes = sanitizeAttributes(attributes);
         }
         this.buffer.push(entry);
+        if (this.onEntry) {
+            try {
+                this.onEntry(entry);
+            }
+            catch {
+                // Never allow listener errors to disrupt application logging
+            }
+        }
+    }
+    emitToOriginalConsole(level, line) {
+        if (typeof console === 'undefined') {
+            return;
+        }
+        const method = level === LogLevel.Error || level === LogLevel.Fatal
+            ? 'error'
+            : level === LogLevel.Warn
+                ? 'warn'
+                : level === LogLevel.Debug
+                    ? 'debug'
+                    : level === LogLevel.Trace
+                        ? 'trace'
+                        : 'info';
+        const original = this.originalConsole.get(method);
+        if (typeof original === 'function') {
+            original.call(console, line);
+            return;
+        }
+        const fallback = console[method];
+        if (typeof fallback === 'function') {
+            fallback.call(console, line);
+        }
     }
     getEntries() {
         return this.buffer.toArray();

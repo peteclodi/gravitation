@@ -81,6 +81,19 @@ if (!endpoint.startsWith('http://') && !endpoint.startsWith('https://')) {
   process.exit(1);
 }
 
+const sdkBundleUrl = readEnv('BUG_SMASHER_SDK_URL');
+if (
+  sdkBundleUrl &&
+  !sdkBundleUrl.startsWith('http://') &&
+  !sdkBundleUrl.startsWith('https://') &&
+  !sdkBundleUrl.startsWith('/')
+) {
+  console.error(
+    `Invalid BUG_SMASHER_SDK_URL (must start with http://, https://, or /): ${sdkBundleUrl}`,
+  );
+  process.exit(1);
+}
+
 const config = {
   enabled: true,
   endpoint: endpoint.replace(/\/+$/, ''),
@@ -91,6 +104,7 @@ const config = {
   theme: readEnv('BUG_SMASHER_THEME') ?? 'dark',
   hotkey: readEnv('BUG_SMASHER_HOTKEY') ?? 'Alt+Shift+B',
   label: readEnv('BUG_SMASHER_LABEL') ?? 'Report Bug',
+  ...(sdkBundleUrl ? { sdkBundleUrl } : {}),
 };
 
 fs.mkdirSync(path.dirname(CONFIG_OUTPUT_PATH), { recursive: true });

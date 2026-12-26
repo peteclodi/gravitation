@@ -22,6 +22,18 @@ export var BugPriority;
     BugPriority["P4"] = "p4";
     BugPriority["P5"] = "p5";
 })(BugPriority || (BugPriority = {}));
+export var ReportType;
+(function (ReportType) {
+    ReportType["Bug"] = "bug";
+    ReportType["Feature"] = "feature";
+})(ReportType || (ReportType = {}));
+export var ReportSource;
+(function (ReportSource) {
+    ReportSource["Widget"] = "widget";
+    ReportSource["AdminApp"] = "admin_app";
+    ReportSource["NativeSdk"] = "native_sdk";
+    ReportSource["Api"] = "api";
+})(ReportSource || (ReportSource = {}));
 export var PriorityShape;
 (function (PriorityShape) {
     PriorityShape["Octagon"] = "octagon";
@@ -104,6 +116,11 @@ export var McpScope;
     McpScope["Triage"] = "triage";
     McpScope["Admin"] = "admin";
 })(McpScope || (McpScope = {}));
+export var McpProjectScopeMode;
+(function (McpProjectScopeMode) {
+    McpProjectScopeMode["AllProjects"] = "all_projects";
+    McpProjectScopeMode["SelectedProjects"] = "selected_projects";
+})(McpProjectScopeMode || (McpProjectScopeMode = {}));
 export var CommentAuthorType;
 (function (CommentAuthorType) {
     CommentAuthorType["User"] = "user";
@@ -149,6 +166,7 @@ export var UserStatus;
 export var Permission;
 (function (Permission) {
     Permission["BugsRead"] = "bugs:read";
+    Permission["BugsCreate"] = "bugs:create";
     Permission["BugsTriage"] = "bugs:triage";
     Permission["BugsComment"] = "bugs:comment";
     Permission["ProjectsRead"] = "projects:read";

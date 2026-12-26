@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FlightMode, PlacementMode, ScenarioKind, VisualScaleMode } from '@gravitation/engine';
 import { GravitationStore } from '../state/gravitation.store';
+import { PwaUpdateService } from '../state/pwa-update.service';
 import { SCENARIO_OPTIONS } from '../state/telemetry-format';
 
 @Component({
@@ -126,6 +127,14 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
             (click)="store.toggleAudio()"
           >
             {{ t.audioEnabled ? 'Audio On' : 'Audio Off' }}
+          </button>
+          <button
+            type="button"
+            class="hud-btn"
+            [title]="'Check for web app updates (' + pwaUpdate.statusMessage() + ')'"
+            (click)="pwaUpdate.checkForUpdate()"
+          >
+            Update
           </button>
           <a routerLink="/downloads" class="hud-btn link-btn">Downloads</a>
         </div>
@@ -319,6 +328,19 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
             </div>
           </div>
 
+          <div class="ctrl-group">
+            <span class="ctrl-label">App Update ({{ pwaUpdate.buildHash }})</span>
+            <div class="ctrl-row">
+              <button type="button" class="hud-btn" (click)="pwaUpdate.checkForUpdate()">
+                Check Update
+              </button>
+              <button type="button" class="hud-btn" (click)="pwaUpdate.forceRefresh()">
+                Force Refresh
+              </button>
+            </div>
+            <div class="update-status mono">{{ pwaUpdate.statusMessage() }}</div>
+          </div>
+
           <div class="ctrl-footer mono">{{ store.gpuBadge() }}</div>
         </section>
       }
@@ -464,6 +486,11 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
         text-align: center;
       }
 
+      .update-status {
+        font-size: 10px;
+        color: var(--accent-cyan);
+      }
+
       .sr-only {
         position: absolute;
         width: 1px;
@@ -485,6 +512,7 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
 })
 export class TopBarComponent {
   protected readonly store = inject(GravitationStore);
+  protected readonly pwaUpdate = inject(PwaUpdateService);
   protected readonly scenarios = SCENARIO_OPTIONS;
   protected readonly placementEnum = PlacementMode;
   protected readonly scaleEnum = VisualScaleMode;

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AppCapability, AppParadigm, ArtifactKind, ArtifactMimeType, BugPlatform, BugPriority, BugSeverity, BugStatus, CanvasContextKind, CaptureTargetKind, CommentAuthorType, LogLevel, McpScope, WidgetCorner, WidgetTheme, } from './enums.js';
+import { AppCapability, AppParadigm, ArtifactKind, ArtifactMimeType, BugPlatform, BugPriority, BugSeverity, BugStatus, CanvasContextKind, CaptureTargetKind, CommentAuthorType, LogLevel, McpScope, ReportSource, ReportType, WidgetCorner, WidgetTheme, } from './enums.js';
 // Disable Zod v4 eval-based JIT compilation so strict CSP (`script-src 'self'` without `unsafe-eval`) never fires a SecurityPolicyViolationEvent.
 z.config({ jitless: true });
 export const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
@@ -139,6 +139,8 @@ export const ArtifactRefSchema = ArtifactManifestItemSchema.extend({
 export const BugReportSchema = z.object({
     id: z.string().min(1).max(128),
     projectId: z.string().min(1).max(128),
+    reportType: z.enum(ReportType).optional(),
+    reportSource: z.enum(ReportSource).optional(),
     title: z.string().min(1).max(256),
     description: z.string().max(32768),
     severity: z.enum(BugSeverity),
@@ -170,6 +172,7 @@ export const BugCommentSchema = z.object({
 export const McpKeySummarySchema = z.object({
     id: z.string().min(1).max(128),
     projectId: z.string().min(1).max(128),
+    projectIds: z.array(z.string().min(1).max(128)).min(1).max(100).nullable().optional(),
     name: z.string().min(1).max(128),
     keyPrefix: z.string().min(1).max(32),
     scopes: z.array(z.enum(McpScope)).min(1),
@@ -199,6 +202,8 @@ export const AuditLogEntrySchema = z.object({
 export const IngestBugRequestSchema = z
     .object({
     projectId: z.string().min(1).max(128).optional(),
+    reportType: z.enum(ReportType).optional(),
+    reportSource: z.enum(ReportSource).optional(),
     title: z.string().min(1).max(256),
     description: z.string().max(32768),
     severity: z.enum(BugSeverity).optional(),
@@ -235,6 +240,25 @@ export const IngestBugResponseSchema = z.object({
     status: z.enum(BugStatus),
     uploadGrants: z.array(ArtifactUploadGrantSchema),
     createdAt: z.string().min(1).max(64),
+    dashboardUrl: z.string().url().max(2048).optional(),
+});
+export const AdminCreateReportRequestSchema = z
+    .object({
+    projectId: z.string().min(1).max(128),
+    reportType: z.enum(ReportType).default(ReportType.Bug),
+    title: z.string().trim().min(1).max(256),
+    description: z.string().max(32768).default(''),
+    priority: z.enum(BugPriority).default(BugPriority.P3),
+    platform: z.enum(BugPlatform).optional(),
+    tags: z.array(z.string().min(1).max(64)).max(32).optional(),
+    artifacts: z.array(ArtifactManifestItemSchema).max(20).default([]),
+})
+    .refine((req) => {
+    const totalBytes = req.artifacts.reduce((sum, item) => sum + item.sizeBytes, 0);
+    return totalBytes <= MAX_BUG_TOTAL_BYTES;
+}, {
+    message: `Total artifact size exceeds maximum allowed (${MAX_BUG_TOTAL_BYTES} bytes)`,
+    path: ['artifacts'],
 });
 export const FinalizeBugRequestSchema = z.object({
     bugId: z.string().min(1).max(128),

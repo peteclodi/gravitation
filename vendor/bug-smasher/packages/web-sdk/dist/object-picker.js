@@ -415,13 +415,17 @@ export class ObjectPicker {
             marqueeBox.style.pointerEvents = 'none';
             marqueeBox.style.display = 'none';
             overlayRoot.appendChild(marqueeBox);
+            const isCoarsePointer = typeof window !== 'undefined' &&
+                typeof window.matchMedia === 'function' &&
+                window.matchMedia('(pointer: coarse)').matches;
             const banner = doc.createElement('div');
             banner.setAttribute(IGNORE_ATTR, 'true');
             banner.style.position = 'fixed';
             banner.style.top = 'max(12px, env(safe-area-inset-top, 0px))';
             banner.style.left = '50%';
             banner.style.transform = 'translateX(-50%)';
-            banner.style.maxWidth = 'calc(100vw - 24px)';
+            banner.style.maxWidth =
+                'calc(100dvw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))';
             banner.style.padding = '8px 14px';
             banner.style.borderRadius = '16px';
             banner.style.background = '#0f172a';
@@ -441,9 +445,14 @@ export class ObjectPicker {
                 mode === PickerMode.Marquee
                     ? 'Drag to select region (Esc to cancel)'
                     : mode === PickerMode.Group
-                        ? 'Shift+Click to toggle multiple elements, Click or Enter to finish (Esc to cancel)'
-                        : 'Click an element to capture, or Shift+Click to add multiple (Esc to cancel)';
+                        ? isCoarsePointer
+                            ? 'Tap elements to toggle selection, then Done'
+                            : 'Shift+Click to toggle multiple elements, Click or Enter to finish (Esc to cancel)'
+                        : isCoarsePointer
+                            ? 'Tap an element to capture'
+                            : 'Click an element to capture, or Shift+Click to add multiple (Esc to cancel)';
             banner.appendChild(hintText);
+            const minBtnDim = isCoarsePointer ? '44px' : '36px';
             const doneBtn = doc.createElement('button');
             doneBtn.type = 'button';
             doneBtn.setAttribute(IGNORE_ATTR, 'true');
@@ -451,7 +460,8 @@ export class ObjectPicker {
             doneBtn.style.border = 'none';
             doneBtn.style.borderRadius = '999px';
             doneBtn.style.padding = '6px 12px';
-            doneBtn.style.minHeight = '36px';
+            doneBtn.style.minHeight = minBtnDim;
+            doneBtn.style.minWidth = minBtnDim;
             doneBtn.style.background = '#2563eb';
             doneBtn.style.color = '#ffffff';
             doneBtn.style.cursor = 'pointer';
@@ -465,7 +475,8 @@ export class ObjectPicker {
             cancelBtn.style.border = '1px solid rgba(255, 255, 255, 0.35)';
             cancelBtn.style.borderRadius = '999px';
             cancelBtn.style.padding = '6px 12px';
-            cancelBtn.style.minHeight = '36px';
+            cancelBtn.style.minHeight = minBtnDim;
+            cancelBtn.style.minWidth = minBtnDim;
             cancelBtn.style.background = 'transparent';
             cancelBtn.style.color = '#f8fafc';
             cancelBtn.style.cursor = 'pointer';

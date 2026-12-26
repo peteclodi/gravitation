@@ -204,5 +204,21 @@ describe('Gravitation Bug Smasher integration', () => {
       label: 'Report Bug',
       hotkey: 'Alt+Shift+B',
     });
+
+    const withSdk = await resolveBugSmasherRuntimeConfig(undefined, {
+      endpoint: 'http://127.0.0.1:4310',
+      ingestKey: 'bsk_live_test_key',
+      sdkBundleUrl: 'https://bug-smasher-ce9fb.web.app/sdk/bug-smasher-web-sdk.mjs',
+    });
+    expect(withSdk?.sdkBundleUrl).toBe(
+      'https://bug-smasher-ce9fb.web.app/sdk/bug-smasher-web-sdk.mjs',
+    );
+
+    const badSdk = await resolveBugSmasherRuntimeConfig(undefined, {
+      endpoint: 'http://127.0.0.1:4310',
+      ingestKey: 'bsk_live_test_key',
+      sdkBundleUrl: 'javascript:alert(1)',
+    });
+    expect(badSdk?.sdkBundleUrl).toBeUndefined();
   });
 });

@@ -7,7 +7,7 @@ export PATH := $(HOME)/.cargo/bin:$(PATH)
 .PHONY: help list-targets completion \
 	install \
 	dev-web run-desktop \
-	config-bug-smasher wasm-build build-web build-desktop build-android-so \
+	config-bug-smasher sync-bug-smasher wasm-build build-web build-desktop build-android-so \
 	test \
 	lint typecheck format format-check check \
 	stage-downloads deploy deploy-web deploy-downloads \
@@ -66,6 +66,9 @@ run-desktop: ## Run native desktop app (release)
 
 config-bug-smasher: ## Generate apps/web/public/bug-smasher-config.json from env or .env.local
 	npm run config:bug-smasher
+
+sync-bug-smasher: ## Sync vendored Bug Smasher SDKs from BUG_SMASHER_REPO_DIR
+	npm run sync:bug-smasher
 
 wasm-build: ## Build Rust/WASM engine package
 	RUSTFLAGS="-C target-feature=+simd128" wasm-pack build crates/gravitation-wasm --target web --release --out-dir pkg

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AppCapability, AppParadigm, ArtifactKind, ArtifactMimeType, BugPlatform, BugPriority, BugSeverity, BugStatus, CanvasContextKind, CaptureTargetKind, CommentAuthorType, LogLevel, McpScope, WidgetCorner, WidgetTheme } from './enums.js';
+import { AppCapability, AppParadigm, ArtifactKind, ArtifactMimeType, BugPlatform, BugPriority, BugSeverity, BugStatus, CanvasContextKind, CaptureTargetKind, CommentAuthorType, LogLevel, McpScope, ReportSource, ReportType, WidgetCorner, WidgetTheme } from './enums.js';
 export declare const MAX_ARTIFACT_BYTES: number;
 export declare const MAX_BUG_TOTAL_BYTES: number;
 export declare const ALLOWED_ARTIFACT_MIME_TYPES: readonly ArtifactMimeType[];
@@ -199,6 +199,8 @@ export declare const ArtifactRefSchema: z.ZodObject<{
 export declare const BugReportSchema: z.ZodObject<{
     id: z.ZodString;
     projectId: z.ZodString;
+    reportType: z.ZodOptional<z.ZodEnum<typeof ReportType>>;
+    reportSource: z.ZodOptional<z.ZodEnum<typeof ReportSource>>;
     title: z.ZodString;
     description: z.ZodString;
     severity: z.ZodEnum<typeof BugSeverity>;
@@ -318,6 +320,7 @@ export declare const BugCommentSchema: z.ZodObject<{
 export declare const McpKeySummarySchema: z.ZodObject<{
     id: z.ZodString;
     projectId: z.ZodString;
+    projectIds: z.ZodOptional<z.ZodNullable<z.ZodArray<z.ZodString>>>;
     name: z.ZodString;
     keyPrefix: z.ZodString;
     scopes: z.ZodArray<z.ZodEnum<typeof McpScope>>;
@@ -346,6 +349,8 @@ export declare const AuditLogEntrySchema: z.ZodObject<{
 }, z.core.$strip>;
 export declare const IngestBugRequestSchema: z.ZodObject<{
     projectId: z.ZodOptional<z.ZodString>;
+    reportType: z.ZodOptional<z.ZodEnum<typeof ReportType>>;
+    reportSource: z.ZodOptional<z.ZodEnum<typeof ReportSource>>;
     title: z.ZodString;
     description: z.ZodString;
     severity: z.ZodOptional<z.ZodEnum<typeof BugSeverity>>;
@@ -477,6 +482,24 @@ export declare const IngestBugResponseSchema: z.ZodObject<{
         expiresAt: z.ZodString;
     }, z.core.$strip>>;
     createdAt: z.ZodString;
+    dashboardUrl: z.ZodOptional<z.ZodString>;
+}, z.core.$strip>;
+export declare const AdminCreateReportRequestSchema: z.ZodObject<{
+    projectId: z.ZodString;
+    reportType: z.ZodDefault<z.ZodEnum<typeof ReportType>>;
+    title: z.ZodString;
+    description: z.ZodDefault<z.ZodString>;
+    priority: z.ZodDefault<z.ZodEnum<typeof BugPriority>>;
+    platform: z.ZodOptional<z.ZodEnum<typeof BugPlatform>>;
+    tags: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    artifacts: z.ZodDefault<z.ZodArray<z.ZodObject<{
+        artifactId: z.ZodString;
+        kind: z.ZodEnum<typeof ArtifactKind>;
+        filename: z.ZodString;
+        mimeType: z.ZodEnum<typeof ArtifactMimeType>;
+        sizeBytes: z.ZodNumber;
+        sha256: z.ZodString;
+    }, z.core.$strip>>>;
 }, z.core.$strip>;
 export declare const FinalizeBugRequestSchema: z.ZodObject<{
     bugId: z.ZodString;

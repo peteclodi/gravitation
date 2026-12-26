@@ -290,7 +290,12 @@ impl SimRuntime {
     }
 
     pub fn step(&mut self, dt_days: f64) {
-        let actual_dt = self.sim.step_bounded(dt_days, 256);
+        self.step_bounded(dt_days, 256);
+    }
+
+    /// Bounded simulation step capping adaptive IAS15 substeps per frame.
+    pub fn step_bounded(&mut self, dt_days: f64, max_substeps: usize) {
+        let actual_dt = self.sim.step_bounded(dt_days, max_substeps);
         self.post_step(actual_dt);
     }
 
