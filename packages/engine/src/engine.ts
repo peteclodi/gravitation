@@ -1517,6 +1517,14 @@ export class GravitationEngine {
     this.camera.zoomByFactor(factor);
   }
 
+  public orbitCamera(deltaYawRad: number, deltaPitchRad: number): void {
+    this.camera.orbitBy(deltaYawRad, deltaPitchRad);
+  }
+
+  public panCamera(dxPx: number, dyPx: number): void {
+    this.camera.panByScreenPixels(dxPx, dyPx);
+  }
+
   public setAudioEnabled(enabled: boolean): void {
     this.audio.setEnabled(enabled);
     this.emitTelemetry(true);

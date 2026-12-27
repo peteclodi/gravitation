@@ -236,45 +236,46 @@ public class MainActivity extends NativeActivity {
                 }
 
                 writeStatus("downloading", availableVersion, "", "", 0.0, "");
-                HttpURLConnection conn = (HttpURLConnection) new URL(availableUrl).openConnection();
-                conn.setConnectTimeout(15_000);
-                conn.setReadTimeout(60_000);
-                conn.setInstanceFollowRedirects(true);
-                int code = conn.getResponseCode();
-                if (code < 200 || code >= 300) {
-                    writeStatus("error", availableVersion, "", "", 0.0, "Download HTTP " + code);
-                    return;
-                }
-                MessageDigest digest = MessageDigest.getInstance("SHA-256");
-                long downloaded = 0L;
-                int lastPct = 0;
-                byte[] buf = new byte[64 * 1024];
-                try (InputStream in = conn.getInputStream();
-                     FileOutputStream out = new FileOutputStream(tmpFile)) {
-                    int n;
-                    while ((n = in.read(buf)) != -1) {
-                        downloaded += n;
-                        if (downloaded > MAX_UPDATE_BYTES) {
-                            throw new SecurityException("APK exceeded maximum size limit");
-                        }
-                        digest.update(buf, 0, n);
-                        out.write(buf, 0, n);
-                        double frac = Math.min(1.0, (double) downloaded / Math.max(1L, availableSizeBytes));
-                        int pct = (int) Math.round(frac * 100.0);
-                        if (pct >= lastPct + 3 || pct == 100) {
-                            lastPct = pct;
-                            writeStatus("downloading", availableVersion, "", "", frac, "");
-                        }
+                HttpURLConnection conn = openValidatedDownloadConnection(availableUrl);
+                try {
+                    int code = conn.getResponseCode();
+                    if (code < 200 || code >= 300) {
+                        writeStatus("error", availableVersion, "", "", 0.0, "Download HTTP " + code);
+                        return;
                     }
-                    out.flush();
-                }
+                    MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                    long downloaded = 0L;
+                    int lastPct = 0;
+                    byte[] buf = new byte[64 * 1024];
+                    try (InputStream in = conn.getInputStream();
+                         FileOutputStream out = new FileOutputStream(tmpFile)) {
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            downloaded += n;
+                            if (downloaded > MAX_UPDATE_BYTES) {
+                                throw new SecurityException("APK exceeded maximum size limit");
+                            }
+                            digest.update(buf, 0, n);
+                            out.write(buf, 0, n);
+                            double frac = Math.min(1.0, (double) downloaded / Math.max(1L, availableSizeBytes));
+                            int pct = (int) Math.round(frac * 100.0);
+                            if (pct >= lastPct + 3 || pct == 100) {
+                                lastPct = pct;
+                                writeStatus("downloading", availableVersion, "", "", frac, "");
+                            }
+                        }
+                        out.flush();
+                    }
 
-                String computedSha = bytesToHex(digest.digest());
-                if (!computedSha.equalsIgnoreCase(availableSha256)) {
-                    //noinspection ResultOfMethodCallIgnored
-                    tmpFile.delete();
-                    writeStatus("error", availableVersion, "", "", 0.0, "SHA-256 mismatch — update deleted");
-                    return;
+                    String computedSha = bytesToHex(digest.digest());
+                    if (!computedSha.equalsIgnoreCase(availableSha256)) {
+                        //noinspection ResultOfMethodCallIgnored
+                        tmpFile.delete();
+                        writeStatus("error", availableVersion, "", "", 0.0, "SHA-256 mismatch — update deleted");
+                        return;
+                    }
+                } finally {
+                    conn.disconnect();
                 }
                 if (finalFile.exists()) {
                     //noinspection ResultOfMethodCallIgnored
@@ -365,22 +366,46 @@ public class MainActivity extends NativeActivity {
         }
     }
 
+    private static HttpURLConnection openValidatedDownloadConnection(String initialUrl) throws Exception {
+        URL currentUrl = new URL(initialUrl);
+        UpdateHttpPolicy.validateAllowedHttpsUrl(currentUrl);
+        for (int hop = 0; hop <= UpdateHttpPolicy.MAX_REDIRECT_HOPS; hop++) {
+            HttpURLConnection conn = (HttpURLConnection) currentUrl.openConnection();
+            conn.setConnectTimeout(15_000);
+            conn.setReadTimeout(60_000);
+            conn.setInstanceFollowRedirects(false);
+            int code = conn.getResponseCode();
+            if (!UpdateHttpPolicy.isRedirectStatus(code)) {
+                return conn;
+            }
+            String location = conn.getHeaderField("Location");
+            conn.disconnect();
+            currentUrl = UpdateHttpPolicy.resolveAndValidateRedirect(currentUrl, location, hop);
+        }
+        throw new SecurityException("Too many redirects (max " + UpdateHttpPolicy.MAX_REDIRECT_HOPS + ")");
+    }
+
     private static String httpGetString(String urlString) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlString).openConnection();
         conn.setConnectTimeout(10_000);
         conn.setReadTimeout(20_000);
-        int code = conn.getResponseCode();
-        if (code < 200 || code >= 300) {
-            throw new IllegalStateException("HTTP " + code);
-        }
-        try (InputStream in = conn.getInputStream();
-             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[16 * 1024];
-            int n;
-            while ((n = in.read(buf)) != -1) {
-                out.write(buf, 0, n);
+        conn.setInstanceFollowRedirects(false);
+        try {
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new IllegalStateException("HTTP " + code);
             }
-            return out.toString("UTF-8");
+            long contentLength = conn.getContentLengthLong();
+            if (contentLength > UpdateHttpPolicy.MAX_MANIFEST_BYTES) {
+                throw new SecurityException(
+                    "Manifest content-length exceeded " + UpdateHttpPolicy.MAX_MANIFEST_BYTES + " bytes"
+                );
+            }
+            try (InputStream in = conn.getInputStream()) {
+                return UpdateHttpPolicy.readUtf8WithLimit(in, UpdateHttpPolicy.MAX_MANIFEST_BYTES);
+            }
+        } finally {
+            conn.disconnect();
         }
     }
 

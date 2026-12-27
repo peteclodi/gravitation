@@ -92,7 +92,7 @@ import { GravitationStore } from '../state/gravitation.store';
       }
 
       .jpl-btn {
-        min-height: 22px;
+        min-height: 24px;
         padding: 0 6px;
         font-size: 10px;
         color: var(--accent-cyan);

@@ -202,6 +202,9 @@ interface RadarBlip {
                   (pointerup)="store.setSpaceshipThrust(0, 0, 0)"
                   (pointerleave)="store.setSpaceshipThrust(0, 0, 0)"
                   (pointercancel)="store.setSpaceshipThrust(0, 0, 0)"
+                  (keydown)="onThrustKeyDown($event, 1)"
+                  (keyup)="onThrustKeyUp($event)"
+                  (blur)="store.setSpaceshipThrust(0, 0, 0)"
                 >
                   Fwd (W)
                 </button>
@@ -212,6 +215,9 @@ interface RadarBlip {
                   (pointerup)="store.setSpaceshipThrust(0, 0, 0)"
                   (pointerleave)="store.setSpaceshipThrust(0, 0, 0)"
                   (pointercancel)="store.setSpaceshipThrust(0, 0, 0)"
+                  (keydown)="onThrustKeyDown($event, -1)"
+                  (keyup)="onThrustKeyUp($event)"
+                  (blur)="store.setSpaceshipThrust(0, 0, 0)"
                 >
                   Rev (S)
                 </button>
@@ -524,6 +530,20 @@ export class SpaceshipHudComponent {
 
   protected toggleCanopy(): void {
     this.showCanopy.update((v) => !v);
+  }
+
+  protected onThrustKeyDown(event: KeyboardEvent, forward: number): void {
+    if (event.key === 'Enter' || event.code === 'Space') {
+      event.preventDefault();
+      this.store.setSpaceshipThrust(forward, 0, 0);
+    }
+  }
+
+  protected onThrustKeyUp(event: KeyboardEvent): void {
+    if (event.key === 'Enter' || event.code === 'Space') {
+      event.preventDefault();
+      this.store.setSpaceshipThrust(0, 0, 0);
+    }
   }
 
   protected toLogSpeed(auPerSec: number): number {

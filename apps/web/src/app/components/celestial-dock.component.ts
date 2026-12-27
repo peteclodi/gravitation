@@ -54,46 +54,50 @@ import { GravitationStore } from '../state/gravitation.store';
           </button>
         } @else {
           <nav class="hud-panel dock" aria-label="Celestial objects dock">
-            <div class="tabs" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                class="hud-btn tab-btn"
-                [class.active]="store.activeTab() === tabEnum.StarsAndWorlds"
-                [attr.aria-selected]="store.activeTab() === tabEnum.StarsAndWorlds"
-                (click)="store.setActiveTab(tabEnum.StarsAndWorlds)"
-              >
-                Stars &amp; Worlds
-              </button>
-              <button
-                type="button"
-                role="tab"
-                class="hud-btn tab-btn"
-                [class.active]="store.activeTab() === tabEnum.CompactAndRelativistic"
-                [attr.aria-selected]="store.activeTab() === tabEnum.CompactAndRelativistic"
-                (click)="store.setActiveTab(tabEnum.CompactAndRelativistic)"
-              >
-                Compact &amp; Relativistic
-              </button>
-              <button
-                type="button"
-                class="hud-btn tab-btn"
-                [class.active]="store.telemetry()?.rapidFirePlacement"
-                [attr.aria-pressed]="store.telemetry()?.rapidFirePlacement"
-                title="Keep body armed and simulation live while clicking (or hold Shift)"
-                (click)="store.toggleRapidFire()"
-              >
-                ⚡ Rapid
-              </button>
-              <button
-                type="button"
-                class="hud-btn tab-btn hide-btn"
-                aria-label="Hide dock"
-                title="Hide dock"
-                (click)="store.toggleDockCollapsed()"
-              >
-                ▾
-              </button>
+            <div class="tabs-row">
+              <div class="tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  class="hud-btn tab-btn"
+                  [class.active]="store.activeTab() === tabEnum.StarsAndWorlds"
+                  [attr.aria-selected]="store.activeTab() === tabEnum.StarsAndWorlds"
+                  (click)="store.setActiveTab(tabEnum.StarsAndWorlds)"
+                >
+                  Stars &amp; Worlds
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="hud-btn tab-btn"
+                  [class.active]="store.activeTab() === tabEnum.CompactAndRelativistic"
+                  [attr.aria-selected]="store.activeTab() === tabEnum.CompactAndRelativistic"
+                  (click)="store.setActiveTab(tabEnum.CompactAndRelativistic)"
+                >
+                  Compact &amp; Relativistic
+                </button>
+              </div>
+              <div class="tabs-actions">
+                <button
+                  type="button"
+                  class="hud-btn tab-btn"
+                  [class.active]="store.telemetry()?.rapidFirePlacement"
+                  [attr.aria-pressed]="store.telemetry()?.rapidFirePlacement"
+                  title="Keep body armed and simulation live while clicking (or hold Shift)"
+                  (click)="store.toggleRapidFire()"
+                >
+                  ⚡ Rapid
+                </button>
+                <button
+                  type="button"
+                  class="hud-btn tab-btn hide-btn"
+                  aria-label="Hide dock"
+                  title="Hide dock"
+                  (click)="store.toggleDockCollapsed()"
+                >
+                  ▾
+                </button>
+              </div>
             </div>
 
             <div class="items">
@@ -199,7 +203,7 @@ import { GravitationStore } from '../state/gravitation.store';
         pointer-events: auto;
       }
 
-      .tabs {
+      .tabs-row {
         display: flex;
         flex-wrap: nowrap;
         align-items: center;
@@ -208,8 +212,20 @@ import { GravitationStore } from '../state/gravitation.store';
         scrollbar-width: none;
       }
 
-      .tabs::-webkit-scrollbar {
+      .tabs-row::-webkit-scrollbar {
         display: none;
+      }
+
+      .tabs,
+      .tabs-actions {
+        display: flex;
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: 5px;
+      }
+
+      .tabs-actions {
+        margin-left: auto;
       }
 
       .tab-btn {
@@ -312,6 +328,22 @@ import { GravitationStore } from '../state/gravitation.store';
           inset -6px -4px 10px rgba(2, 6, 20, 0.78),
           inset 3px 2px 6px rgba(110, 170, 255, 0.45),
           0 0 8px rgba(71, 126, 255, 0.5);
+      }
+      .thumb-io {
+        background: radial-gradient(circle at 35% 35%, #fff275 0%, #d4a62a 55%, #7a4112 100%);
+      }
+      .thumb-europa {
+        background: radial-gradient(circle at 35% 35%, #f5f0e8 0%, #d4c6b4 60%, #8f6347 100%);
+      }
+      .thumb-ganymede {
+        background: radial-gradient(circle at 35% 35%, #c9bfb0 0%, #8c8276 58%, #4a4038 100%);
+      }
+      .thumb-callisto {
+        background: radial-gradient(circle at 35% 35%, #7d7368 0%, #4d463f 62%, #292420 100%);
+      }
+      .thumb-titan {
+        background: radial-gradient(circle at 35% 35%, #f5c66e 0%, #c98532 62%, #7d4a14 100%);
+        box-shadow: 0 0 6px rgba(245, 168, 66, 0.55);
       }
 
       /* Saturn with tilted golden Cassini ring */
@@ -605,22 +637,6 @@ import { GravitationStore } from '../state/gravitation.store';
         .thumb-uranus::before {
           width: 24px;
           height: 7px;
-        }
-        .thumb-io {
-          background: radial-gradient(circle at 35% 35%, #fff275 0%, #d4a62a 55%, #7a4112 100%);
-        }
-        .thumb-europa {
-          background: radial-gradient(circle at 35% 35%, #f5f0e8 0%, #d4c6b4 60%, #8f6347 100%);
-        }
-        .thumb-ganymede {
-          background: radial-gradient(circle at 35% 35%, #c9bfb0 0%, #8c8276 58%, #4a4038 100%);
-        }
-        .thumb-callisto {
-          background: radial-gradient(circle at 35% 35%, #7d7368 0%, #4d463f 62%, #292420 100%);
-        }
-        .thumb-titan {
-          background: radial-gradient(circle at 35% 35%, #f5c66e 0%, #c98532 62%, #7d4a14 100%);
-          box-shadow: 0 0 6px rgba(245, 168, 66, 0.55);
         }
         .chip-name {
           font-size: 11px;

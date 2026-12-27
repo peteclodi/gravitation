@@ -261,27 +261,24 @@ import { GravitationStore } from '../state/gravitation.store';
         font-weight: 600;
         padding: 2px 4px;
         border-radius: 4px;
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        color: var(--text-secondary);
-        opacity: 0.45;
+        border: 1px solid rgba(160, 190, 230, 0.28);
+        background: rgba(16, 26, 46, 0.82);
+        color: #a9bbd6;
       }
 
       .zone-pill.cold.active {
-        opacity: 1;
         color: #9be0ff;
         border-color: #5cc8ff;
         background: rgba(92, 200, 255, 0.2);
       }
 
       .zone-pill.right.active {
-        opacity: 1;
         color: #7effbc;
         border-color: #4dff9e;
         background: rgba(77, 255, 158, 0.22);
       }
 
       .zone-pill.hot.active {
-        opacity: 1;
         color: #ffb09c;
         border-color: #ff6b4a;
         background: rgba(255, 107, 74, 0.24);

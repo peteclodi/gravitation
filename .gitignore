@@ -36,6 +36,10 @@ apps/web/public/bug-smasher-config.json
 *.jks
 *.keystore
 
+# Test artifacts
+test-results/
+playwright-report/
+
 # OS & editor
 .DS_Store
 Thumbs.db
