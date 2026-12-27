@@ -87,3 +87,5 @@ npm run test:e2e      # headless Playwright E2E + axe WCAG 2.2 AA (AGENT=1 on po
 - [Verification Report](docs/VERIFICATION_REPORT.md) — Live test, bundle, WASM, accessibility, and multi-tier verification metrics
 - [Texture Credits](docs/TEXTURE_CREDITS.md) — Licensing for all `11` NASA/CC BY 4.0 planetary textures
 - [Persona Audit Report](docs/reports/PERSONA_AUDIT.md) — Cross-persona audit scorecard and prioritized remediation backlog
+- [ADR 0001: Dual Web & Native Architecture](docs/adr/0001-dual-web-native-architecture.md) — Pure-Rust core + zero-WebView native decision record
+- [ADR 0002: Floating-Origin Precision](docs/adr/0002-floating-origin-precision.md) — `f64` simulation to `f32` GPU subtraction boundary

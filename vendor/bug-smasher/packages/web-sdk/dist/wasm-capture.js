@@ -1,4 +1,4 @@
-import { LogLevel, redactPii, redactUrl, sanitizeAttributes } from '@bug-smasher/shared';
+import { LogLevel, redactPii, redactUrl, sanitizeAttributes } from '@bug-smasher/shared/core';
 const WASM_PAGE_BYTES = 65536;
 // Minimal valid WebAssembly module containing a v128.const SIMD instruction.
 const WASM_SIMD_PROBE_BYTES = new Uint8Array([

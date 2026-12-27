@@ -1,4 +1,4 @@
-import { redactHeaders, redactPii, redactUrl } from '@bug-smasher/shared';
+import { redactHeaders, redactPii, redactUrl } from '@bug-smasher/shared/core';
 import { RingBuffer } from './ring-buffer.js';
 const DEFAULT_MAX_NETWORK_ENTRIES = 200;
 function nowMs() {

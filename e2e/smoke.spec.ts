@@ -90,9 +90,7 @@ for (const vp of VIEWPORTS) {
     const canvas = page.locator('canvas');
     await expect(canvas).toBeVisible({ timeout: 25_000 });
 
-    // Exclude vendored third-party <bug-smasher-widget> shadow DOM (upstream label-content-name-mismatch).
     const axeResults = await new AxeBuilder({ page })
-      .exclude('bug-smasher-widget')
       .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])
       .options({ rules: { 'color-contrast': { enabled: true } } })
       .analyze();
@@ -112,9 +110,7 @@ for (const vp of VIEWPORTS) {
 
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 
-    // Exclude vendored third-party <bug-smasher-widget> shadow DOM (upstream label-content-name-mismatch).
     const axeResults = await new AxeBuilder({ page })
-      .exclude('bug-smasher-widget')
       .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])
       .options({ rules: { 'color-contrast': { enabled: true } } })
       .analyze();
@@ -198,7 +194,6 @@ test('supports Dark & Light theme switching with WCAG 2.2 AA contrast and consis
     await expect(dialog).toBeHidden();
 
     const lightAxe = await new AxeBuilder({ page })
-      .exclude('bug-smasher-widget')
       .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])
       .options({ rules: { 'color-contrast': { enabled: true } } })
       .analyze();

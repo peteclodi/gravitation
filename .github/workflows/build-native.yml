@@ -33,9 +33,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - uses: taiki-e/install-action@83cfd791da2f2800b05715b423fd526ec5bc9656 # wasm-pack
+      - uses: taiki-e/install-action@83cfd791da2f2800b05715b423fd526ec5bc9656 # wasm-pack, cargo-audit
         with:
-          tool: wasm-pack
+          tool: wasm-pack,cargo-audit
 
       - name: Install web dependencies
         run: npm ci
@@ -58,6 +58,11 @@ jobs:
       - name: Test (Rust release + Vitest)
         run: make test
 
+      - name: Security dependency audit (npm + cargo)
+        run: |
+          npm audit --omit=dev --audit-level=high
+          cargo audit
+
       - name: Generate Bug Smasher runtime config (when configured)
         env:
           BUG_SMASHER_ENDPOINT: ${{ secrets.BUG_SMASHER_ENDPOINT }}
@@ -66,6 +71,10 @@ jobs:
         run: npm run config:bug-smasher
 
       - name: Build Angular 22 PWA
+        env:
+          BUG_SMASHER_APP_VERSION: "2.0.${{ github.run_number }}"
+          GRAVITATION_APP_VERSION: "2.0.${{ github.run_number }}"
+          GRAVITATION_WASM_VERSION: "2.0.${{ github.run_number }}"
         run: npm run build:web
 
       - name: Upload built Web PWA artifact

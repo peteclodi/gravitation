@@ -30,6 +30,7 @@ export function supportsWasmSimd(): boolean {
   try {
     return typeof WebAssembly !== 'undefined' && WebAssembly.validate(SIMD_PROBE_BYTES);
   } catch {
+    // WebAssembly SIMD validation unsupported on this runtime.
     return false;
   }
 }

@@ -1,5 +1,5 @@
-import { AppCapability, AppParadigm, ArtifactMimeType, BugPlatform, BugPriority, BugSeverity, BugStatus, LogLevel, ReportSource, ReportType } from '@bug-smasher/shared';
-import type { AppLogEntry, CaptureTarget, EnvironmentInfo, HostAppProfile, NetworkLogEntry, WasmDiagnosticsSummary } from '@bug-smasher/shared';
+import { AppCapability, AppParadigm, ArtifactMimeType, BugPlatform, BugPriority, BugSeverity, BugStatus, LogLevel, ReportSource, ReportType } from '@bug-smasher/shared/core';
+import type { AppLogEntry, CaptureTarget, EnvironmentInfo, HostAppProfile, IngestBugResponse, NetworkLogEntry, WasmDiagnosticsSummary } from '@bug-smasher/shared/core';
 import { CanvasContextTracker } from './capability-detector.js';
 import type { LogAttributes } from './log-capture.js';
 import { ObjectPicker } from './object-picker.js';
@@ -78,6 +78,7 @@ export interface SubmitBugResult {
     dashboardUrl?: string;
 }
 export declare function sha256Hex(bytes: Uint8Array): Promise<string>;
+export declare function parseIngestBugResponse(raw: unknown): IngestBugResponse;
 export declare class BugSmasherClient {
     private readonly endpoint;
     private readonly dashboardUrl?;

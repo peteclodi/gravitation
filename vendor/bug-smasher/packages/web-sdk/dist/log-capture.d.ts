@@ -1,5 +1,5 @@
-import { LogLevel } from '@bug-smasher/shared';
-import type { AppLogEntry } from '@bug-smasher/shared';
+import { LogLevel } from '@bug-smasher/shared/core';
+import type { AppLogEntry } from '@bug-smasher/shared/core';
 export type LogAttributeValue = string | number | boolean | null;
 export type LogAttributes = Record<string, LogAttributeValue>;
 export interface LogCaptureOptions {

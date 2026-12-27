@@ -4,7 +4,5 @@ target/
 crates/gravitation-wasm/pkg/
 apps/web/.angular/
 .firebase/
-apps/desktop/src-tauri/target/
-apps/mobile/android/
 package-lock.json
 vendor/

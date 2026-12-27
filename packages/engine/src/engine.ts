@@ -209,6 +209,7 @@ export class GravitationEngine {
         typeof localStorage !== 'undefined' &&
         localStorage.getItem('gravitation.controls.invert.v1') === '1';
     } catch {
+      // Storage may be disabled in strict privacy modes; default to non-inverted controls.
       this.invertControls = false;
     }
     this.camera.setInvertControls(this.invertControls);

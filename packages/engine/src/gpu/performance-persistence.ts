@@ -94,6 +94,7 @@ export function loadPersistedPerformanceSettings(): PersistedPerformanceSettings
     }
     return parsePersistedPerformanceSettings(JSON.parse(raw) as unknown);
   } catch {
+    // Storage may be disabled in strict privacy modes or hold malformed JSON.
     return null;
   }
 }
@@ -115,6 +116,7 @@ function openIdb(): Promise<IDBDatabase | null> {
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => resolve(null);
     } catch {
+      // IndexedDB may be unavailable in private browsing or Node test environments.
       resolve(null);
     }
   });
@@ -142,6 +144,7 @@ export function savePersistedPerformanceSettings(settings: PersistedPerformanceS
       tx.oncomplete = () => db.close();
       tx.onerror = () => db.close();
     } catch {
+      // IndexedDB write transaction aborted or blocked; close handle safely.
       db.close();
     }
   });
@@ -168,6 +171,7 @@ export async function loadPersistedPerformanceSettingsFromIdb(): Promise<Persist
         resolve(null);
       };
     } catch {
+      // IndexedDB read transaction aborted or blocked; close handle safely.
       db.close();
       resolve(null);
     }
@@ -196,6 +200,7 @@ export function clearPersistedPerformanceSettings(): void {
       tx.oncomplete = () => db.close();
       tx.onerror = () => db.close();
     } catch {
+      // IndexedDB delete transaction aborted or blocked; close handle safely.
       db.close();
     }
   });

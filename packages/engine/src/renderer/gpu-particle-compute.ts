@@ -582,7 +582,8 @@ export class GpuParticleCompute {
       this.coolFactorUniform.value = Math.exp(-Math.abs(dtDays) * 0.035);
       try {
         void renderer.compute(this.computeNode);
-      } catch {
+      } catch (err: unknown) {
+        console.warn('[GpuParticleCompute] Compute pass failed; disabling GPU particles.', err);
         this.disabled = true;
         this.sprite.visible = false;
         return false;

@@ -254,7 +254,8 @@ export async function probeHostGpu(
             .join(' ');
         }
       }
-    } catch {
+    } catch (err: unknown) {
+      console.debug('[GpuProfiler] WebGPU adapter probe failed; falling back to WebGL2.', err);
       hasWebGpu = false;
     }
   }
