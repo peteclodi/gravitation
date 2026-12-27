@@ -954,6 +954,7 @@ mod tests {
             app_version: "2.0.42".to_owned(),
             commit_sha: "abcdef1234567890abcdef1234567890abcdef12".to_owned(),
             run_id: "987654321".to_owned(),
+            built_at: "2026-12-27T17:26:29Z".to_owned(),
         }
     }
 

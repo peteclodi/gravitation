@@ -130,7 +130,7 @@
           ]
         },
         {
-          "source": "/@(ngsw-worker.js|ngsw.json|manifest.webmanifest)",
+          "source": "/@(ngsw-worker.js|ngsw.json|manifest.webmanifest|version.json)",
           "headers": [
             {
               "key": "Cache-Control",

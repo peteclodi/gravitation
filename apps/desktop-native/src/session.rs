@@ -151,6 +151,10 @@ impl AppSession {
             .current_version
             .clone_from(&updater.local_identity().app_version);
         hud.state.update.current_short_sha = updater.local_identity().short_sha();
+        hud.state
+            .update
+            .current_built_at
+            .clone_from(&updater.local_identity().built_at);
 
         let bug_smasher = DesktopBugSmasher::from_env(updater.local_identity().clone());
         hud.state.bug_reporter_enabled = bug_smasher.is_configured();

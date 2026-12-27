@@ -101,6 +101,7 @@ pub enum UpdatePhase {
     Available {
         version: String,
         short_sha: String,
+        built_at: String,
         size_label: String,
         can_auto_install: bool,
     },
@@ -119,6 +120,7 @@ pub enum UpdatePhase {
 pub struct UpdateHudState {
     pub current_version: String,
     pub current_short_sha: String,
+    pub current_built_at: String,
     pub phase: UpdatePhase,
 }
 
@@ -127,9 +129,25 @@ impl Default for UpdateHudState {
         Self {
             current_version: "2.0.0".to_owned(),
             current_short_sha: "dev".to_owned(),
+            current_built_at: String::new(),
             phase: UpdatePhase::Idle,
         }
     }
+}
+
+/// Formats an ISO-8601 UTC timestamp like `"2026-12-27T17:26:29.867Z"` as `"2026-12-27 17:26 UTC"`.
+pub fn format_built_at_label(iso: &str) -> String {
+    let trimmed = iso.trim();
+    if trimmed.is_empty() {
+        return "local dev".to_owned();
+    }
+    if let Some((date_part, rest)) = trimmed.split_once('T') {
+        let time_short = if rest.len() >= 5 { &rest[..5] } else { rest };
+        if date_part.len() == 10 && time_short.len() == 5 && time_short.contains(':') {
+            return format!("{date_part} {time_short} UTC");
+        }
+    }
+    trimmed.to_owned()
 }
 
 /// Live CPU/GPU timing & resource telemetry displayed in Relativity Lab.
@@ -368,20 +386,42 @@ pub fn draw_top_bar(
                         .monospace()
                         .small(),
                 );
+                let built_label = format_built_at_label(&state.update.current_built_at);
+                let version_pill = if state.update.current_built_at.trim().is_empty() {
+                    format!(
+                        "v{} ({})",
+                        state.update.current_version, state.update.current_short_sha
+                    )
+                } else {
+                    format!("v{} · {}", state.update.current_version, built_label)
+                };
+                let version_tip = format!(
+                    "Gravitation v{} ({})\nBuilt: {}",
+                    state.update.current_version, state.update.current_short_sha, built_label
+                );
+                ui.label(
+                    RichText::new(version_pill)
+                        .color(TEXT_MUTED)
+                        .monospace()
+                        .small(),
+                )
+                .on_hover_text(version_tip);
                 match &state.update.phase {
                     UpdatePhase::Available {
                         version,
                         short_sha,
+                        built_at,
                         size_label,
                         can_auto_install,
                     } => {
+                        let avail_built = format_built_at_label(built_at);
                         let tip = if *can_auto_install {
                             format!(
-                                "Update to v{version} ({short_sha}, {size_label}) — SHA-256 verified in-app install & relaunch"
+                                "Update to v{version} ({short_sha}, {size_label})\nBuilt: {avail_built}\nSHA-256 verified in-app install & relaunch"
                             )
                         } else {
                             format!(
-                                "New build v{version} ({short_sha}, {size_label}) available on the downloads page"
+                                "New build v{version} ({short_sha}, {size_label})\nBuilt: {avail_built}\nAvailable on the downloads page"
                             )
                         };
                         let btn = egui::Button::new(
@@ -836,6 +876,15 @@ fn draw_relativity_lab_contents(
         .monospace()
         .small(),
     );
+    ui.label(
+        RichText::new(format!(
+            "Built: {}",
+            format_built_at_label(&state.update.current_built_at)
+        ))
+        .color(TEXT_MUTED)
+        .monospace()
+        .small(),
+    );
 
     let mut check_enabled = true;
     let mut install_label: Option<&'static str> = None;
@@ -851,14 +900,19 @@ fn draw_relativity_lab_contents(
         UpdatePhase::Available {
             version,
             short_sha,
+            built_at,
             size_label,
             can_auto_install,
         } => {
-            ui.label(
-                RichText::new(format!("v{version} ({short_sha}, {size_label}) ready"))
-                    .color(ACCENT_GREEN)
-                    .small(),
-            );
+            let ready_text = if built_at.trim().is_empty() {
+                format!("v{version} ({short_sha}, {size_label}) ready")
+            } else {
+                format!(
+                    "v{version} ({short_sha}, {size_label}) · Built {}",
+                    format_built_at_label(built_at)
+                )
+            };
+            ui.label(RichText::new(ready_text).color(ACCENT_GREEN).small());
             install_label = Some(if *can_auto_install {
                 "Install & Relaunch"
             } else {

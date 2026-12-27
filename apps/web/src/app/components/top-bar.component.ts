@@ -157,7 +157,7 @@ import { HelpShortcutsComponent } from './help-shortcuts.component';
           <button
             type="button"
             class="hud-btn"
-            [title]="'Check for web app updates (' + pwaUpdate.statusMessage() + ')'"
+            [title]="pwaUpdate.releaseTooltip + ' — ' + pwaUpdate.statusMessage()"
             (click)="pwaUpdate.checkForUpdate()"
           >
             Update
@@ -166,6 +166,14 @@ import { HelpShortcutsComponent } from './help-shortcuts.component';
         </div>
 
         <div class="hud-panel utility-cluster">
+          <button
+            type="button"
+            class="release-badge mono"
+            [title]="pwaUpdate.releaseTooltip + ' (click to check for updates)'"
+            (click)="pwaUpdate.checkForUpdate()"
+          >
+            v{{ pwaUpdate.appVersion }} · {{ pwaUpdate.builtAtLabel }}
+          </button>
           <span class="gpu-badge mono" aria-live="polite">{{ store.gpuBadge() }}</span>
           <app-help-shortcuts />
         </div>
@@ -380,13 +388,15 @@ import { HelpShortcutsComponent } from './help-shortcuts.component';
           </div>
 
           <div class="ctrl-group">
-            <span class="ctrl-label">App Update ({{ pwaUpdate.buildHash }})</span>
+            <span class="ctrl-label">
+              Release v{{ pwaUpdate.appVersion }} · Built {{ pwaUpdate.builtAtLabel }}
+            </span>
             <div class="ctrl-row">
               <button type="button" class="hud-btn" (click)="pwaUpdate.checkForUpdate()">
                 Check Update
               </button>
               <button type="button" class="hud-btn" (click)="pwaUpdate.forceRefresh()">
-                Force Refresh
+                Reload Latest
               </button>
             </div>
             <div class="update-status mono">{{ pwaUpdate.statusMessage() }}</div>
@@ -450,6 +460,23 @@ import { HelpShortcutsComponent } from './help-shortcuts.component';
       .gpu-badge {
         font-size: 11px;
         color: var(--text-secondary);
+      }
+
+      .release-badge {
+        padding: 3px 7px;
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-sm);
+        background: var(--surface-control);
+        color: var(--text-secondary);
+        font-size: 10.5px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+
+      .release-badge:hover,
+      .release-badge:focus-visible {
+        border-color: var(--accent-cyan);
+        color: var(--text-primary);
       }
 
       .link-btn {

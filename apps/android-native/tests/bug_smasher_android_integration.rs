@@ -253,6 +253,7 @@ fn android_bug_smasher_executes_full_two_step_upload_over_loopback() {
         app_version: "2.0.109".to_owned(),
         commit_sha: "fedcba9876543210fedcba9876543210fedcba98".to_owned(),
         run_id: "77889900".to_owned(),
+        built_at: "2026-12-27T17:26:29Z".to_owned(),
     };
 
     let cfg = android_bug_smasher_config(

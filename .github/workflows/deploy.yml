@@ -88,15 +88,25 @@ jobs:
           needs.ci.outputs.run_windows == 'true' ||
           needs.ci.outputs.run_linux == 'true' ||
           needs.ci.outputs.run_android == 'true'
+        env:
+          APP_VERSION: "${{ needs.ci.outputs.app_version }}"
+          BUILD_NUMBER: "${{ needs.ci.outputs.build_number }}"
+          BUILT_AT: "${{ needs.ci.outputs.built_at }}"
         run: |
+          ANDROID_SIGNING="unknown"
+          if [ -f .tmp-downloads/android/android-signing-mode.txt ]; then
+            ANDROID_SIGNING="$(tr -d '[:space:]' < .tmp-downloads/android/android-signing-mode.txt)"
+          fi
           node scripts/stage-downloads.mjs \
             --input-dir .tmp-downloads \
             --output-dir dist-downloads \
             --firebase-dir dist-downloads-firebase \
             --commit-sha "$GITHUB_SHA" \
             --run-id "$GITHUB_RUN_ID" \
-            --run-number "$GITHUB_RUN_NUMBER" \
-            --version "2.0.${GITHUB_RUN_NUMBER}"
+            --run-number "$BUILD_NUMBER" \
+            --version "$APP_VERSION" \
+            --built-at "$BUILT_AT" \
+            --android-signing "$ANDROID_SIGNING"
 
       - name: Publish rolling latest release to peteclodi/gravitation-releases
         if: >-
@@ -105,24 +115,42 @@ jobs:
           needs.ci.outputs.run_android == 'true'
         env:
           GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+          APP_VERSION: "${{ needs.ci.outputs.app_version }}"
+          BUILD_NUMBER: "${{ needs.ci.outputs.build_number }}"
+          BUILT_AT: "${{ needs.ci.outputs.built_at }}"
         run: |
           if [ -z "${GH_TOKEN:-}" ]; then
             echo "::warning::Secret RELEASES_REPO_TOKEN is not set yet. Skipping public release publication."
             exit 0
           fi
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          BUILT_UTC="$(date -u '+%Y-%m-%d %H:%M UTC')"
-          TITLE="Gravitation v2.0.${GITHUB_RUN_NUMBER} (${SHORT_SHA})"
-          NOTES="Automated native builds for Windows (x64 .msi / .exe), Amazon Fire HD 10 & Android (.apk), and Intel Chromebook Linux (.deb) from commit ${SHORT_SHA} (Build #${GITHUB_RUN_NUMBER}, CI run ${GITHUB_RUN_ID}, built ${BUILT_UTC}). Browse with install guides at https://gravitation-8f550.web.app/downloads"
+          NEW_DEB="gravitation_${APP_VERSION}_amd64.deb"
+          TITLE="Gravitation v${APP_VERSION} (${SHORT_SHA})"
+          NOTES="Automated native builds for Windows (x64 .msi / .exe), Amazon Fire HD 10 & Android (.apk), and Intel Chromebook Linux (.deb) from commit ${SHORT_SHA} (Build #${BUILD_NUMBER}, CI run ${GITHUB_RUN_ID}, built ${BUILT_AT}). Browse with install guides at https://gravitation-8f550.web.app/downloads"
           if gh release view latest --repo peteclodi/gravitation-releases >/dev/null 2>&1; then
-            gh release delete latest --repo peteclodi/gravitation-releases --yes --cleanup-tag
+            gh release upload latest dist-downloads/* \
+              --repo peteclodi/gravitation-releases \
+              --clobber
+            gh release edit latest \
+              --repo peteclodi/gravitation-releases \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --latest
+            # Prune obsolete versioned .deb assets only after the new assets are live.
+            gh release view latest --repo peteclodi/gravitation-releases --json assets -q '.assets[].name' | while IFS= read -r asset_name; do
+              if [[ "$asset_name" == gravitation_*_amd64.deb && "$asset_name" != "$NEW_DEB" ]]; then
+                echo "Deleting obsolete release asset: $asset_name"
+                gh release delete-asset latest "$asset_name" --repo peteclodi/gravitation-releases --yes
+              fi
+            done
+          else
+            gh release create latest dist-downloads/* \
+              --repo peteclodi/gravitation-releases \
+              --target main \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --latest
           fi
-          gh release create latest dist-downloads/* \
-            --repo peteclodi/gravitation-releases \
-            --target main \
-            --title "$TITLE" \
-            --notes "$NOTES" \
-            --latest
 
       - name: Download built web PWA
         if: needs.ci.outputs.run_web_build == 'true'
@@ -175,33 +203,88 @@ jobs:
         if: always()
         run: rm -f "${RUNNER_TEMP}/firebase-sa.json"
 
-      - name: Post-deploy HTTP, security-header & cache-policy smoke check
-        if: needs.ci.outputs.run_web_build == 'true'
+      - name: Post-deploy HTTP, security-header, version & release smoke check
         env:
           FIREBASE_SA_SET: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_GRAVITATION_8F550 != '' }}
+          DEPLOY_WEB: ${{ needs.ci.outputs.run_web_build }}
+          RUN_WINDOWS: ${{ needs.ci.outputs.run_windows }}
+          RUN_LINUX: ${{ needs.ci.outputs.run_linux }}
+          RUN_ANDROID: ${{ needs.ci.outputs.run_android }}
+          EXPECTED_VERSION: "${{ needs.ci.outputs.app_version }}"
+          EXPECTED_BUILT_AT: "${{ needs.ci.outputs.built_at }}"
         run: |
           set -euo pipefail
           if [ "${FIREBASE_SA_SET}" != "true" ]; then
             echo "Firebase deploy secret unset; skipping live smoke check."
             exit 0
           fi
-          URL="https://gravitation-8f550.web.app"
-          echo "Checking headers on ${URL}/"
-          HEADERS="$(curl -fsSI "${URL}/")"
-          echo "${HEADERS}"
-          echo "${HEADERS}" | grep -qi "^content-security-policy:"
-          echo "${HEADERS}" | grep -qi "^strict-transport-security:"
-          echo "${HEADERS}" | grep -qi "^x-frame-options: *DENY"
-          echo "${HEADERS}" | grep -qi "^cache-control:.*no-store"
+          if [ "${DEPLOY_WEB}" = "true" ]; then
+            URL="https://gravitation-8f550.web.app"
+            echo "Checking headers on ${URL}/"
+            HEADERS="$(curl -fsSI "${URL}/")"
+            echo "${HEADERS}"
+            echo "${HEADERS}" | grep -qi "^content-security-policy:"
+            echo "${HEADERS}" | grep -qi "^strict-transport-security:"
+            echo "${HEADERS}" | grep -qi "^x-frame-options: *DENY"
+            echo "${HEADERS}" | grep -qi "^cache-control:.*no-store"
 
-          echo "Checking unhashed asset cache policy on ${URL}/icons/gravitation.svg"
-          ICON_HEADERS="$(curl -fsSI "${URL}/icons/gravitation.svg")"
-          echo "${ICON_HEADERS}"
-          if echo "${ICON_HEADERS}" | grep -qi "^cache-control:.*immutable"; then
-            echo "ERROR: unhashed icon must not be marked immutable"
-            exit 1
+            echo "Checking /version.json"
+            VER_HEADERS="$(curl -fsSI "${URL}/version.json")"
+            echo "${VER_HEADERS}" | grep -qi "^cache-control:.*no-store"
+            VER_JSON="$(curl -fsS "${URL}/version.json?t=$(date +%s)")"
+            echo "${VER_JSON}"
+            VER_JSON="${VER_JSON}" EXPECTED_VERSION="${EXPECTED_VERSION}" EXPECTED_BUILT_AT="${EXPECTED_BUILT_AT}" python3 - <<'PY'
+          import json, os
+          data = json.loads(os.environ["VER_JSON"])
+          assert data["appVersion"] == os.environ["EXPECTED_VERSION"], f"version mismatch: {data}"
+          assert data["builtAt"] == os.environ["EXPECTED_BUILT_AT"], f"builtAt mismatch: {data}"
+          print("Web /version.json verified:", data["appVersion"], data["builtAt"])
+          PY
+
+            echo "Checking self-cleaning /ngsw-worker.js"
+            SW_HEADERS="$(curl -fsSI "${URL}/ngsw-worker.js")"
+            echo "${SW_HEADERS}" | grep -qi "^cache-control:.*no-store"
+            SW_BODY="$(curl -fsS "${URL}/ngsw-worker.js?t=$(date +%s)")"
+            echo "${SW_BODY}" | grep -q "unregister"
+
+            echo "Checking unhashed asset cache policy on ${URL}/icons/gravitation.svg"
+            ICON_HEADERS="$(curl -fsSI "${URL}/icons/gravitation.svg")"
+            echo "${ICON_HEADERS}"
+            if echo "${ICON_HEADERS}" | grep -qi "^cache-control:.*immutable"; then
+              echo "ERROR: unhashed icon must not be marked immutable"
+              exit 1
+            fi
+
+            echo "Checking downloads route ${URL}/downloads"
+            curl -fsSI "${URL}/downloads" | grep -qi "^content-security-policy:"
           fi
 
-          echo "Checking downloads route ${URL}/downloads"
-          curl -fsSI "${URL}/downloads" | grep -qi "^content-security-policy:"
+          if [ "${RUN_WINDOWS}" = "true" ] || [ "${RUN_LINUX}" = "true" ] || [ "${RUN_ANDROID}" = "true" ]; then
+            MANIFEST_URL="https://gravitation-8f550-downloads.web.app/manifest.json"
+            echo "Checking native release manifest ${MANIFEST_URL}"
+            MANIFEST_JSON="$(curl -fsS "${MANIFEST_URL}?t=$(date +%s)")"
+            echo "${MANIFEST_JSON}"
+            MANIFEST_JSON="${MANIFEST_JSON}" EXPECTED_VERSION="${EXPECTED_VERSION}" EXPECTED_BUILT_AT="${EXPECTED_BUILT_AT}" python3 - <<'PY'
+          import json, os, sys, urllib.request
+          data = json.loads(os.environ["MANIFEST_JSON"])
+          assert data["appVersion"] == os.environ["EXPECTED_VERSION"], f"manifest version mismatch: {data}"
+          assert data["builtAt"] == os.environ["EXPECTED_BUILT_AT"], f"manifest builtAt mismatch: {data}"
+          artifacts = data.get("artifacts", [])
+          assert artifacts, "manifest has no artifacts"
+          for item in artifacts:
+              url = item["url"]
+              req = urllib.request.Request(url, method="HEAD")
+              class NoRedirect(urllib.request.HTTPRedirectHandler):
+                  def redirect_request(self, req, fp, code, msg, headers, newurl):
+                      return None
+              opener = urllib.request.build_opener(NoRedirect())
+              try:
+                  with opener.open(req, timeout=15) as resp:
+                      code = resp.status
+              except urllib.error.HTTPError as err:
+                  code = err.code
+              assert code in (200, 302), f"artifact {item['id']} returned HTTP {code}: {url}"
+              print(f"Verified artifact {item['id']} ({item['filename']}): HTTP {code}")
+          PY
+          fi
           echo "Post-deploy smoke checks passed."

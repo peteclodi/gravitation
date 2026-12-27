@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, ElementRef, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, inject, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { PwaUpdateService } from '../state/pwa-update.service';
 
 @Component({
   selector: 'app-help-shortcuts',
@@ -83,8 +84,14 @@ import { RouterLink } from '@angular/router';
       </section>
 
       <footer class="help-footer">
-        <a routerLink="/" class="hud-btn nav-link" (click)="closeDialog()">Simulator</a>
-        <a routerLink="/downloads" class="hud-btn nav-link" (click)="closeDialog()">Downloads</a>
+        <span class="release-meta mono" [title]="pwaUpdate.releaseTooltip">
+          v{{ pwaUpdate.appVersion }} ({{ pwaUpdate.shortSha }}) · Built
+          {{ pwaUpdate.builtAtLabel }}
+        </span>
+        <div class="footer-links">
+          <a routerLink="/" class="hud-btn nav-link" (click)="closeDialog()">Simulator</a>
+          <a routerLink="/downloads" class="hud-btn nav-link" (click)="closeDialog()">Downloads</a>
+        </div>
       </footer>
     </dialog>
   `,
@@ -187,10 +194,22 @@ import { RouterLink } from '@angular/router';
 
       .help-footer {
         display: flex;
+        flex-wrap: wrap;
         gap: 8px;
-        justify-content: flex-end;
+        align-items: center;
+        justify-content: space-between;
         padding-top: 10px;
         border-top: 1px solid var(--border-subtle);
+      }
+
+      .footer-links {
+        display: inline-flex;
+        gap: 8px;
+      }
+
+      .release-meta {
+        font-size: 10.5px;
+        color: var(--text-secondary);
       }
 
       .nav-link {
@@ -200,6 +219,7 @@ import { RouterLink } from '@angular/router';
   ],
 })
 export class HelpShortcutsComponent {
+  protected readonly pwaUpdate = inject(PwaUpdateService);
   private readonly dialogRef = viewChild.required<ElementRef<HTMLDialogElement>>('helpDialog');
 
   protected openDialog(): void {

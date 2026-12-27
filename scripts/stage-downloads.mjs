@@ -137,6 +137,14 @@ async function main() {
   const runId = (args.get('--run-id') || '').trim();
   const runNumberRaw = (args.get('--run-number') || '').trim();
   const appVersion = (args.get('--version') || '2.0.0').trim();
+  const builtAtArg = (args.get('--built-at') || '').trim();
+  const builtAt =
+    builtAtArg && !Number.isNaN(Date.parse(builtAtArg))
+      ? new Date(Date.parse(builtAtArg)).toISOString()
+      : new Date().toISOString();
+  const androidSigningRaw = (args.get('--android-signing') || '').trim().toLowerCase();
+  const androidSigningMode =
+    androidSigningRaw === 'release' || androidSigningRaw === 'debug' ? androidSigningRaw : null;
   const baseUrl = assertSafeUrl(args.get('--base-url') || DOWNLOADS_BASE_URL_DEFAULT);
 
   if (!inputDir) {
@@ -206,9 +214,10 @@ async function main() {
     appVersion,
     commitSha,
     shortSha: commitSha.slice(0, 7),
-    builtAt: new Date().toISOString(),
+    builtAt,
     runId: safeRunId || null,
     runNumber: safeRunNumber,
+    androidSigningMode,
     runUrl: PUBLIC_RELEASE_URL,
     artifacts: stagedArtifacts,
   };

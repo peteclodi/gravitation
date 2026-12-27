@@ -256,6 +256,7 @@ fn desktop_bug_smasher_executes_full_two_step_windows_ingest_over_loopback() {
         app_version: "2.0.108".to_owned(),
         commit_sha: "1234567890abcdef1234567890abcdef12345678".to_owned(),
         run_id: "55443322".to_owned(),
+        built_at: "2026-12-27T17:26:29Z".to_owned(),
     };
 
     let cfg = BugSmasherRuntimeConfig::new(&server.base_url, "bsk_integration_test_key")

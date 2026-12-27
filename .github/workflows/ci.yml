@@ -33,6 +33,15 @@ on:
       run_android:
         description: Whether the Android / Fire HD 10 APK build ran
         value: ${{ jobs.detect.outputs.run_android }}
+      build_number:
+        description: Monotonic commit-count build number
+        value: ${{ jobs.detect.outputs.build_number }}
+      app_version:
+        description: Unified semantic release version (2.0.<build_number>)
+        value: ${{ jobs.detect.outputs.app_version }}
+      built_at:
+        description: Unified UTC ISO-8601 build timestamp
+        value: ${{ jobs.detect.outputs.built_at }}
   workflow_dispatch:
 
 permissions:
@@ -55,6 +64,9 @@ jobs:
       run_linux: ${{ steps.paths.outputs.run_linux }}
       run_android: ${{ steps.paths.outputs.run_android }}
       run_e2e: ${{ steps.paths.outputs.run_e2e }}
+      build_number: ${{ steps.paths.outputs.build_number }}
+      app_version: ${{ steps.paths.outputs.app_version }}
+      built_at: ${{ steps.paths.outputs.built_at }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -193,12 +205,21 @@ jobs:
                   run_rust=true
                   run_windows=true
                   run_linux=true
+                  run_android=true
                   ;;
                 apps/android-native/*)
                   run_rust=true
                   run_android=true
                   ;;
-                apps/web/*|packages/*|vendor/bug-smasher/packages/*|scripts/verify-ports.mjs|scripts/sync-wasm.mjs|scripts/sync-bug-smasher.mjs|scripts/write-bug-smasher-config.mjs|scripts/stage-downloads.mjs|ports.json|package.json|package-lock.json|tsconfig.json|tsconfig.base.json|eslint.config.mjs|.prettierrc.json|firebase.json|.firebaserc)
+                scripts/stage-downloads.mjs)
+                  run_web=true
+                  run_web_build=true
+                  run_e2e=true
+                  run_windows=true
+                  run_linux=true
+                  run_android=true
+                  ;;
+                apps/web/*|packages/*|vendor/bug-smasher/packages/*|scripts/verify-ports.mjs|scripts/sync-wasm.mjs|scripts/sync-bug-smasher.mjs|scripts/write-bug-smasher-config.mjs|ports.json|package.json|package-lock.json|tsconfig.json|tsconfig.base.json|eslint.config.mjs|.prettierrc.json|firebase.json|.firebaserc)
                   run_web=true
                   run_web_build=true
                   run_e2e=true
@@ -235,6 +256,13 @@ jobs:
             fi
           fi
 
+          build_number="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+          if ! [[ "${build_number}" =~ ^[0-9]+$ ]] || [[ "${build_number}" -lt 1 ]]; then
+            build_number=1
+          fi
+          app_version="2.0.${build_number}"
+          built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
           {
             echo "run_web=${run_web}"
             echo "run_web_build=${run_web_build}"
@@ -244,6 +272,9 @@ jobs:
             echo "run_linux=${run_linux}"
             echo "run_android=${run_android}"
             echo "run_e2e=${run_e2e}"
+            echo "build_number=${build_number}"
+            echo "app_version=${app_version}"
+            echo "built_at=${built_at}"
           } | tee -a "${GITHUB_OUTPUT}"
 
   rust-check:
@@ -278,6 +309,19 @@ jobs:
 
       - name: Rust release tests
         run: cargo test --workspace --release
+
+      - name: Android Java updater tests (when javac is available)
+        run: |
+          if command -v javac >/dev/null 2>&1 && command -v java >/dev/null 2>&1; then
+            TMP_JAVA_OUT="$(mktemp -d)"
+            trap 'rm -rf "${TMP_JAVA_OUT}"' EXIT
+            javac -d "${TMP_JAVA_OUT}" \
+              apps/android-native/android/app/src/main/java/app/gravitation/mobile/UpdateHttpPolicy.java \
+              apps/android-native/tests/UpdateHttpPolicyTest.java
+            java -cp "${TMP_JAVA_OUT}" app.gravitation.mobile.UpdateHttpPolicyTest
+          else
+            echo "javac/java not available on runner; Android job will execute Java updater tests."
+          fi
 
       - name: Cargo security audit
         run: cargo audit
@@ -345,15 +389,17 @@ jobs:
         env:
           BUG_SMASHER_ENDPOINT: ${{ secrets.BUG_SMASHER_ENDPOINT }}
           BUG_SMASHER_INGEST_KEY: ${{ secrets.BUG_SMASHER_INGEST_KEY }}
-          BUG_SMASHER_APP_VERSION: "2.0.${{ github.run_number }}"
+          BUG_SMASHER_APP_VERSION: "${{ needs.detect.outputs.app_version }}"
         run: npm run config:bug-smasher
 
       - name: Build Angular 22 PWA
         if: needs.detect.outputs.run_web_build == 'true'
         env:
-          BUG_SMASHER_APP_VERSION: "2.0.${{ github.run_number }}"
-          GRAVITATION_APP_VERSION: "2.0.${{ github.run_number }}"
-          GRAVITATION_WASM_VERSION: "2.0.${{ github.run_number }}"
+          BUG_SMASHER_APP_VERSION: "${{ needs.detect.outputs.app_version }}"
+          GRAVITATION_APP_VERSION: "${{ needs.detect.outputs.app_version }}"
+          GRAVITATION_WASM_VERSION: "${{ needs.detect.outputs.app_version }}"
+          GRAVITATION_COMMIT_SHA: "${{ github.sha }}"
+          GRAVITATION_BUILT_AT: "${{ needs.detect.outputs.built_at }}"
         run: npm run build:web
 
       - name: Upload built Web PWA artifact
@@ -450,11 +496,11 @@ jobs:
         shell: pwsh
         env:
           CARGO_PROFILE_RELEASE_DEBUG: "true"
-          GRAVITATION_APP_VERSION: "2.0.${{ github.run_number }}"
+          GRAVITATION_APP_VERSION: "${{ needs.detect.outputs.app_version }}"
           GRAVITATION_BUILD_SHA: "${{ github.sha }}"
           GRAVITATION_RUN_ID: "${{ github.run_id }}"
+          GRAVITATION_BUILT_AT: "${{ needs.detect.outputs.built_at }}"
         run: |
-          $env:GRAVITATION_BUILT_AT = (Get-Date).ToUniversalTime().ToString("o")
           cargo build -p gravitation-desktop --release
 
       - name: Validate PDB symbols & MiniDump inspection (cdb.exe)
@@ -565,20 +611,27 @@ jobs:
 
       - name: Package portable .exe zip, PDB symbols, and optional WiX .msi installer
         shell: pwsh
+        env:
+          BUILD_NUMBER: "${{ needs.detect.outputs.build_number }}"
         run: |
           New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
           Copy-Item target\release\gravitation.exe dist-windows\gravitation.exe -Force
           Copy-Item target\release\gravitation.pdb dist-windows\gravitation.pdb -Force
           Compress-Archive -Path dist-windows\gravitation.exe,dist-windows\gravitation.pdb -DestinationPath dist-windows\Gravitation-Windows-x86_64-portable.zip -Force
           if ($env:WIX -and (Test-Path "$env:WIX\bin\candle.exe")) {
-            $msiBuild = [Math]::Max(1, ([int]$env:GITHUB_RUN_NUMBER) % 65535)
+            $msiBuild = [Math]::Max(1, ([int]$env:BUILD_NUMBER) % 65535)
             $msiVersion = "2.0.$msiBuild.0"
             Write-Host "Packaging WiX MSI version $msiVersion"
             & "$env:WIX\bin\candle.exe" -arch x64 "-dBuildVersion=$msiVersion" -out dist-windows\main.wixobj apps\desktop-native\wix\main.wxs
+            if ($LASTEXITCODE -ne 0) { throw "WiX candle.exe failed with exit $LASTEXITCODE" }
             & "$env:WIX\bin\light.exe" -ext WixUIExtension -out dist-windows\Gravitation-Windows-x86_64.msi dist-windows\main.wixobj
+            if ($LASTEXITCODE -ne 0) { throw "WiX light.exe failed with exit $LASTEXITCODE" }
             Remove-Item dist-windows\main.wixobj -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path dist-windows\Gravitation-Windows-x86_64.msi)) {
+              throw "WiX finished without producing dist-windows\Gravitation-Windows-x86_64.msi"
+            }
           } else {
-            Write-Host "WiX toolset not found on runner; uploaded standalone .exe, .pdb, and portable .zip."
+            Write-Host "::warning::WiX toolset not found on runner; uploaded standalone .exe, .pdb, and portable .zip without .msi."
           }
 
       - name: Upload native Windows build
@@ -623,21 +676,23 @@ jobs:
 
       - name: Build native Linux x86_64 binary (Chromebook Crostini)
         env:
-          GRAVITATION_APP_VERSION: "2.0.${{ github.run_number }}"
+          GRAVITATION_APP_VERSION: "${{ needs.detect.outputs.app_version }}"
           GRAVITATION_BUILD_SHA: "${{ github.sha }}"
           GRAVITATION_RUN_ID: "${{ github.run_id }}"
+          GRAVITATION_BUILT_AT: "${{ needs.detect.outputs.built_at }}"
         run: |
-          export GRAVITATION_BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           cargo build -p gravitation-desktop --release --features linux-audio
 
       - name: Package ChromeOS Crostini .deb installer
+        env:
+          APP_VERSION: "${{ needs.detect.outputs.app_version }}"
         run: |
           mkdir -p dist-linux pkg-deb/DEBIAN pkg-deb/usr/bin pkg-deb/usr/share/applications pkg-deb/usr/share/icons/hicolor/128x128/apps
           cp target/release/gravitation dist-linux/gravitation
           cp target/release/gravitation pkg-deb/usr/bin/gravitation
           chmod 755 pkg-deb/usr/bin/gravitation
           cp assets/icons/128x128.png pkg-deb/usr/share/icons/hicolor/128x128/apps/gravitation.png
-          DEB_VERSION="2.0.${GITHUB_RUN_NUMBER}"
+          DEB_VERSION="${APP_VERSION}"
           DEB_FILENAME="gravitation_${DEB_VERSION}_amd64.deb"
           cat > pkg-deb/DEBIAN/control <<EOF
           Package: gravitation
@@ -704,18 +759,32 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
+      - name: Run Android Java updater unit & loopback HTTP tests
+        run: |
+          TMP_JAVA_OUT="$(mktemp -d)"
+          trap 'rm -rf "${TMP_JAVA_OUT}"' EXIT
+          javac -d "${TMP_JAVA_OUT}" \
+            apps/android-native/android/app/src/main/java/app/gravitation/mobile/UpdateHttpPolicy.java \
+            apps/android-native/tests/UpdateHttpPolicyTest.java
+          java -cp "${TMP_JAVA_OUT}" app.gravitation.mobile.UpdateHttpPolicyTest
+
       - name: Cross-compile native Rust libraries (arm64-v8a, armeabi-v7a, x86_64)
         env:
-          GRAVITATION_APP_VERSION: "2.0.${{ github.run_number }}"
+          GRAVITATION_APP_VERSION: "${{ needs.detect.outputs.app_version }}"
           GRAVITATION_BUILD_SHA: "${{ github.sha }}"
           GRAVITATION_RUN_ID: "${{ github.run_id }}"
+          GRAVITATION_BUILT_AT: "${{ needs.detect.outputs.built_at }}"
         run: |
-          export GRAVITATION_BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           cargo ndk -P 26 -t arm64-v8a -t armeabi-v7a -t x86_64 -o apps/android-native/android/app/src/main/jniLibs build --release -p gravitation-android
 
       - name: Assemble zero-WebView multi-ABI Android APK
         working-directory: apps/android-native/android
         env:
+          BUILD_NUMBER: "${{ needs.detect.outputs.build_number }}"
+          APP_VERSION: "${{ needs.detect.outputs.app_version }}"
+          BUILD_SHA: "${{ github.sha }}"
+          RUN_ID: "${{ github.run_id }}"
+          BUILT_AT: "${{ needs.detect.outputs.built_at }}"
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           GRAVITATION_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           GRAVITATION_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -727,12 +796,24 @@ jobs:
             printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/release.jks"
             chmod 600 "${RUNNER_TEMP}/release.jks"
             export GRAVITATION_KEYSTORE_PATH="${RUNNER_TEMP}/release.jks"
-            ./gradlew assembleRelease -PgravitationVersionCode="${GITHUB_RUN_NUMBER}" -PgravitationVersionName="2.0.${GITHUB_RUN_NUMBER}"
+            ./gradlew assembleRelease \
+              -PgravitationVersionCode="${BUILD_NUMBER}" \
+              -PgravitationVersionName="${APP_VERSION}" \
+              -PgravitationBuildSha="${BUILD_SHA}" \
+              -PgravitationRunId="${RUN_ID}" \
+              -PgravitationBuiltAt="${BUILT_AT}"
             cp app/build/outputs/apk/release/app-release.apk ../../../gravitation-fire-hd10-chromebook-native.apk
+            echo "release" > ../../../android-signing-mode.txt
           else
-            echo "::notice::ANDROID_KEYSTORE_* secrets not configured yet — assembling debug-signed APK"
-            ./gradlew assembleDebug -PgravitationVersionCode="${GITHUB_RUN_NUMBER}" -PgravitationVersionName="2.0.${GITHUB_RUN_NUMBER}"
+            echo "::warning::ANDROID_KEYSTORE_* secrets not configured yet — assembling debug-signed APK (ephemeral key prevents in-place sideload upgrades across CI runs)"
+            ./gradlew assembleDebug \
+              -PgravitationVersionCode="${BUILD_NUMBER}" \
+              -PgravitationVersionName="${APP_VERSION}" \
+              -PgravitationBuildSha="${BUILD_SHA}" \
+              -PgravitationRunId="${RUN_ID}" \
+              -PgravitationBuiltAt="${BUILT_AT}"
             cp app/build/outputs/apk/debug/app-debug.apk ../../../gravitation-fire-hd10-chromebook-native.apk
+            echo "debug" > ../../../android-signing-mode.txt
           fi
 
       - name: Clean up temporary Android keystore
@@ -745,7 +826,9 @@ jobs:
         with:
           name: gravitation-fire-hd10-chromebook-apk
           retention-days: 1
-          path: gravitation-fire-hd10-chromebook-native.apk
+          path: |
+            gravitation-fire-hd10-chromebook-native.apk
+            android-signing-mode.txt
 
   ci-gate:
     name: CI Gate

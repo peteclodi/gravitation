@@ -167,7 +167,7 @@ test('desktop renders non-blank moon thumbnails, >=24px jpl-btn, Y hotkey, and E
   expect(tracker.errors).toEqual([]);
 });
 
-test('supports Dark & Light theme switching with WCAG 2.2 AA contrast and consistent Help dialog', async ({
+test('renders dark-only Help dialog, release build datetime, /version.json, and self-cleaning ngsw-worker.js', async ({
   page,
 }) => {
   const tracker = trackErrors(page);
@@ -178,6 +178,7 @@ test('supports Dark & Light theme switching with WCAG 2.2 AA contrast and consis
     await page.goto(routePath, { waitUntil: 'domcontentloaded' });
     if (routePath === '/') {
       await expect(page.locator('canvas')).toBeVisible({ timeout: 25_000 });
+      await expect(page.locator('.release-badge')).toBeVisible();
     } else {
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     }
@@ -188,17 +189,33 @@ test('supports Dark & Light theme switching with WCAG 2.2 AA contrast and consis
 
     const dialog = page.getByRole('dialog', { name: /Help & Keyboard Shortcuts/i });
     await expect(dialog).toBeVisible();
-    await dialog.getByRole('button', { name: /^Light$/i }).click();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(dialog.locator('.release-meta')).toContainText(/Built /);
+    await expect(dialog.getByRole('button', { name: /^Light$/i })).toHaveCount(0);
     await dialog.getByRole('button', { name: /Close help dialog/i }).click();
     await expect(dialog).toBeHidden();
 
-    const lightAxe = await new AxeBuilder({ page })
+    const axeResults = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])
       .options({ rules: { 'color-contrast': { enabled: true } } })
       .analyze();
-    expect(formatViolations(lightAxe.violations)).toEqual([]);
+    expect(formatViolations(axeResults.violations)).toEqual([]);
   }
+
+  const versionRes = await page.request.get('/version.json');
+  expect(versionRes.ok()).toBe(true);
+  const versionJson = (await versionRes.json()) as {
+    schemaVersion?: number;
+    appVersion?: string;
+    builtAt?: string;
+  };
+  expect(versionJson.schemaVersion).toBe(1);
+  expect(typeof versionJson.appVersion).toBe('string');
+  expect(typeof versionJson.builtAt).toBe('string');
+
+  const swRes = await page.request.get('/ngsw-worker.js');
+  expect(swRes.ok()).toBe(true);
+  const swText = await swRes.text();
+  expect(swText).toContain('unregister');
 
   expect(tracker.cspViolations).toEqual([]);
   expect(tracker.errors).toEqual([]);
