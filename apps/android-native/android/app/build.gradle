@@ -20,11 +20,11 @@ def escapeBuildConfigString = { value ->
     String.valueOf(value).replace("\\", "\\\\").replace("\"", "\\\"")
 }
 
-def keystorePath = System.getenv("GRAVITATION_KEYSTORE_PATH")
-def keystorePassword = System.getenv("GRAVITATION_KEYSTORE_PASSWORD")
-def keyAlias = System.getenv("GRAVITATION_KEY_ALIAS")
-def keyPassword = System.getenv("GRAVITATION_KEY_PASSWORD")
-def hasReleaseKeystore = keystorePath && new File(keystorePath).isFile() && keystorePassword && keyAlias && keyPassword
+def gravKeystorePath = System.getenv("GRAVITATION_KEYSTORE_PATH")
+def gravKeystorePassword = System.getenv("GRAVITATION_KEYSTORE_PASSWORD")
+def gravKeyAlias = System.getenv("GRAVITATION_KEY_ALIAS")
+def gravKeyPassword = System.getenv("GRAVITATION_KEY_PASSWORD")
+def hasReleaseKeystore = gravKeystorePath && new File(gravKeystorePath).isFile() && gravKeystorePassword && gravKeyAlias && gravKeyPassword
 
 android {
     namespace = "app.gravitation.mobile"
@@ -53,10 +53,10 @@ android {
     if (hasReleaseKeystore) {
         signingConfigs {
             release {
-                storeFile file(keystorePath)
-                storePassword keystorePassword
-                keyAlias keyAlias
-                keyPassword keyPassword
+                storeFile = file(gravKeystorePath)
+                storePassword = gravKeystorePassword
+                keyAlias = gravKeyAlias
+                keyPassword = gravKeyPassword
             }
         }
     }
