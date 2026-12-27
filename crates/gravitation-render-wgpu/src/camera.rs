@@ -113,9 +113,13 @@ impl OrbitCamera {
 
     pub fn to_render_view(&self, aspect: f32) -> CameraRenderView {
         let safe_aspect = aspect.max(0.1);
-        let eye_world = self.eye_world_au();
-        let rel_eye_d = eye_world - self.focus_origin_au;
-        let eye_rel = GlVec3::new(rel_eye_d.x as f32, rel_eye_d.y as f32, rel_eye_d.z as f32);
+        let (sin_p, cos_p) = self.pitch_rad.sin_cos();
+        let (sin_y, cos_y) = self.yaw_rad.sin_cos();
+        let eye_rel = GlVec3::new(
+            (self.distance_au * cos_p * sin_y) as f32,
+            (-self.distance_au * cos_p * cos_y) as f32,
+            (self.distance_au * sin_p) as f32,
+        );
         let forward = (-eye_rel).normalize_or(GlVec3::Y);
         let right = forward.cross(GlVec3::Z).normalize_or(GlVec3::X);
         let up = right.cross(forward).normalize_or(GlVec3::Z);

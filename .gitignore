@@ -28,6 +28,7 @@ firebase-debug.*.log
 ui-debug.log
 
 # Environment & secrets
+.certs/
 .env
 .env.local
 .env.*.local

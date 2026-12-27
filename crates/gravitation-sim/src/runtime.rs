@@ -80,6 +80,7 @@ pub struct SimRuntime {
     preview_comoving_f32: Vec<f32>,
     preview_world_f32: Vec<f32>,
     preview_elements_f64: [f64; PREVIEW_ELEMENTS_LEN],
+    body_pos_scratch_f64: [f64; 3],
     event_seed: u64,
     skip_cpu_galaxy_particles: bool,
 }
@@ -105,6 +106,7 @@ impl SimRuntime {
             preview_comoving_f32: Vec::new(),
             preview_world_f32: Vec::new(),
             preview_elements_f64: [0.0; PREVIEW_ELEMENTS_LEN],
+            body_pos_scratch_f64: [0.0; 3],
             event_seed: 0xA5A5_5A5A_1234_5678,
             skip_cpu_galaxy_particles: false,
         };
@@ -830,6 +832,27 @@ impl SimRuntime {
 
     pub fn preview_elements_f64(&self) -> &[f64; PREVIEW_ELEMENTS_LEN] {
         &self.preview_elements_f64
+    }
+
+    pub fn body_position_f64(&self, id: u64) -> Option<Vec3> {
+        self.sim
+            .bodies()
+            .iter()
+            .find(|b| b.id == id)
+            .map(|b| b.position)
+    }
+
+    pub fn write_body_position_f64(&mut self, id: u64) -> bool {
+        if let Some(pos) = self.body_position_f64(id) {
+            self.body_pos_scratch_f64 = [pos.x, pos.y, pos.z];
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn body_pos_scratch_f64(&self) -> &[f64; 3] {
+        &self.body_pos_scratch_f64
     }
 
     pub fn particle_stride() -> usize {

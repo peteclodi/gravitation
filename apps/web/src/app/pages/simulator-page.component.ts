@@ -3,7 +3,6 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
-  HostListener,
   inject,
   OnDestroy,
   viewChild,
@@ -33,8 +32,12 @@ const SHORTCUT_KINDS: Readonly<Record<string, BodyKind>> = {
 
 @Component({
   selector: 'app-simulator-page',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(window:keydown)': 'onKeyDown($event)',
+    '(window:keyup)': 'onKeyUp($event)',
+    '(window:blur)': 'onWindowBlur()',
+  },
   imports: [
     TopBarComponent,
     ObjectRosterComponent,
@@ -211,7 +214,6 @@ export class SimulatorPageComponent implements OnDestroy {
     this.store.dispose();
   }
 
-  @HostListener('window:keydown', ['$event'])
   protected onKeyDown(event: KeyboardEvent): void {
     const target = event.target as HTMLElement | null;
     if (
@@ -292,7 +294,6 @@ export class SimulatorPageComponent implements OnDestroy {
     }
   }
 
-  @HostListener('window:keyup', ['$event'])
   protected onKeyUp(event: KeyboardEvent): void {
     if (event.code === 'Space' && this.spacePanHeld) {
       this.spacePanHeld = false;
@@ -303,7 +304,6 @@ export class SimulatorPageComponent implements OnDestroy {
     }
   }
 
-  @HostListener('window:blur')
   protected onWindowBlur(): void {
     if (this.spacePanHeld) {
       this.spacePanHeld = false;

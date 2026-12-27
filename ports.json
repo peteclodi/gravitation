@@ -1,0 +1,14 @@
+{
+  "project": "gravitation",
+  "apps": {
+    "frontend": {
+      "role": "frontend",
+      "port": 4304,
+      "aiPort": 4604,
+      "protocol": "https",
+      "host": "127.0.0.1",
+      "envVar": "PORT",
+      "backendEnvVar": "BE_PORT"
+    }
+  }
+}

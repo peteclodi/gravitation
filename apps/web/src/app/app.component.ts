@@ -4,7 +4,6 @@ import { PwaUpdateService } from './state/pwa-update.service';
 
 @Component({
   selector: 'app-root',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [RouterOutlet],
   template: `

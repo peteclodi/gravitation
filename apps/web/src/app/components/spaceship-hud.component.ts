@@ -12,7 +12,6 @@ interface RadarBlip {
 
 @Component({
   selector: 'app-spaceship-hud',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (store.telemetry(); as t) {

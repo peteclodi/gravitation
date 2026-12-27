@@ -3,7 +3,6 @@ import { GravitationStore } from '../state/gravitation.store';
 
 @Component({
   selector: 'app-conservation-hud',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (store.telemetry()?.overlays?.showConservationHud && store.conservationView(); as c) {

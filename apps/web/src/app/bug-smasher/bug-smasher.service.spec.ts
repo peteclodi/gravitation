@@ -8,7 +8,13 @@ vi.hoisted(() => {
   }
 });
 
-import { CaptureTargetKind, WasmCapture, WidgetCorner, WidgetTheme } from '@bug-smasher/web-sdk';
+import {
+  CaptureTargetKind,
+  mountBugSmasherWidget,
+  WasmCapture,
+  WidgetCorner,
+  WidgetTheme,
+} from '@bug-smasher/web-sdk';
 import {
   BodyKind,
   OrbitClassification,
@@ -21,7 +27,9 @@ import {
 import {
   createCelestialObjectProvider,
   createGravitationWasmBridge,
+  loadWidgetMountFn,
   resolveBugSmasherRuntimeConfig,
+  validateSdkBundleUrl,
 } from './bug-smasher-bridge';
 
 const MOCK_BODIES: readonly ProjectedBodyBounds[] = [
@@ -214,11 +222,66 @@ describe('Gravitation Bug Smasher integration', () => {
       'https://bug-smasher-ce9fb.web.app/sdk/bug-smasher-web-sdk.mjs',
     );
 
-    const badSdk = await resolveBugSmasherRuntimeConfig(undefined, {
-      endpoint: 'http://127.0.0.1:4310',
-      ingestKey: 'bsk_live_test_key',
-      sdkBundleUrl: 'javascript:alert(1)',
-    });
-    expect(badSdk?.sdkBundleUrl).toBeUndefined();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const badSdk = await resolveBugSmasherRuntimeConfig(undefined, {
+        endpoint: 'http://127.0.0.1:4310',
+        ingestKey: 'bsk_live_test_key',
+        sdkBundleUrl: 'javascript:alert(1)',
+      });
+      expect(badSdk?.sdkBundleUrl).toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('enforces the sdkBundleUrl allowlist and warns instead of failing silently', async () => {
+    expect(validateSdkBundleUrl('/sdk/bug-smasher-web-sdk.mjs')).toBe(
+      '/sdk/bug-smasher-web-sdk.mjs',
+    );
+    expect(
+      validateSdkBundleUrl('https://bug-smasher-ce9fb.web.app/sdk/bug-smasher-web-sdk.mjs'),
+    ).toBe('https://bug-smasher-ce9fb.web.app/sdk/bug-smasher-web-sdk.mjs');
+
+    const rejectedUrls = [
+      'http://bug-smasher-ce9fb.web.app/sdk/bug-smasher-web-sdk.mjs',
+      'http://127.0.0.1:4310/sdk/bug-smasher-web-sdk.mjs',
+      'https://evil.example/x.mjs',
+      'https://bug-smasher-ce9fb.web.app/other.mjs',
+      'https://bug-smasher-ce9fb.web.app/sdk/../other.mjs',
+      'https://user:pass@bug-smasher-ce9fb.web.app/sdk/bug-smasher-web-sdk.mjs',
+      '//evil.example/x.mjs',
+      '/\\evil.example/x.mjs',
+      'javascript:alert(1)',
+      'data:text/javascript,alert(1)',
+      'blob:https://gravitation-8f550.web.app/1234',
+    ];
+
+    for (const url of rejectedUrls) {
+      expect(validateSdkBundleUrl(url), `expected rejection for ${url}`).toBeNull();
+    }
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      for (const url of ['https://evil.example/x.mjs', 'http://127.0.0.1:4310/x.mjs']) {
+        const cfg = await resolveBugSmasherRuntimeConfig(undefined, {
+          endpoint: 'https://bug-smasher-ce9fb.web.app',
+          ingestKey: 'bsk_live_test_key',
+          sdkBundleUrl: url,
+        });
+        expect(cfg?.sdkBundleUrl).toBeUndefined();
+
+        const mountFn = await loadWidgetMountFn(url);
+        expect(mountFn).toBe(mountBugSmasherWidget);
+      }
+      expect(warnSpy).toHaveBeenCalledTimes(4);
+
+      const fallbackMountFn = await loadWidgetMountFn('/nonexistent-sdk/bug-smasher-web-sdk.mjs');
+      expect(fallbackMountFn).toBe(mountBugSmasherWidget);
+      expect(warnSpy).toHaveBeenCalledTimes(5);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

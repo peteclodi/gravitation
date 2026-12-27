@@ -4,7 +4,6 @@ import { GravitationStore } from '../state/gravitation.store';
 
 @Component({
   selector: 'app-relativity-lab',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (store.labOpen() && store.telemetry(); as t) {

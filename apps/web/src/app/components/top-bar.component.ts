@@ -7,7 +7,6 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
 
 @Component({
   selector: 'app-top-bar',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [RouterLink],
   template: `

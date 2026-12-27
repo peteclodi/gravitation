@@ -338,6 +338,14 @@ impl WasmSimulation {
     pub fn preview_elements_ptr(&self) -> usize {
         self.inner.preview_elements_f64().as_ptr() as usize
     }
+
+    pub fn write_body_position_f64(&mut self, id: u32) -> bool {
+        self.inner.write_body_position_f64(u64::from(id))
+    }
+
+    pub fn body_pos_f64_ptr(&self) -> usize {
+        self.inner.body_pos_scratch_f64().as_ptr() as usize
+    }
 }
 
 #[cfg(test)]

@@ -201,6 +201,14 @@ export class WasmSimulationAdapter implements SimulationPort {
     this.sim.sync_render_buffers(origin.x, origin.y, origin.z);
   }
 
+  public getBodyPosition(id: number): Vec3Data | null {
+    if (!this.sim.write_body_position_f64(id)) {
+      return null;
+    }
+    const view = this.f64View(this.sim.body_pos_f64_ptr(), 3);
+    return { x: view[0] ?? 0, y: view[1] ?? 0, z: view[2] ?? 0 };
+  }
+
   public getBodyBufferView(): Float32Array {
     return this.f32View(this.sim.render_buffer_ptr(), this.sim.render_buffer_len());
   }
