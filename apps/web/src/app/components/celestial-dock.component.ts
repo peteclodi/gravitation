@@ -1,4 +1,12 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import {
+  afterNextRender,
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  inject,
+  OnDestroy,
+  viewChild,
+} from '@angular/core';
 import { BodyKind, CatalogTab, FlightMode } from '@gravitation/engine/core';
 import { GravitationStore } from '../state/gravitation.store';
 
@@ -7,7 +15,7 @@ import { GravitationStore } from '../state/gravitation.store';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (store.telemetry()?.flightMode !== flightEnum.Spaceship) {
-      <div class="dock-wrap">
+      <div #dockWrap class="dock-wrap">
         @if (store.armedEntry(); as armed) {
           <div class="hud-panel placement-banner" role="status" aria-live="polite">
             <span
@@ -570,6 +578,33 @@ import { GravitationStore } from '../state/gravitation.store';
         pointer-events: none;
       }
 
+      .thumb-nebula {
+        background: radial-gradient(
+          circle at 38% 42%,
+          rgba(255, 224, 245, 0.96) 0%,
+          rgba(255, 94, 168, 0.85) 28%,
+          rgba(76, 242, 255, 0.58) 54%,
+          rgba(94, 56, 255, 0.34) 76%,
+          transparent 92%
+        );
+        box-shadow:
+          0 0 10px rgba(255, 94, 168, 0.55),
+          0 0 16px rgba(76, 242, 255, 0.35);
+      }
+      .thumb-protostar {
+        background: radial-gradient(
+          circle at 46% 46%,
+          #fff5d1 0%,
+          #ffb347 26%,
+          #e85a2a 54%,
+          rgba(165, 42, 62, 0.38) 76%,
+          transparent 92%
+        );
+        box-shadow:
+          0 0 10px rgba(255, 138, 60, 0.72),
+          inset 0 0 0 1.5px rgba(255, 180, 110, 0.4);
+      }
+
       .chip-text {
         display: flex;
         flex-direction: column;
@@ -648,10 +683,51 @@ import { GravitationStore } from '../state/gravitation.store';
     `,
   ],
 })
-export class CelestialDockComponent {
+export class CelestialDockComponent implements OnDestroy {
   protected readonly store = inject(GravitationStore);
   protected readonly tabEnum = CatalogTab;
   protected readonly flightEnum = FlightMode;
+  private readonly dockWrapRef = viewChild<ElementRef<HTMLElement>>('dockWrap');
+  private resizeObserver: ResizeObserver | null = null;
+  private readonly handleWindowResize = (): void => {
+    this.syncBottomOffset();
+  };
+
+  public constructor() {
+    afterNextRender(() => {
+      if (typeof ResizeObserver !== 'undefined') {
+        this.resizeObserver = new ResizeObserver(() => this.syncBottomOffset());
+        const el = this.dockWrapRef()?.nativeElement;
+        if (el !== undefined) {
+          this.resizeObserver.observe(el);
+        }
+      }
+      window.addEventListener('resize', this.handleWindowResize);
+      this.syncBottomOffset();
+    });
+  }
+
+  public ngOnDestroy(): void {
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('resize', this.handleWindowResize);
+    }
+  }
+
+  private syncBottomOffset(): void {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    const el = this.dockWrapRef()?.nativeElement;
+    if (el === undefined) {
+      document.documentElement.style.setProperty('--hud-bottom-offset', '16px');
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    const offsetPx = rect.height > 0 ? Math.ceil(rect.height + 16) : 16;
+    document.documentElement.style.setProperty('--hud-bottom-offset', `${offsetPx}px`);
+  }
 
   protected thumbClass(kind: BodyKind): string {
     switch (kind) {
@@ -701,6 +777,10 @@ export class CelestialDockComponent {
         return 'thumb-callisto';
       case BodyKind.Titan:
         return 'thumb-titan';
+      case BodyKind.Nebula:
+        return 'thumb-nebula';
+      case BodyKind.Protostar:
+        return 'thumb-protostar';
       case BodyKind.Custom:
         return 'thumb-moon';
     }

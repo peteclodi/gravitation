@@ -582,6 +582,7 @@ impl TestParticleCloud {
         let mut cached_pos = Vec3::ZERO;
         let mut cached_vel = Vec3::ZERO;
         let mut cached_found = false;
+        let mut any_host_lost = false;
         for i in 0..count {
             let hid = self.host_id[i];
             if hid == 0 {
@@ -625,16 +626,58 @@ impl TestParticleCloud {
                 self.vel[b3 + 1] = cached_vel.y + lvy * cos_tilt;
                 self.vel[b3 + 2] = cached_vel.z + lvy * sin_tilt;
             } else {
-                // Host destroyed or merged: release ring particle as free N-body debris.
-                self.host_id[i] = 0;
-                has_free = true;
+                // Host destroyed or merged: prune ring particles instead of flooding free Verlet debris.
+                self.host_id[i] = u64::MAX;
+                any_host_lost = true;
             }
         }
 
-        // 2. Symplectic kick-drift-kick Verlet with adaptive substepping for free debris.
+        if any_host_lost {
+            let mut write = 0_usize;
+            for read in 0..self.temp_norm.len() {
+                if self.host_id[read] == u64::MAX {
+                    continue;
+                }
+                if write != read {
+                    let r3 = read * 3;
+                    let w3 = write * 3;
+                    self.pos[w3] = self.pos[r3];
+                    self.pos[w3 + 1] = self.pos[r3 + 1];
+                    self.pos[w3 + 2] = self.pos[r3 + 2];
+                    self.vel[w3] = self.vel[r3];
+                    self.vel[w3 + 1] = self.vel[r3 + 1];
+                    self.vel[w3 + 2] = self.vel[r3 + 2];
+                    self.temp_norm[write] = self.temp_norm[read];
+                    self.host_id[write] = self.host_id[read];
+                    self.ring_r[write] = self.ring_r[read];
+                    self.ring_theta[write] = self.ring_theta[read];
+                    self.ring_z[write] = self.ring_z[read];
+                    self.ring_omega[write] = self.ring_omega[read];
+                    self.ring_tilt[write] = self.ring_tilt[read];
+                }
+                write += 1;
+            }
+            self.pos.truncate(write * 3);
+            self.vel.truncate(write * 3);
+            self.temp_norm.truncate(write);
+            self.host_id.truncate(write);
+            self.ring_r.truncate(write);
+            self.ring_theta.truncate(write);
+            self.ring_z.truncate(write);
+            self.ring_omega.truncate(write);
+            self.ring_tilt.truncate(write);
+            self.render_f32.truncate(write * PARTICLE_STRIDE);
+        }
+
+        let count = self.len();
+        if count == 0 {
+            return;
+        }
+
+        // 2. Symplectic kick-drift-kick Verlet with bounded substepping (<= 4) for free debris.
         if has_free {
             let mut substeps = 2_usize;
-            while (dt_days.abs() / substeps as f64) > 0.015 && substeps < 24 {
+            while (dt_days.abs() / substeps as f64) > 0.125 && substeps < 4 {
                 substeps += 1;
             }
             let dt = dt_days / substeps as f64;

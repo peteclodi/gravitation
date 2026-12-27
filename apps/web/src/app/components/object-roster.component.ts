@@ -60,22 +60,17 @@ import { GravitationStore } from '../state/gravitation.store';
     `
       .roster {
         position: fixed;
-        top: 64px;
+        top: var(--hud-top-offset, 64px);
         left: max(12px, env(safe-area-inset-left));
         width: 222px;
-        max-height: calc(100vh - 280px);
+        max-height: calc(
+          100vh - var(--hud-top-offset, 64px) - max(var(--hud-bottom-offset, 140px), 124px) - 8px
+        );
         padding: 8px 10px;
         display: flex;
         flex-direction: column;
         gap: 6px;
         z-index: 22;
-      }
-
-      @media (max-width: 1460px) {
-        .roster {
-          top: 110px;
-          max-height: calc(100vh - 320px);
-        }
       }
 
       .roster-head {
@@ -189,10 +184,12 @@ import { GravitationStore } from '../state/gravitation.store';
 
       @media (max-width: 1024px), (max-height: 540px) {
         .roster {
-          top: max(56px, calc(env(safe-area-inset-top) + 48px));
+          top: var(--hud-top-offset, 56px);
           left: max(8px, env(safe-area-inset-left));
           width: min(240px, calc(100vw - 16px));
-          max-height: calc(100vh - 140px);
+          max-height: calc(
+            100vh - var(--hud-top-offset, 56px) - var(--hud-bottom-offset, 120px) - 8px
+          );
           z-index: 30;
         }
       }

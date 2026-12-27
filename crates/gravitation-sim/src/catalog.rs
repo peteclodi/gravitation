@@ -12,6 +12,7 @@ pub enum BodyCategory {
     Planet,
     Moon,
     Probe,
+    Nebula,
 }
 
 /// Static display and asset metadata for a `BodyKind`.
@@ -45,7 +46,7 @@ pub struct ScenarioDescriptor {
     pub default_c_scale: f64,
 }
 
-const CATALOG_ENTRIES: [BodyCatalogEntry; 24] = [
+const CATALOG_ENTRIES: [BodyCatalogEntry; 26] = [
     BodyCatalogEntry {
         kind: BodyKind::BlueGiant,
         name: "Blue Giant",
@@ -421,6 +422,40 @@ const CATALOG_ENTRIES: [BodyCatalogEntry; 24] = [
         dock_primary: false,
     },
     BodyCatalogEntry {
+        kind: BodyKind::Nebula,
+        name: "Nebula",
+        short_name: "Nebula",
+        category: BodyCategory::Nebula,
+        mass_label: "0.15 M☉",
+        radius_label: "Gas Cloud",
+        fact_card:
+            "Ionized emission gas cloud birthed by massive collisions; accretes into protostars.",
+        accent_rgb: [0.96, 0.42, 0.78],
+        texture_key: None,
+        has_clouds: false,
+        has_rings: false,
+        emissive_strength: 1.8,
+        exhibit_radius_au: 0.22,
+        dock_primary: false,
+    },
+    BodyCatalogEntry {
+        kind: BodyKind::Protostar,
+        name: "Protostar",
+        short_name: "Protostar",
+        category: BodyCategory::Star,
+        mass_label: "0.18 M☉",
+        radius_label: "1.8 R☉",
+        fact_card:
+            "Contracting young star glowing in infrared; accretes mass into a main-sequence star.",
+        accent_rgb: [1.0, 0.62, 0.28],
+        texture_key: None,
+        has_clouds: false,
+        has_rings: false,
+        emissive_strength: 2.5,
+        exhibit_radius_au: 0.11,
+        dock_primary: false,
+    },
+    BodyCatalogEntry {
         kind: BodyKind::Custom,
         name: "Custom Body",
         short_name: "Custom",
@@ -518,12 +553,12 @@ pub fn catalog_entry(kind: BodyKind) -> &'static BodyCatalogEntry {
     CATALOG_ENTRIES
         .iter()
         .find(|entry| entry.kind == kind)
-        .unwrap_or(&CATALOG_ENTRIES[23])
+        .unwrap_or(&CATALOG_ENTRIES[25])
 }
 
 /// All spawnable catalog entries (excludes `Custom`).
 pub fn dock_catalog() -> &'static [BodyCatalogEntry] {
-    &CATALOG_ENTRIES[..23]
+    &CATALOG_ENTRIES[..25]
 }
 
 /// All 8 built-in scenario descriptors.

@@ -1,7 +1,7 @@
 use crate::body::{Body, BodyKind};
 use crate::config::PhysicsConfig;
 use crate::units::{
-    km_to_au, schwarzschild_radius_au, AU_METERS, CMB_TEMP_K, SOLAR_LUMINOSITY_W, SOLAR_MASS_KG,
+    km_to_au, schwarzschild_radius_au, AU_METERS, CMB_TEMP_K, G, SOLAR_LUMINOSITY_W, SOLAR_MASS_KG,
     SOLAR_RADIUS_AU, STEFAN_BOLTZMANN_SI,
 };
 use crate::vec3::Vec3;
@@ -55,8 +55,10 @@ fn maybe_evolve_body(body: &mut Body, c: f64) -> Option<(BodyKind, BodyKind, boo
         {
             (BodyKind::RedDwarf, false)
         }
-        BodyKind::RedDwarf if m >= 0.6 => (BodyKind::Sun, false),
-        BodyKind::Sun if m >= 4.5 => (BodyKind::BlueGiant, false),
+        BodyKind::Nebula if m >= 0.08 => (BodyKind::Protostar, false),
+        BodyKind::Protostar | BodyKind::Sun if m >= 4.5 => (BodyKind::BlueGiant, false),
+        BodyKind::Protostar | BodyKind::RedDwarf if m >= 0.6 => (BodyKind::Sun, false),
+        BodyKind::Protostar if m >= 0.22 => (BodyKind::RedDwarf, false),
         BodyKind::WhiteDwarf if m >= 2.5 => (BodyKind::BlackHole, true),
         BodyKind::WhiteDwarf if m >= 1.44 => (BodyKind::Magnetar, true),
         BodyKind::NeutronStar | BodyKind::Pulsar | BodyKind::Magnetar if m >= 2.5 => {
@@ -69,6 +71,14 @@ fn maybe_evolve_body(body: &mut Body, c: f64) -> Option<(BodyKind, BodyKind, boo
     body.kind = to_kind;
     body.name = to_kind.default_name().to_string();
     match to_kind {
+        BodyKind::Protostar => {
+            body.radius = (1.6 * SOLAR_RADIUS_AU).max(body.radius.min(2.2 * SOLAR_RADIUS_AU));
+            body.luminosity_solar = 0.35;
+            body.effective_temp_k = 4_200.0;
+            body.spin_period_days = 4.5;
+            body.magnetic_tilt_rad = 0.35;
+            body.is_fluid = true;
+        }
         BodyKind::RedDwarf => {
             body.luminosity_solar = 0.008;
             body.effective_temp_k = 3_100.0;
@@ -112,6 +122,7 @@ pub fn compute_roche_limit_au(primary: &Body, satellite: &Body) -> Option<f64> {
         || satellite.mass >= primary.mass
         || satellite.is_compact()
         || satellite.is_star()
+        || satellite.is_nebula()
         || satellite.kind == BodyKind::AtomicClockProbe
     {
         return None;
@@ -201,10 +212,35 @@ pub fn resolve_interactions(
                             * SOLAR_MASS_KG
                             * (AU_METERS / crate::units::DAY_SECONDS).powi(2);
                         let mass_kg = (m_tot * SOLAR_MASS_KG).max(1.0);
-                        let delta_t = (energy_joules / (mass_kg * 1_000.0)).min(1e6);
+                        let delta_t = (energy_joules / (mass_kg * 1_000.0)).min(25_000.0);
+
+                        let can_emit_remnants = bodies.len() < 40
+                            && survivor.kind != BodyKind::BlackHole
+                            && absorbed.kind != BodyKind::BlackHole
+                            && !survivor.is_nebula()
+                            && !absorbed.is_nebula();
+                        let is_massive_stellar = can_emit_remnants && m1 >= 0.08 && m2 >= 0.05;
+                        let is_massive_gas_giant = can_emit_remnants
+                            && !is_massive_stellar
+                            && m1 >= 2e-4
+                            && m2 >= 2e-4
+                            && !survivor.is_star()
+                            && !survivor.is_compact()
+                            && !absorbed.is_star()
+                            && !absorbed.is_compact();
+
+                        let ejecta_total = if is_massive_stellar {
+                            (0.10 * m2).min(0.09 * m_tot)
+                        } else if is_massive_gas_giant {
+                            0.08 * m2
+                        } else {
+                            0.0
+                        };
+                        let remnant_mass = m_tot - ejecta_total;
+                        let mut next_id = bodies.iter().map(|b| b.id).max().unwrap_or(0) + 1;
 
                         let merged = &mut bodies[survivor_idx];
-                        merged.mass = m_tot;
+                        merged.mass = remnant_mass;
                         merged.position = new_pos;
                         merged.velocity = new_vel;
                         merged.radius = new_radius;
@@ -215,7 +251,11 @@ pub fn resolve_interactions(
                             absorbed_id: absorbed.id,
                             position: new_pos,
                             impact_energy,
-                            ejecta_mass: m2 * 0.01,
+                            ejecta_mass: if ejecta_total > 0.0 {
+                                ejecta_total
+                            } else {
+                                m2 * 0.01
+                            },
                         });
 
                         if let Some((from_kind, to_kind, is_supernova)) =
@@ -231,7 +271,90 @@ pub fn resolve_interactions(
                             });
                         }
 
+                        let merged_radius = merged.radius;
+                        let mut spawned: Vec<Body> = Vec::new();
+                        if is_massive_stellar || is_massive_gas_giant {
+                            let sep = survivor.position - absorbed.position;
+                            let impact_axis = if sep.norm_sq() > 1e-18 {
+                                sep.normalize_or_zero()
+                            } else {
+                                Vec3::UNIT_X
+                            };
+                            let perp_raw = Vec3::new(-impact_axis.y, impact_axis.x, 0.0);
+                            let perp_axis = if perp_raw.norm_sq() > 1e-12 {
+                                perp_raw.normalize_or_zero()
+                            } else {
+                                Vec3::UNIT_Y
+                            };
+
+                            if is_massive_stellar {
+                                let r_safe =
+                                    (merged_radius * 6.0).max(0.28 * m_tot.cbrt().max(0.5));
+                                let r_neb = r_safe * 1.15;
+                                let r_proto = r_safe * 1.45;
+                                let m_neb = 0.25 * ejecta_total;
+                                let m_proto = 0.25 * ejecta_total;
+                                let neb_radius =
+                                    (0.045 * m_tot.cbrt().clamp(0.5, 2.5)).clamp(0.03, 0.11);
+                                let proto_radius =
+                                    (1.4 * SOLAR_RADIUS_AU * (m_proto / 0.15).max(0.2).cbrt())
+                                        .clamp(0.4 * SOLAR_RADIUS_AU, 2.2 * SOLAR_RADIUS_AU);
+                                let v_circ_neb = (G * remnant_mass / r_neb).sqrt();
+                                let v_circ_proto = (G * remnant_mass / r_proto).sqrt();
+                                let v_neb_off = perp_axis * (0.75 * v_circ_neb)
+                                    + impact_axis * (0.85 * v_circ_neb);
+                                let v_proto_off = impact_axis * (0.35 * v_circ_proto)
+                                    + perp_axis * (0.95 * v_circ_proto);
+
+                                for sign in [1.0_f64, -1.0_f64] {
+                                    let mut neb = Body::from_preset(
+                                        next_id,
+                                        BodyKind::Nebula,
+                                        new_pos + perp_axis * (sign * r_neb),
+                                        new_vel + v_neb_off * sign,
+                                    );
+                                    next_id += 1;
+                                    neb.mass = m_neb;
+                                    neb.radius = neb_radius;
+                                    spawned.push(neb);
+                                }
+                                for sign in [1.0_f64, -1.0_f64] {
+                                    let mut proto = Body::from_preset(
+                                        next_id,
+                                        BodyKind::Protostar,
+                                        new_pos + impact_axis * (sign * r_proto),
+                                        new_vel + v_proto_off * sign,
+                                    );
+                                    next_id += 1;
+                                    proto.mass = m_proto;
+                                    proto.radius = proto_radius;
+                                    spawned.push(proto);
+                                }
+                            } else {
+                                let r_safe = (merged_radius * 8.0).max(0.08);
+                                let m_neb = 0.5 * ejecta_total;
+                                let neb_radius = (0.025 * (m_tot / 1e-3).cbrt().clamp(0.6, 2.0))
+                                    .clamp(0.015, 0.05);
+                                let v_circ_neb = (G * remnant_mass / r_safe).sqrt();
+                                let v_neb_off = perp_axis * (0.6 * v_circ_neb)
+                                    + impact_axis * (0.9 * v_circ_neb);
+                                for sign in [1.0_f64, -1.0_f64] {
+                                    let mut neb = Body::from_preset(
+                                        next_id,
+                                        BodyKind::Nebula,
+                                        new_pos + perp_axis * (sign * r_safe),
+                                        new_vel + v_neb_off * sign,
+                                    );
+                                    next_id += 1;
+                                    neb.mass = m_neb;
+                                    neb.radius = neb_radius;
+                                    spawned.push(neb);
+                                }
+                            }
+                        }
+
                         bodies.remove(absorbed_idx);
+                        bodies.extend(spawned);
                         mutated = true;
                         continue 'merge_loop;
                     }
@@ -292,7 +415,7 @@ pub fn update_radiative_temperatures(bodies: &mut [Body]) {
         .collect();
 
     for body in bodies.iter_mut() {
-        if body.is_star() || body.is_compact() {
+        if body.is_star() || body.is_compact() || body.is_nebula() {
             continue;
         }
         let mut total_flux = 0.0;

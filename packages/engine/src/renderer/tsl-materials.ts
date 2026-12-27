@@ -621,6 +621,59 @@ export function createBodyMaterial(
       return mat;
     }
 
+    case BodyKind.Nebula: {
+      const mat = new MeshBasicNodeMaterial();
+      mat.transparent = true;
+      mat.depthWrite = false;
+      mat.blending = AdditiveBlending;
+      mat.side = DoubleSide;
+
+      const t = mul(timeUniform, float(0.18));
+      const w1 = sin(add(mul(p.x, float(4.2)), add(mul(p.y, float(3.1)), t)));
+      const w2 = cos(add(mul(p.z, float(5.4)), add(mul(p.x, float(-3.8)), mul(t, float(-0.7)))));
+      const w3 = sin(add(mul(add(p.y, p.z), float(8.6)), mul(t, float(0.55))));
+      const wisps = clamp(
+        add(float(0.52), mul(add(add(w1, w2), mul(w3, float(0.65))), float(0.24))),
+        float(0.0),
+        float(1.0),
+      );
+      const ionMix = clamp(
+        add(float(0.5), mul(sin(add(mul(p.y, float(3.7)), mul(p.z, float(-4.1)))), float(0.5))),
+        float(0.0),
+        float(1.0),
+      );
+      const hAlpha = rgb('#ff5ea8');
+      const oIII = rgb('#4cf2ff');
+      const violet = rgb('#5e38ff');
+      const cloudCol = mix(violet, mix(hAlpha, oIII, ionMix), wisps);
+      const softCore = pow(nDotV, float(1.35));
+      mat.colorNode = mul(cloudCol, add(float(0.55), mul(wisps, float(0.95))));
+      mat.opacityNode = clamp(
+        mul(softCore, mul(add(float(0.35), mul(wisps, float(0.58))), float(0.88))),
+        float(0.0),
+        float(0.92),
+      );
+      return mat;
+    }
+
+    case BodyKind.Protostar: {
+      const mat = new MeshBasicNodeMaterial();
+      const t = mul(timeUniform, float(0.55));
+      const g1 = sin(add(mul(p.x, float(9.5)), t));
+      const g2 = cos(add(mul(p.y, float(11.0)), mul(t, float(-0.8))));
+      const g3 = sin(add(mul(p.z, float(14.0)), mul(t, float(0.65))));
+      const turb = clamp(
+        add(float(0.52), mul(add(add(g1, g2), g3), float(0.22))),
+        float(0.0),
+        float(1.0),
+      );
+      const core = mix(rgb('#c83b1b'), mix(rgb('#ff9e47'), rgb('#fff2c4'), turb), turb);
+      const limbDark = pow(max(nDotV, float(0.02)), float(0.5));
+      const dustRim = mul(rgb('#ff6a5c'), mul(fresnel, float(1.55)));
+      mat.colorNode = add(mul(core, add(float(0.38), mul(limbDark, float(0.82)))), dustRim);
+      return mat;
+    }
+
     case BodyKind.Custom: {
       const mat = new MeshStandardNodeMaterial();
       mat.colorNode = rgb('#d0d8ff');

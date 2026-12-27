@@ -163,7 +163,7 @@ const SHORTCUT_KINDS: Readonly<Record<string, BodyKind>> = {
 
       .event-toast {
         position: fixed;
-        top: 64px;
+        top: var(--hud-top-offset, 64px);
         left: 50%;
         transform: translateX(-50%);
         display: flex;
@@ -176,12 +176,6 @@ const SHORTCUT_KINDS: Readonly<Record<string, BodyKind>> = {
         z-index: 28;
         pointer-events: none;
         animation: toast-in 180ms ease-out;
-      }
-
-      @media (max-width: 1460px) {
-        .event-toast {
-          top: 110px;
-        }
       }
 
       .event-title {

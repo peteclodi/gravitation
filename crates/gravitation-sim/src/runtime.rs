@@ -346,16 +346,6 @@ impl SimRuntime {
                         impact_energy,
                         ejecta_mass,
                     ]);
-                    let spread_speed = (impact_energy.sqrt() * 0.35).clamp(0.008, 0.095);
-                    let ejecta_count = (self.particles.max_particles() / 6).clamp(320, 1_600);
-                    self.particles.spawn_debris_burst(
-                        position,
-                        surv_vel,
-                        spread_speed,
-                        ejecta_count,
-                        1.0,
-                        self.event_seed,
-                    );
                 }
                 SimEvent::RocheDisruption {
                     primary_id,
@@ -422,15 +412,6 @@ impl SimRuntime {
                     if is_supernova {
                         self.gw_ringdown_amp = 1.5;
                         self.gw_ringdown_time = self.sim.time_days();
-                        let burst = (self.particles.max_particles() / 4).clamp(600, 2_400);
-                        self.particles.spawn_debris_burst(
-                            position,
-                            Vec3::ZERO,
-                            0.085,
-                            burst,
-                            1.0,
-                            self.event_seed,
-                        );
                     }
                 }
             }

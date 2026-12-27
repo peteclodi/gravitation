@@ -1738,7 +1738,12 @@ impl GravitationRenderer {
             if entry.emissive_strength > 0.5
                 || matches!(
                     b.kind,
-                    BodyKind::BlackHole | BodyKind::BlueGiant | BodyKind::Sun | BodyKind::Magnetar
+                    BodyKind::BlackHole
+                        | BodyKind::BlueGiant
+                        | BodyKind::Sun
+                        | BodyKind::Magnetar
+                        | BodyKind::Nebula
+                        | BodyKind::Protostar
                 )
             {
                 has_bright_sources = true;

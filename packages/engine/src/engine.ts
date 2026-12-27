@@ -840,7 +840,8 @@ export class GravitationEngine {
             id: this.nextEventBannerId,
             kind: ev.kind,
             title: 'Cosmic Merger',
-            detail: 'Inelastic collision conserved linear momentum & emitted GW ringdown.',
+            detail:
+              'Massive collision conserved momentum & birthed interactive nebulae & protostars.',
             timestampMs: nowMs,
           };
           this.nextEventBannerId += 1;

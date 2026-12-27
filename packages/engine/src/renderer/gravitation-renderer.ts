@@ -546,7 +546,9 @@ export class GravitationRenderer implements RendererPort {
       kind === BodyKind.NeutronStar ||
       kind === BodyKind.Pulsar ||
       kind === BodyKind.Magnetar ||
-      kind === BodyKind.BlackHole;
+      kind === BodyKind.BlackHole ||
+      kind === BodyKind.Nebula ||
+      kind === BodyKind.Protostar;
 
     let lensHalo: Mesh | null = null;
     if (needsLens) {
@@ -624,8 +626,20 @@ export class GravitationRenderer implements RendererPort {
 
     let habitableRing: Mesh | null = null;
     let starLight: PointLight | null = null;
-    if (kind === BodyKind.BlueGiant || kind === BodyKind.Sun || kind === BodyKind.RedDwarf) {
-      const intensity = kind === BodyKind.BlueGiant ? 28 : kind === BodyKind.Sun ? 14 : 6;
+    if (
+      kind === BodyKind.BlueGiant ||
+      kind === BodyKind.Sun ||
+      kind === BodyKind.RedDwarf ||
+      kind === BodyKind.Protostar
+    ) {
+      const intensity =
+        kind === BodyKind.BlueGiant
+          ? 28
+          : kind === BodyKind.Sun
+            ? 14
+            : kind === BodyKind.RedDwarf
+              ? 6
+              : 4;
       starLight = new PointLight(entry.accentHex, intensity, 0, 1.5);
       group.add(starLight);
       habitableRing = new Mesh(this.sharedDiskGeo, createHabitableZoneMaterial());
@@ -800,12 +814,6 @@ export class GravitationRenderer implements RendererPort {
     for (const ev of events) {
       if (ev.kind === SimEventKind.Merger) {
         this.spectacles?.triggerMergerFlash(ev.position, ev.value1, displayScale);
-        if (
-          this.particleComputeMode === ParticleComputeMode.WebGpuCompute &&
-          this.gpuParticles !== null
-        ) {
-          this.gpuParticles.spawnEjectaBurst(ev.position, ev.velocity, ev.value1);
-        }
       } else if (ev.kind === SimEventKind.StellarEvolution) {
         if (ev.velocity.z > 0.5) {
           this.spectacles?.triggerMergerFlash(ev.position, 0.14, displayScale * 2.0);
@@ -979,7 +987,11 @@ export class GravitationRenderer implements RendererPort {
       if (visual.lensHalo !== null) {
         visual.lensHalo.visible = input.overlays.showLensing;
         const haloScale =
-          kind === BodyKind.BlackHole ? displayR * 10.5 * bhMassScale : displayR * 4.4;
+          kind === BodyKind.BlackHole
+            ? displayR * 10.5 * bhMassScale
+            : kind === BodyKind.Nebula
+              ? displayR * 5.2
+              : displayR * 4.4;
         visual.lensHalo.scale.setScalar(haloScale);
         visual.lensHalo.quaternion.copy(this.camera.quaternion);
       }

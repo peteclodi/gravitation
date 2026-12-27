@@ -36,6 +36,8 @@ pub enum BodyKind {
     Ganymede,
     Callisto,
     Titan,
+    Nebula,
+    Protostar,
 }
 
 impl BodyKind {
@@ -65,11 +67,16 @@ impl BodyKind {
             Self::Ganymede => "Ganymede",
             Self::Callisto => "Callisto",
             Self::Titan => "Titan",
+            Self::Nebula => "Nebula",
+            Self::Protostar => "Protostar",
         }
     }
 
     pub const fn is_star(self) -> bool {
-        matches!(self, Self::BlueGiant | Self::Sun | Self::RedDwarf)
+        matches!(
+            self,
+            Self::BlueGiant | Self::Sun | Self::RedDwarf | Self::Protostar
+        )
     }
 
     pub const fn is_compact(self) -> bool {
@@ -77,6 +84,10 @@ impl BodyKind {
             self,
             Self::WhiteDwarf | Self::NeutronStar | Self::Pulsar | Self::BlackHole | Self::Magnetar
         )
+    }
+
+    pub const fn is_nebula(self) -> bool {
+        matches!(self, Self::Nebula)
     }
 }
 
@@ -369,6 +380,23 @@ impl Body {
                 body.axial_tilt_rad = 0.005_24; // ~0.3 deg relative to Saturn equator
                 body.is_fluid = false;
             }
+            BodyKind::Nebula => {
+                body.mass = 0.15;
+                body.radius = 0.06;
+                body.luminosity_solar = 0.04;
+                body.effective_temp_k = 10_000.0;
+                body.spin_period_days = 45.0;
+                body.is_fluid = true;
+            }
+            BodyKind::Protostar => {
+                body.mass = 0.18;
+                body.radius = 1.8 * SOLAR_RADIUS_AU;
+                body.luminosity_solar = 0.35;
+                body.effective_temp_k = 4_200.0;
+                body.spin_period_days = 4.5;
+                body.magnetic_tilt_rad = 0.35;
+                body.is_fluid = true;
+            }
         }
 
         body
@@ -382,6 +410,11 @@ impl Body {
     #[inline]
     pub const fn is_compact(&self) -> bool {
         self.kind.is_compact()
+    }
+
+    #[inline]
+    pub const fn is_nebula(&self) -> bool {
+        self.kind.is_nebula()
     }
 
     /// Capture/collision radius (uses Schwarzschild ISCO `3 r_s` for black holes under scaled `c`).

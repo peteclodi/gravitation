@@ -83,7 +83,7 @@ jobs:
         with:
           name: gravitation-web-dist
           path: apps/web/dist/gravitation/browser
-          retention-days: 3
+          retention-days: 1
 
   build-windows-native:
     needs: verify
@@ -236,7 +236,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-windows-native
-          retention-days: 3
+          retention-days: 1
           path: |
             dist-windows/gravitation.exe
             dist-windows/gravitation.pdb
@@ -250,7 +250,7 @@ jobs:
         with:
           name: gravitation-windows-crash-diagnostics
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 1
           path: |
             dist-windows/*.log
             dist-windows/*.dmp
@@ -315,7 +315,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-linux-chromebook-crostini
-          retention-days: 3
+          retention-days: 1
           path: |
             dist-linux/gravitation
             dist-linux/gravitation_*_amd64.deb
@@ -392,7 +392,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-fire-hd10-chromebook-apk
-          retention-days: 3
+          retention-days: 1
           path: gravitation-fire-hd10-chromebook-native.apk
 
   deploy-firebase-downloads:

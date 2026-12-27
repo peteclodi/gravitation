@@ -274,7 +274,17 @@ export class GravitationStore {
         wasmUrl,
       });
       this.engine = engine;
+      let lastSelectedBodyId: number | null = null;
       this.unsubscribe = engine.subscribeTelemetry((snapshot) => {
+        if (snapshot.selectedBodyId !== null && snapshot.selectedBodyId !== lastSelectedBodyId) {
+          this.challengesOpen.set(false);
+          if (this.isCompactViewport()) {
+            this.labOpen.set(false);
+            this.controlsOpen.set(false);
+            this.rosterOpen.set(false);
+          }
+        }
+        lastSelectedBodyId = snapshot.selectedBodyId;
         this.telemetry.set(snapshot);
       });
       this.loading.set(false);
@@ -317,8 +327,10 @@ export class GravitationStore {
       if (next) {
         this.challengesOpen.set(false);
         this.controlsOpen.set(false);
-        if (this.isCompactViewport()) {
+        if (typeof window !== 'undefined' && window.innerWidth < 1200) {
           this.rosterOpen.set(false);
+        }
+        if (this.isCompactViewport()) {
           this.closeInspector();
         }
       }
@@ -336,9 +348,9 @@ export class GravitationStore {
       if (next) {
         this.labOpen.set(false);
         this.controlsOpen.set(false);
+        this.closeInspector();
         if (this.isCompactViewport()) {
           this.rosterOpen.set(false);
-          this.closeInspector();
         }
       }
       return next;

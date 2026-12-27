@@ -35,7 +35,7 @@ describe('ChallengesDrawerComponent WCAG 2.2 contrast (AUD-006, AUD-013)', () =>
   const source = readFileSync(COMPONENT_PATH, 'utf8');
   const styles = readFileSync(STYLES_PATH, 'utf8');
 
-  it('uses semantic theme tokens without low opacity and passes >= 4.5:1 in Dark and Light themes', () => {
+  it('uses dark-only semantic tokens without low opacity and passes >= 4.5:1 contrast', () => {
     const ruleMatch = source.match(/\.zone-pill\s*\{([^}]*)\}/);
     expect(ruleMatch).not.toBeNull();
     const body = ruleMatch?.[1] ?? '';
@@ -43,19 +43,16 @@ describe('ChallengesDrawerComponent WCAG 2.2 contrast (AUD-006, AUD-013)', () =>
     expect(body).toContain('var(--zone-pill-fg)');
     expect(body).toContain('var(--zone-pill-bg)');
 
-    const darkBlock = styles.match(/:root\s*\{([^}]*)\}/)?.[1] ?? '';
-    const lightBlock = styles.match(/:root\[data-theme='light'\]\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(styles).toContain('color-scheme: dark;');
+    expect(styles).not.toContain(":root[data-theme='light']");
+    expect(styles).not.toContain('prefers-color-scheme: light');
 
+    const darkBlock = styles.match(/:root\s*\{([^}]*)\}/)?.[1] ?? '';
     const darkRatio = contrastRatio(
       extractToken(darkBlock, '--zone-pill-fg'),
       extractToken(darkBlock, '--zone-pill-bg'),
     );
-    const lightRatio = contrastRatio(
-      extractToken(lightBlock, '--zone-pill-fg'),
-      extractToken(lightBlock, '--zone-pill-bg'),
-    );
 
     expect(darkRatio).toBeGreaterThanOrEqual(4.5);
-    expect(lightRatio).toBeGreaterThanOrEqual(4.5);
   });
 });

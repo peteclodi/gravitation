@@ -272,8 +272,39 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             return vec4<f32>(out_sun, 1.0);
         }
 
-        var base_col = in.inst_color_emissive.rgb;
         let p_dir = normalize(in.local_pos);
+        // Nebula (24): animated H-alpha magenta + O-III cyan + violet ionized gas cloud.
+        if (kind_code == 24) {
+            let n1 = fbm3_3oct(p_dir * 3.8 + vec3<f32>(time * 0.04, -time * 0.03, time * 0.02));
+            let n2 = fbm3_2oct(p_dir * 7.5 - vec3<f32>(time * 0.05, time * 0.04, -time * 0.03));
+            let wisps = clamp(n1 * 0.65 + n2 * 0.55, 0.0, 1.0);
+            let h_alpha = vec3<f32>(1.0, 0.36, 0.66);
+            let o_iii = vec3<f32>(0.28, 0.94, 1.0);
+            let violet = vec3<f32>(0.38, 0.22, 1.0);
+            let cloud = mix(violet, mix(h_alpha, o_iii, smoothstep(0.25, 0.78, n2)), wisps);
+            let core_soft = pow(max(ndotv, 0.0), 1.35);
+            var out_neb = cloud * (0.42 + 1.05 * wisps) * (0.35 + 0.65 * core_soft);
+            if (in.inst_extra.y > 0.5) {
+                out_neb += vec3<f32>(0.3, 0.9, 1.0) * pow(1.0 - ndotv, 3.0) * 0.7;
+            }
+            return vec4<f32>(out_neb, 1.0);
+        }
+
+        // Protostar (25): turbulent golden-amber/crimson contracting young star with dusty rim.
+        if (kind_code == 25) {
+            let boil = fbm3_3oct(p_dir * 11.0 + vec3<f32>(time * 0.14, -time * 0.09, time * 0.07));
+            let hot_spot = smoothstep(0.55, 0.85, boil);
+            let base_p = mix(vec3<f32>(0.78, 0.22, 0.09), vec3<f32>(1.25, 0.60, 0.24), boil);
+            let limb = 0.42 + 0.58 * pow(max(ndotv, 0.02), 0.5);
+            let dust_rim = pow(1.0 - ndotv, 2.4) * vec3<f32>(1.2, 0.42, 0.36) * 0.85;
+            var out_proto = (base_p + vec3<f32>(1.45, 1.25, 0.85) * hot_spot * 0.65) * limb + dust_rim;
+            if (in.inst_extra.y > 0.5) {
+                out_proto += vec3<f32>(0.3, 0.9, 1.0) * pow(1.0 - ndotv, 3.0) * 0.7;
+            }
+            return vec4<f32>(out_proto, 1.0);
+        }
+
+        var base_col = in.inst_color_emissive.rgb;
         if (tex_idx >= 0) {
             let drift_uv = vec2<f32>(in.uv.x + time * 0.004, in.uv.y);
             let tex_col = textureSampleGrad(planet_tex, planet_samp, drift_uv, tex_idx, duv_x, duv_y).rgb;

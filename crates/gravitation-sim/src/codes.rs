@@ -27,6 +27,8 @@ pub fn decode_body_kind(code: u8) -> BodyKind {
         21 => BodyKind::Ganymede,
         22 => BodyKind::Callisto,
         23 => BodyKind::Titan,
+        24 => BodyKind::Nebula,
+        25 => BodyKind::Protostar,
         _ => BodyKind::Custom,
     }
 }
@@ -57,6 +59,8 @@ pub fn encode_body_kind(kind: BodyKind) -> u8 {
         BodyKind::Ganymede => 21,
         BodyKind::Callisto => 22,
         BodyKind::Titan => 23,
+        BodyKind::Nebula => 24,
+        BodyKind::Protostar => 25,
     }
 }
 
