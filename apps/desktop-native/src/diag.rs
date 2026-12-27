@@ -19,6 +19,21 @@ pub enum BackendChoice {
     Warp,
 }
 
+/// Detached Windows update helper mode executed in a copy of `gravitation.exe` after the parent exits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowsUpdateHelperMode {
+    ApplyMsi {
+        wait_pid: u32,
+        msi_path: PathBuf,
+        relaunch_exe: PathBuf,
+    },
+    ApplyExe {
+        wait_pid: u32,
+        staged_exe: PathBuf,
+        target_exe: PathBuf,
+    },
+}
+
 /// Parsed command-line options for diagnostics, smoke validation, and backend overrides.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LaunchConfig {
@@ -28,6 +43,7 @@ pub struct LaunchConfig {
     pub log_path: Option<PathBuf>,
     pub dump_dir: Option<PathBuf>,
     pub write_diagnostic_dump: Option<PathBuf>,
+    pub update_helper_mode: Option<WindowsUpdateHelperMode>,
 }
 
 impl LaunchConfig {
@@ -77,6 +93,34 @@ impl LaunchConfig {
                 "--write-diagnostic-dump" => {
                     if let Some(val) = iter.next() {
                         cfg.write_diagnostic_dump = Some(PathBuf::from(val));
+                    }
+                }
+                "--apply-msi-update" => {
+                    let wait_pid = iter.next().and_then(|s| s.parse::<u32>().ok());
+                    let msi_path = iter.next().map(PathBuf::from);
+                    let relaunch_exe = iter.next().map(PathBuf::from);
+                    if let (Some(wait_pid), Some(msi_path), Some(relaunch_exe)) =
+                        (wait_pid, msi_path, relaunch_exe)
+                    {
+                        cfg.update_helper_mode = Some(WindowsUpdateHelperMode::ApplyMsi {
+                            wait_pid,
+                            msi_path,
+                            relaunch_exe,
+                        });
+                    }
+                }
+                "--apply-exe-update" => {
+                    let wait_pid = iter.next().and_then(|s| s.parse::<u32>().ok());
+                    let staged_exe = iter.next().map(PathBuf::from);
+                    let target_exe = iter.next().map(PathBuf::from);
+                    if let (Some(wait_pid), Some(staged_exe), Some(target_exe)) =
+                        (wait_pid, staged_exe, target_exe)
+                    {
+                        cfg.update_helper_mode = Some(WindowsUpdateHelperMode::ApplyExe {
+                            wait_pid,
+                            staged_exe,
+                            target_exe,
+                        });
                     }
                 }
                 _ => {}
@@ -148,9 +192,16 @@ pub fn init_logging(config: &LaunchConfig) -> PathBuf {
         .ok();
     let _ = LOG_PATH_VALUE.set(path.clone());
     let _ = LOG_FILE.set(Mutex::new(file.map(|f| (path.clone(), f))));
+    let built_at_display = if crate::updater::BUILD_BUILT_AT.trim().is_empty() {
+        "local dev"
+    } else {
+        crate::updater::BUILD_BUILT_AT.trim()
+    };
     log_info(&format!(
-        "Gravitation v{} starting (pid={}, log={})",
-        env!("CARGO_PKG_VERSION"),
+        "Gravitation v{} ({}) built={} starting (pid={}, log={})",
+        crate::updater::BUILD_APP_VERSION,
+        crate::updater::BUILD_COMMIT_SHA,
+        built_at_display,
         std::process::id(),
         path.display()
     ));
@@ -580,6 +631,46 @@ mod tests {
         assert_eq!(
             cfg.write_diagnostic_dump,
             Some(PathBuf::from("out/self.dmp"))
+        );
+
+        let msi_helper_cfg = LaunchConfig::parse_from_args(
+            [
+                "gravitation",
+                "--apply-msi-update",
+                "4242",
+                "updates/Gravitation-Windows-x86_64.msi",
+                "Programs/Gravitation/gravitation.exe",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        );
+        assert_eq!(
+            msi_helper_cfg.update_helper_mode,
+            Some(WindowsUpdateHelperMode::ApplyMsi {
+                wait_pid: 4242,
+                msi_path: PathBuf::from("updates/Gravitation-Windows-x86_64.msi"),
+                relaunch_exe: PathBuf::from("Programs/Gravitation/gravitation.exe"),
+            })
+        );
+
+        let exe_helper_cfg = LaunchConfig::parse_from_args(
+            [
+                "gravitation",
+                "--apply-exe-update",
+                "9001",
+                "updates/staging.exe",
+                "Downloads/gravitation.exe",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        );
+        assert_eq!(
+            exe_helper_cfg.update_helper_mode,
+            Some(WindowsUpdateHelperMode::ApplyExe {
+                wait_pid: 9001,
+                staged_exe: PathBuf::from("updates/staging.exe"),
+                target_exe: PathBuf::from("Downloads/gravitation.exe"),
+            })
         );
     }
 

@@ -15,7 +15,11 @@ import { PwaUpdateService } from './state/pwa-update.service';
         aria-live="polite"
         (click)="pwaUpdate.applyUpdateNow()"
       >
-        New Gravitation update ready — Tap to refresh
+        @if (pwaUpdate.remoteVersionLabel(); as remoteLabel) {
+          New Gravitation update ({{ remoteLabel }}) — Tap to refresh
+        } @else {
+          New Gravitation update ready — Tap to refresh
+        }
       </button>
     }
     <router-outlet />

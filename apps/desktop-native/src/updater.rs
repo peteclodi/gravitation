@@ -2,7 +2,7 @@
 //!
 //! Security invariants:
 //! - Manifest fetched strictly over HTTPS from [`CLOUD_MANIFEST_URL`].
-//! - Download URLs validated against [`ALLOWED_DOWNLOAD_PREFIX`].
+//! - Download URLs and every redirect hop are validated against [`ALLOWED_DOWNLOAD_HOSTS`].
 //! - File size capped at [`MAX_UPDATE_BYTES`].
 //! - Exact lowercase 64-hex SHA-256 verification required before applying any binary or MSI.
 //! - Failed or mismatched staging files are deleted immediately (fail closed).
@@ -17,11 +17,15 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 #[cfg(not(target_os = "android"))]
+use std::io::Write;
+#[cfg(not(target_os = "android"))]
 use std::sync::mpsc::Sender;
 #[cfg(not(target_os = "android"))]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Embedded build version (set by `build.rs` in CI to `2.0.<run_number>`).
+use crate::diag::WindowsUpdateHelperMode;
+
+/// Embedded build version (set by `build.rs` in CI to `2.0.<commit_count>`).
 pub const BUILD_APP_VERSION: &str = env!("GRAVITATION_APP_VERSION");
 /// Embedded commit SHA (set by `build.rs` in CI to `$GITHUB_SHA`).
 pub const BUILD_COMMIT_SHA: &str = env!("GRAVITATION_BUILD_SHA");
@@ -35,10 +39,23 @@ pub const CLOUD_MANIFEST_URL: &str = "https://gravitation-8f550-downloads.web.ap
 /// Hardcoded HTTPS download origin allow-list for public native installers.
 pub const ALLOWED_DOWNLOAD_PREFIX: &str =
     "https://github.com/peteclodi/gravitation-releases/releases/download/";
+/// Exact allow-listed hosts permitted during release asset downloads & redirects.
+pub const ALLOWED_DOWNLOAD_HOSTS: [&str; 4] = [
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+];
 /// Public web downloads page URL (used as fallback on non-Windows platforms).
 pub const WEB_DOWNLOADS_PAGE_URL: &str = "https://gravitation-8f550.web.app/downloads";
 /// Hard upper bound for any downloaded installer or executable (150 MiB).
 pub const MAX_UPDATE_BYTES: u64 = 150 * 1024 * 1024;
+/// Maximum manifest response size (256 KiB).
+pub const MAX_MANIFEST_BYTES: usize = 256 * 1024;
+/// Maximum number of HTTP redirects followed during download.
+pub const MAX_REDIRECT_HOPS: usize = 5;
+/// Filename used to persist detached Windows updater failures for the next launch.
+pub const LAST_UPDATE_ERROR_FILE: &str = "last-update-error.txt";
 
 /// Local binary identity compiled into the running executable.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +63,7 @@ pub struct BuildIdentity {
     pub app_version: String,
     pub commit_sha: String,
     pub run_id: String,
+    pub built_at: String,
 }
 
 impl BuildIdentity {
@@ -54,6 +72,7 @@ impl BuildIdentity {
             app_version: BUILD_APP_VERSION.to_owned(),
             commit_sha: BUILD_COMMIT_SHA.to_owned(),
             run_id: BUILD_RUN_ID.to_owned(),
+            built_at: BUILD_BUILT_AT.to_owned(),
         }
     }
 
@@ -109,6 +128,7 @@ pub struct AvailableUpdate {
     pub version: String,
     pub commit_sha: String,
     pub short_sha: String,
+    pub built_at: String,
     pub artifact_id: String,
     pub filename: String,
     pub url: String,
@@ -168,12 +188,26 @@ impl Default for UpdateManager {
 
 impl UpdateManager {
     pub fn new() -> Self {
+        #[allow(unused_mut)]
+        let mut phase = UpdatePhase::Idle;
+        #[allow(unused_mut)]
+        let mut pending_toast = None;
+
+        #[cfg(windows)]
+        if let Some(dir) = resolve_windows_updates_dir() {
+            if let Some(err) = take_last_update_error(&dir) {
+                crate::diag::log_warn(&format!("Surfacing prior updater error: {err}"));
+                pending_toast = Some(format!("Previous update failed: {err}"));
+                phase = UpdatePhase::Error(err);
+            }
+        }
+
         Self {
             local: BuildIdentity::current(),
-            phase: UpdatePhase::Idle,
+            phase,
             available: None,
             receiver: None,
-            pending_toast: None,
+            pending_toast,
             exit_requested: false,
             android_ipc_dir: None,
             last_android_status_seq: 0,
@@ -356,6 +390,7 @@ impl UpdateManager {
                     self.phase = UpdatePhase::Available {
                         version: update.version.clone(),
                         short_sha: update.short_sha.clone(),
+                        built_at: update.built_at.clone(),
                         size_label: update.size_label(),
                         can_auto_install: true,
                     };
@@ -392,7 +427,7 @@ impl UpdateManager {
     }
 }
 
-/// Remove stale backup `.exe.old` and aborted staging files from prior Windows updates.
+/// Remove stale backup `.exe.old`, helper executable, and aborted staging files from prior Windows updates.
 pub fn cleanup_stale_update_artifacts() {
     #[cfg(windows)]
     {
@@ -403,6 +438,10 @@ pub fn cleanup_stale_update_artifacts() {
             }
         }
         if let Some(updates_dir) = resolve_windows_updates_dir() {
+            let helper_exe = updates_dir.join("gravitation-updater.exe");
+            if helper_exe.exists() {
+                let _ = std::fs::remove_file(&helper_exe);
+            }
             if let Ok(entries) = std::fs::read_dir(&updates_dir) {
                 for entry in entries.flatten() {
                     let path = entry.path();
@@ -420,6 +459,28 @@ pub fn cleanup_stale_update_artifacts() {
                 }
             }
         }
+    }
+}
+
+/// Persist an update failure message so the relaunched app can display it in the HUD.
+pub fn write_last_update_error(updates_dir: &Path, message: &str) -> Result<(), String> {
+    std::fs::create_dir_all(updates_dir)
+        .map_err(|err| format!("failed to ensure updates dir: {err}"))?;
+    let path = updates_dir.join(LAST_UPDATE_ERROR_FILE);
+    std::fs::write(&path, message.trim())
+        .map_err(|err| format!("failed to write update error file: {err}"))
+}
+
+/// Read and remove any persisted update failure message from a prior detached updater run.
+pub fn take_last_update_error(updates_dir: &Path) -> Option<String> {
+    let path = updates_dir.join(LAST_UPDATE_ERROR_FILE);
+    let raw = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_owned())
     }
 }
 
@@ -469,6 +530,95 @@ pub fn is_safe_download_url(url: &str) -> bool {
         && !url.contains(char::is_whitespace)
 }
 
+/// Extract `(scheme, host)` from an absolute URL while rejecting `userInfo`, control chars, or whitespace.
+fn parse_url_scheme_and_host(url: &str) -> Result<(String, String), String> {
+    if url.is_empty() || url.chars().any(char::is_control) || url.contains(char::is_whitespace) {
+        return Err("URL contains invalid whitespace or control characters".to_owned());
+    }
+    let (scheme, rest) = url
+        .split_once("://")
+        .ok_or_else(|| format!("URL missing scheme: {url}"))?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() {
+        return Err(format!("URL missing host: {url}"));
+    }
+    if authority.contains('@') {
+        return Err("blocked URL containing userInfo".to_owned());
+    }
+    let host = if authority.starts_with('[') {
+        authority
+            .split_once(']')
+            .map_or_default(|(h, _)| format!("{h}]"))
+    } else {
+        authority
+            .split_once(':')
+            .map_or(authority, |(h, _)| h)
+            .to_owned()
+    };
+    if host.is_empty() {
+        return Err(format!("URL has empty host: {url}"));
+    }
+    Ok((scheme.to_ascii_lowercase(), host.to_ascii_lowercase()))
+}
+
+/// Resolve a relative or absolute HTTP `Location` header against `current_url`.
+fn resolve_redirect_url(current_url: &str, location: &str) -> Result<String, String> {
+    let trimmed = location.trim();
+    if trimmed.is_empty() {
+        return Err("redirect response missing Location header".to_owned());
+    }
+    if trimmed.contains("://") {
+        return Ok(trimmed.to_owned());
+    }
+    let (scheme, rest) = current_url
+        .split_once("://")
+        .ok_or_else(|| "current URL missing scheme".to_owned())?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if trimmed.starts_with('/') {
+        Ok(format!("{scheme}://{authority}{trimmed}"))
+    } else {
+        let path_part = rest.get(authority.len()..).unwrap_or("/");
+        let base_dir =
+            path_part
+                .rsplit_once('/')
+                .map_or("/", |(dir, _)| if dir.is_empty() { "/" } else { dir });
+        Ok(format!(
+            "{scheme}://{authority}{}/{trimmed}",
+            base_dir.trim_end_matches('/')
+        ))
+    }
+}
+
+/// Enforce HTTPS-only allow-listed hosts (with an opt-in loopback flag strictly for local unit tests).
+pub fn validate_redirect_target(url: &str, allow_loopback: bool) -> Result<(), String> {
+    let (scheme, host) = parse_url_scheme_and_host(url)?;
+    if allow_loopback && scheme == "http" && (host == "127.0.0.1" || host == "localhost") {
+        return Ok(());
+    }
+    if scheme != "https" {
+        return Err(format!("blocked non-HTTPS redirect protocol: {scheme}"));
+    }
+    if !ALLOWED_DOWNLOAD_HOSTS.contains(&host.as_str()) {
+        return Err(format!("blocked redirect to untrusted host: {host}"));
+    }
+    Ok(())
+}
+
+/// Compare two ISO-8601 UTC timestamps (`YYYY-MM-DDTHH:MM:SS...Z`) when both are well-formed.
+fn compare_iso_built_at(local: &str, remote: &str) -> Option<std::cmp::Ordering> {
+    let norm = |s: &str| -> Option<String> {
+        let trimmed = s.trim();
+        if trimmed.len() >= 19 && trimmed.as_bytes().get(10) == Some(&b'T') {
+            Some(trimmed[..19].to_owned())
+        } else {
+            None
+        }
+    };
+    let l = norm(local)?;
+    let r = norm(remote)?;
+    Some(r.cmp(&l))
+}
+
 /// Decide whether `remote` is newer than the currently running `local` build.
 pub fn is_newer_release(local: &BuildIdentity, remote: &CloudManifest) -> bool {
     if remote.schema_version != 1 {
@@ -496,6 +646,15 @@ pub fn is_newer_release(local: &BuildIdentity, remote: &CloudManifest) -> bool {
             return true;
         }
         if remote_run < local_run {
+            return false;
+        }
+    }
+
+    if let Some(ord) = compare_iso_built_at(&local.built_at, &remote.built_at) {
+        if ord == std::cmp::Ordering::Greater {
+            return true;
+        }
+        if ord == std::cmp::Ordering::Less {
             return false;
         }
     }
@@ -555,6 +714,7 @@ pub fn select_platform_update_artifact(
                 version: manifest.app_version.clone(),
                 commit_sha: manifest.commit_sha.clone(),
                 short_sha: manifest.short_sha.clone(),
+                built_at: manifest.built_at.clone(),
                 artifact_id: artifact.id.clone(),
                 filename: artifact.filename.clone(),
                 url: artifact.url.clone(),
@@ -587,6 +747,8 @@ pub struct AndroidUpdateStatus {
     #[serde(default)]
     pub short_sha: String,
     #[serde(default)]
+    pub built_at: String,
+    #[serde(default)]
     pub size_label: String,
     #[serde(default)]
     pub progress: f32,
@@ -602,10 +764,11 @@ pub fn write_android_update_command(
 ) -> Result<(), String> {
     std::fs::create_dir_all(ipc_dir).map_err(|err| format!("failed to ensure ipc dir: {err}"))?;
     let payload = format!(
-        "{cmd}|{}|{}|{}",
+        "{cmd}|{}|{}|{}|{}",
         local.app_version.trim(),
         local.commit_sha.trim(),
-        local.run_id.trim()
+        local.run_id.trim(),
+        local.built_at.trim()
     );
     let tmp_path = ipc_dir.join("update_cmd.txt.tmp");
     let final_path = ipc_dir.join("update_cmd.txt");
@@ -636,6 +799,7 @@ pub fn parse_android_update_status(
         "available" => UpdatePhase::Available {
             version: status.version,
             short_sha: status.short_sha,
+            built_at: status.built_at,
             size_label: status.size_label,
             can_auto_install: true,
         },
@@ -683,6 +847,59 @@ pub fn compute_file_sha256(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
+/// Atomically swap `target_exe` with `staged_exe`, verify SHA-256, and roll back on error.
+pub fn apply_exe_update_files(staged_exe: &Path, target_exe: &Path) -> Result<(), String> {
+    if !staged_exe.is_file() {
+        return Err(format!("staged exe missing: {}", staged_exe.display()));
+    }
+    let expected_sha = compute_file_sha256(staged_exe)?;
+    let backup_exe = target_exe.with_extension("exe.old");
+    if backup_exe.exists() {
+        let _ = std::fs::remove_file(&backup_exe);
+    }
+
+    if target_exe.exists() {
+        std::fs::rename(target_exe, &backup_exe)
+            .map_err(|err| format!("failed to back up current executable: {err}"))?;
+    }
+
+    let copy_res = std::fs::copy(staged_exe, target_exe)
+        .map_err(|err| format!("failed to copy updated executable: {err}"))
+        .and_then(|_| {
+            let installed_sha = compute_file_sha256(target_exe)?;
+            if !installed_sha.eq_ignore_ascii_case(&expected_sha) {
+                return Err("installed executable SHA-256 mismatch".to_owned());
+            }
+            Ok(())
+        });
+
+    if let Err(err) = copy_res {
+        if target_exe.exists() {
+            let _ = std::fs::remove_file(target_exe);
+        }
+        if backup_exe.exists() {
+            let _ = std::fs::rename(&backup_exe, target_exe);
+        }
+        return Err(err);
+    }
+
+    let _ = std::fs::remove_file(staged_exe);
+    Ok(())
+}
+
+/// Builds direct `msiexec.exe` argument list (with verbose log) without invoking any shell interpreter.
+#[cfg(any(windows, test))]
+pub fn build_msiexec_args(staged_msi: &Path, msi_log_path: &Path) -> Vec<String> {
+    vec![
+        "/i".to_owned(),
+        staged_msi.to_string_lossy().into_owned(),
+        "/passive".to_owned(),
+        "/norestart".to_owned(),
+        "/l*v".to_owned(),
+        msi_log_path.to_string_lossy().into_owned(),
+    ]
+}
+
 fn format_bytes(bytes: u64) -> String {
     const MIB: f64 = 1024.0 * 1024.0;
     const KIB: f64 = 1024.0;
@@ -696,43 +913,179 @@ fn format_bytes(bytes: u64) -> String {
 }
 
 #[cfg(not(target_os = "android"))]
-fn run_update_check(local: &BuildIdentity, tx: &Sender<UpdaterEvent>) {
+fn open_validated_get(
+    initial_url: &str,
+    allow_loopback: bool,
+    connect_timeout: Duration,
+    read_timeout: Duration,
+) -> Result<ureq::Response, String> {
     let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout_read(Duration::from_secs(20))
+        .redirects(0)
+        .timeout_connect(connect_timeout)
+        .timeout_read(read_timeout)
         .build();
+
+    let mut current_url = initial_url.to_owned();
+    for hop in 0..=MAX_REDIRECT_HOPS {
+        match agent.get(&current_url).call() {
+            Ok(resp) => {
+                if matches!(resp.status(), 301 | 302 | 303 | 307 | 308) {
+                    if hop >= MAX_REDIRECT_HOPS {
+                        return Err(format!("too many redirects (max {MAX_REDIRECT_HOPS})"));
+                    }
+                    let location = resp
+                        .header("Location")
+                        .ok_or_else(|| "redirect missing Location header".to_owned())?;
+                    let next_url = resolve_redirect_url(&current_url, location)?;
+                    validate_redirect_target(&next_url, allow_loopback)?;
+                    current_url = next_url;
+                } else {
+                    return Ok(resp);
+                }
+            }
+            Err(err) => return Err(format!("HTTP request failed: {err}")),
+        }
+    }
+    Err(format!("too many redirects (max {MAX_REDIRECT_HOPS})"))
+}
+
+/// Fetch and parse a release manifest JSON payload with a strict size limit.
+#[cfg(not(target_os = "android"))]
+pub fn fetch_manifest_from_url(url: &str, allow_loopback: bool) -> Result<CloudManifest, String> {
+    let response = open_validated_get(
+        url,
+        allow_loopback,
+        Duration::from_secs(10),
+        Duration::from_secs(20),
+    )?;
+    let mut reader = response
+        .into_reader()
+        .take((MAX_MANIFEST_BYTES as u64).saturating_add(1));
+    let mut body = Vec::new();
+    reader
+        .read_to_end(&mut body)
+        .map_err(|err| format!("manifest read failed: {err}"))?;
+    if body.len() > MAX_MANIFEST_BYTES {
+        return Err(format!(
+            "manifest exceeded maximum allowed size ({MAX_MANIFEST_BYTES} bytes)"
+        ));
+    }
+    serde_json::from_slice(&body).map_err(|err| format!("manifest parse failed: {err}"))
+}
+
+/// Stream an update binary to `dest_tmp`, validate redirects & max size, and enforce exact SHA-256.
+#[cfg(not(target_os = "android"))]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub fn download_and_verify_to_file(
+    url: &str,
+    expected_sha256: &str,
+    expected_size: u64,
+    dest_tmp: &Path,
+    allow_loopback: bool,
+    mut on_progress: impl FnMut(f32),
+) -> Result<u64, String> {
+    if !is_valid_sha256_hex(expected_sha256) {
+        return Err("expected SHA-256 hash is invalid".to_owned());
+    }
+    if expected_size == 0 || expected_size > MAX_UPDATE_BYTES {
+        return Err("expected update size is invalid".to_owned());
+    }
+    if allow_loopback {
+        validate_redirect_target(url, true)?;
+    } else if !is_safe_download_url(url) {
+        return Err("update URL failed allow-list validation".to_owned());
+    }
+
+    let response = open_validated_get(
+        url,
+        allow_loopback,
+        Duration::from_secs(15),
+        Duration::from_secs(60),
+    )?;
+
+    let mut reader = response.into_reader();
+    let mut out_file =
+        File::create(dest_tmp).map_err(|err| format!("failed to create staging file: {err}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0_u8; 64 * 1024].into_boxed_slice();
+    let mut downloaded: u64 = 0;
+    let mut last_pct_reported: u32 = 0;
+
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(n) => n,
+            Err(err) => {
+                drop(out_file);
+                let _ = std::fs::remove_file(dest_tmp);
+                return Err(format!("download stream error: {err}"));
+            }
+        };
+        if n == 0 {
+            break;
+        }
+        downloaded = downloaded.saturating_add(n as u64);
+        if downloaded > MAX_UPDATE_BYTES {
+            drop(out_file);
+            let _ = std::fs::remove_file(dest_tmp);
+            return Err("downloaded update exceeded maximum allowed size".to_owned());
+        }
+        hasher.update(&buf[..n]);
+        if let Err(err) = out_file.write_all(&buf[..n]) {
+            drop(out_file);
+            let _ = std::fs::remove_file(dest_tmp);
+            return Err(format!("failed to write staged update: {err}"));
+        }
+        let progress = (downloaded as f32 / expected_size.max(1) as f32).clamp(0.0, 1.0);
+        let pct = (progress * 100.0) as u32;
+        if pct >= last_pct_reported.saturating_add(2) || pct == 100 {
+            last_pct_reported = pct;
+            on_progress(progress);
+        }
+    }
+
+    if let Err(err) = out_file.flush() {
+        drop(out_file);
+        let _ = std::fs::remove_file(dest_tmp);
+        return Err(format!("failed to flush staged update: {err}"));
+    }
+    drop(out_file);
+
+    let computed_sha = format!("{:x}", hasher.finalize());
+    if !computed_sha.eq_ignore_ascii_case(expected_sha256) {
+        let _ = std::fs::remove_file(dest_tmp);
+        return Err("SHA-256 integrity verification failed — deleted staged file".to_owned());
+    }
+
+    Ok(downloaded)
+}
+
+#[cfg(not(target_os = "android"))]
+fn run_update_check(local: &BuildIdentity, tx: &Sender<UpdaterEvent>) {
     let cache_bust = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let url = format!("{CLOUD_MANIFEST_URL}?t={cache_bust}");
+    crate::diag::log_info(&format!(
+        "Checking for updates: local=v{} ({}) built='{}'",
+        local.app_version,
+        local.short_sha(),
+        local.built_at
+    ));
 
-    let response = match agent.get(&url).call() {
-        Ok(resp) => resp,
-        Err(err) => {
-            let _ = tx.send(UpdaterEvent::Failed(format!(
-                "manifest fetch failed: {err}"
-            )));
-            return;
-        }
-    };
-    let body = match response.into_string() {
-        Ok(text) => text,
-        Err(err) => {
-            let _ = tx.send(UpdaterEvent::Failed(format!("manifest read failed: {err}")));
-            return;
-        }
-    };
-    let manifest: CloudManifest = match serde_json::from_str(&body) {
+    let manifest = match fetch_manifest_from_url(&url, false) {
         Ok(parsed) => parsed,
         Err(err) => {
-            let _ = tx.send(UpdaterEvent::Failed(format!(
-                "manifest parse failed: {err}"
-            )));
+            crate::diag::log_warn(&format!("Update check failed: {err}"));
+            let _ = tx.send(UpdaterEvent::Failed(err));
             return;
         }
     };
 
     if !is_newer_release(local, &manifest) {
+        crate::diag::log_info(&format!(
+            "App is up to date (remote=v{} {}, built='{}')",
+            manifest.app_version, manifest.short_sha, manifest.built_at
+        ));
         let _ = tx.send(UpdaterEvent::UpToDate);
         return;
     }
@@ -749,6 +1102,10 @@ fn run_update_check(local: &BuildIdentity, tx: &Sender<UpdaterEvent>) {
         UpdateTargetPlatform::LinuxChromebook
     };
     if let Some(update) = select_platform_update_artifact(&manifest, install_kind, platform) {
+        crate::diag::log_info(&format!(
+            "Update available: v{} ({}) built='{}' artifact={} ({} bytes)",
+            update.version, update.short_sha, update.built_at, update.filename, update.size_bytes
+        ));
         let _ = tx.send(UpdaterEvent::UpdateFound(update));
     } else {
         let _ = tx.send(UpdaterEvent::Failed(
@@ -758,13 +1115,10 @@ fn run_update_check(local: &BuildIdentity, tx: &Sender<UpdaterEvent>) {
 }
 
 #[cfg(all(not(windows), not(target_os = "android")))]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn download_and_verify_linux_deb(
     update: &AvailableUpdate,
     tx: &Sender<UpdaterEvent>,
 ) -> Result<(), String> {
-    use std::io::Write;
-
     if !is_safe_download_url(&update.url)
         || !is_safe_artifact_filename(&update.filename)
         || !is_valid_sha256_hex(&update.sha256)
@@ -787,62 +1141,30 @@ fn download_and_verify_linux_deb(
         return Err("refusing to write outside ~/Downloads".to_owned());
     }
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(60))
-        .build();
-    let response = agent
-        .get(&update.url)
-        .call()
-        .map_err(|err| format!("download failed: {err}"))?;
-    let mut reader = response.into_reader();
-    let mut out_file =
-        File::create(&tmp_path).map_err(|err| format!("failed to create temp file: {err}"))?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0_u8; 64 * 1024].into_boxed_slice();
-    let mut downloaded: u64 = 0;
-    let mut last_pct_reported: u32 = 0;
-
-    loop {
-        let n = reader
-            .read(&mut buf)
-            .map_err(|err| format!("download stream error: {err}"))?;
-        if n == 0 {
-            break;
-        }
-        downloaded = downloaded.saturating_add(n as u64);
-        if downloaded > MAX_UPDATE_BYTES {
-            drop(out_file);
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err("downloaded update exceeded maximum allowed size".to_owned());
-        }
-        hasher.update(&buf[..n]);
-        out_file
-            .write_all(&buf[..n])
-            .map_err(|err| format!("failed to write update: {err}"))?;
-        let progress = (downloaded as f32 / update.size_bytes.max(1) as f32).clamp(0.0, 1.0);
-        let pct = (progress * 100.0) as u32;
-        if pct >= last_pct_reported.saturating_add(2) || pct == 100 {
-            last_pct_reported = pct;
+    crate::diag::log_info(&format!(
+        "Downloading Linux .deb update v{} from {}",
+        update.version, update.url
+    ));
+    download_and_verify_to_file(
+        &update.url,
+        &update.sha256,
+        update.size_bytes,
+        &tmp_path,
+        false,
+        |progress| {
             let _ = tx.send(UpdaterEvent::Downloading {
                 version: update.version.clone(),
                 progress,
             });
-        }
-    }
-    out_file
-        .flush()
-        .map_err(|err| format!("failed to flush update: {err}"))?;
-    drop(out_file);
-
-    let computed_sha = format!("{:x}", hasher.finalize());
-    if !computed_sha.eq_ignore_ascii_case(&update.sha256) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err("SHA-256 verification failed — deleted downloaded file".to_owned());
-    }
+        },
+    )?;
 
     std::fs::rename(&tmp_path, &final_path)
         .map_err(|err| format!("failed to save .deb in ~/Downloads: {err}"))?;
+    crate::diag::log_info(&format!(
+        "Verified Linux .deb update saved to {}",
+        final_path.display()
+    ));
     let _ = tx.send(UpdaterEvent::Toast(format!(
         "Saved verified v{} to ~/Downloads/{} — double-click in Files to install",
         update.version, update.filename
@@ -862,15 +1184,116 @@ fn resolve_windows_updates_dir() -> Option<std::path::PathBuf> {
         .or_else(|| Some(std::env::temp_dir().join("GravitationUpdates")))
 }
 
-/// Builds direct `msiexec.exe` argument list without invoking any shell interpreter.
-#[cfg(any(windows, test))]
-fn build_msiexec_args(staged_msi: &Path) -> Vec<String> {
-    vec![
-        "/i".to_owned(),
-        staged_msi.to_string_lossy().into_owned(),
-        "/passive".to_owned(),
-        "/norestart".to_owned(),
-    ]
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn wait_for_parent_pid_exit(pid: u32, timeout_ms: u32) {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    };
+
+    if pid == 0 {
+        return;
+    }
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    if handle.is_null() {
+        return;
+    }
+    let wait_res = unsafe { WaitForSingleObject(handle, timeout_ms) };
+    unsafe {
+        CloseHandle(handle);
+    }
+    if wait_res != WAIT_OBJECT_0 {
+        crate::diag::log_warn(&format!(
+            "Timed out or got non-zero wait status ({wait_res}) waiting for parent pid={pid}"
+        ));
+    }
+}
+
+/// Execute a detached Windows update helper command after the parent process exits.
+#[cfg(windows)]
+pub fn run_update_helper(mode: &WindowsUpdateHelperMode) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+    let updates_dir = resolve_windows_updates_dir()
+        .unwrap_or_else(|| std::env::temp_dir().join("GravitationUpdates"));
+    let _ = std::fs::create_dir_all(&updates_dir);
+
+    match mode {
+        WindowsUpdateHelperMode::ApplyMsi {
+            wait_pid,
+            msi_path,
+            relaunch_exe,
+        } => {
+            crate::diag::log_info(&format!(
+                "MSI updater helper waiting for pid={wait_pid}, msi={}",
+                msi_path.display()
+            ));
+            wait_for_parent_pid_exit(*wait_pid, 30_000);
+            let msi_log = updates_dir.join("msi-update.log");
+            let args = build_msiexec_args(msi_path, &msi_log);
+            let status = Command::new("msiexec.exe")
+                .args(&args)
+                .status()
+                .map_err(|err| {
+                    let msg = format!("failed to launch msiexec.exe: {err}");
+                    let _ = write_last_update_error(&updates_dir, &msg);
+                    msg
+                })?;
+            let code = status.code().unwrap_or(-1);
+            crate::diag::log_info(&format!(
+                "msiexec.exe exited with code {code} (log={})",
+                msi_log.display()
+            ));
+            if code != 0 && code != 3010 {
+                let msg = format!("MSI installer exited with code {code} (see msi-update.log)");
+                let _ = write_last_update_error(&updates_dir, &msg);
+                let _ = Command::new(relaunch_exe)
+                    .creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)
+                    .spawn();
+                return Err(msg);
+            }
+            let _ = std::fs::remove_file(msi_path);
+            Command::new(relaunch_exe)
+                .creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)
+                .spawn()
+                .map_err(|err| format!("MSI updated, but failed to relaunch: {err}"))?;
+            Ok(())
+        }
+        WindowsUpdateHelperMode::ApplyExe {
+            wait_pid,
+            staged_exe,
+            target_exe,
+        } => {
+            crate::diag::log_info(&format!(
+                "EXE updater helper waiting for pid={wait_pid}, staged={}",
+                staged_exe.display()
+            ));
+            wait_for_parent_pid_exit(*wait_pid, 30_000);
+            if let Err(err) = apply_exe_update_files(staged_exe, target_exe) {
+                let _ = write_last_update_error(&updates_dir, &err);
+                let _ = Command::new(target_exe)
+                    .creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)
+                    .spawn();
+                return Err(err);
+            }
+            Command::new(target_exe)
+                .creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)
+                .spawn()
+                .map_err(|err| format!("EXE updated, but failed to relaunch: {err}"))?;
+            Ok(())
+        }
+    }
+}
+
+/// Non-Windows stub for the detached Windows update helper CLI flag.
+#[cfg(not(windows))]
+pub fn run_update_helper(_mode: &WindowsUpdateHelperMode) -> Result<(), String> {
+    Err("detached update helper mode is only supported on Windows".to_owned())
 }
 
 #[cfg(windows)]
@@ -878,7 +1301,6 @@ fn download_and_apply_windows(
     update: &AvailableUpdate,
     tx: &Sender<UpdaterEvent>,
 ) -> Result<(), String> {
-    use std::io::Write;
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
@@ -907,61 +1329,23 @@ fn download_and_apply_windows(
         return Err("refusing to write outside updates directory".to_owned());
     }
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(60))
-        .build();
-    let response = agent
-        .get(&update.url)
-        .call()
-        .map_err(|err| format!("download failed: {err}"))?;
-
-    let mut reader = response.into_reader();
-    let mut out_file =
-        File::create(&staging_path).map_err(|err| format!("failed to stage update: {err}"))?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0_u8; 64 * 1024].into_boxed_slice();
-    let mut downloaded: u64 = 0;
-    let mut last_pct_reported: u32 = 0;
-
-    loop {
-        let n = reader
-            .read(&mut buf)
-            .map_err(|err| format!("download stream error: {err}"))?;
-        if n == 0 {
-            break;
-        }
-        downloaded = downloaded.saturating_add(n as u64);
-        if downloaded > MAX_UPDATE_BYTES {
-            drop(out_file);
-            let _ = std::fs::remove_file(&staging_path);
-            return Err("downloaded update exceeded maximum allowed size".to_owned());
-        }
-        hasher.update(&buf[..n]);
-        out_file
-            .write_all(&buf[..n])
-            .map_err(|err| format!("failed to write staged update: {err}"))?;
-
-        let progress = (downloaded as f32 / update.size_bytes.max(1) as f32).clamp(0.0, 1.0);
-        let pct = (progress * 100.0) as u32;
-        if pct >= last_pct_reported.saturating_add(2) || pct == 100 {
-            last_pct_reported = pct;
+    crate::diag::log_info(&format!(
+        "Downloading Windows update v{} ({}) from {}",
+        update.version, update.artifact_id, update.url
+    ));
+    download_and_verify_to_file(
+        &update.url,
+        &update.sha256,
+        update.size_bytes,
+        &staging_path,
+        false,
+        |progress| {
             let _ = tx.send(UpdaterEvent::Downloading {
                 version: update.version.clone(),
                 progress,
             });
-        }
-    }
-    out_file
-        .flush()
-        .map_err(|err| format!("failed to flush staged update: {err}"))?;
-    drop(out_file);
-
-    let computed_sha = format!("{:x}", hasher.finalize());
-    if !computed_sha.eq_ignore_ascii_case(&update.sha256) {
-        let _ = std::fs::remove_file(&staging_path);
-        return Err("SHA-256 integrity verification failed — update aborted".to_owned());
-    }
+        },
+    )?;
 
     let _ = tx.send(UpdaterEvent::Installing {
         version: update.version.clone(),
@@ -969,29 +1353,30 @@ fn download_and_apply_windows(
 
     let current_exe =
         std::env::current_exe().map_err(|err| format!("failed to resolve current exe: {err}"))?;
+    let helper_exe = canonical_dir.join("gravitation-updater.exe");
+    std::fs::copy(&current_exe, &helper_exe)
+        .map_err(|err| format!("failed to prepare updater helper: {err}"))?;
+    let parent_pid = std::process::id().to_string();
 
     if update.artifact_id == "windows-exe" {
-        let backup_exe = current_exe.with_extension("exe.old");
-        if backup_exe.exists() {
-            let _ = std::fs::remove_file(&backup_exe);
+        let staged_exe = canonical_dir.join(&update.filename);
+        if staged_exe.exists() {
+            let _ = std::fs::remove_file(&staged_exe);
         }
-        std::fs::rename(&current_exe, &backup_exe)
-            .map_err(|err| format!("failed to prepare executable swap: {err}"))?;
-
-        let move_res = std::fs::rename(&staging_path, &current_exe).or_else(|_| {
-            std::fs::copy(&staging_path, &current_exe)
-                .map(|_| ())
-                .and_then(|()| std::fs::remove_file(&staging_path))
-        });
-        if let Err(err) = move_res {
-            let _ = std::fs::rename(&backup_exe, &current_exe);
-            return Err(format!("failed to install updated executable: {err}"));
-        }
-
-        Command::new(&current_exe)
-            .creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)
+        std::fs::rename(&staging_path, &staged_exe)
+            .map_err(|err| format!("failed to finalize staged EXE: {err}"))?;
+        crate::diag::log_info(&format!(
+            "Spawning detached EXE updater helper: {}",
+            helper_exe.display()
+        ));
+        Command::new(&helper_exe)
+            .arg("--apply-exe-update")
+            .arg(&parent_pid)
+            .arg(&staged_exe)
+            .arg(&current_exe)
+            .creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS | CREATE_NO_WINDOW)
             .spawn()
-            .map_err(|err| format!("updated, but failed to relaunch: {err}"))?;
+            .map_err(|err| format!("failed to spawn EXE updater helper: {err}"))?;
     } else {
         let staged_msi = canonical_dir.join(&update.filename);
         if !staged_msi.starts_with(&canonical_dir) {
@@ -1003,13 +1388,19 @@ fn download_and_apply_windows(
         }
         std::fs::rename(&staging_path, &staged_msi)
             .map_err(|err| format!("failed to finalize staged MSI: {err}"))?;
-
-        let msi_args = build_msiexec_args(&staged_msi);
-        Command::new("msiexec.exe")
-            .args(&msi_args)
-            .creation_flags(CREATE_NEW_PROCESS_GROUP)
+        crate::diag::log_info(&format!(
+            "Spawning detached MSI updater helper: {} (msi={})",
+            helper_exe.display(),
+            staged_msi.display()
+        ));
+        Command::new(&helper_exe)
+            .arg("--apply-msi-update")
+            .arg(&parent_pid)
+            .arg(&staged_msi)
+            .arg(&current_exe)
+            .creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS | CREATE_NO_WINDOW)
             .spawn()
-            .map_err(|err| format!("failed to launch MSI updater: {err}"))?;
+            .map_err(|err| format!("failed to spawn MSI updater helper: {err}"))?;
     }
 
     let _ = tx.send(UpdaterEvent::ReadyToExit);
@@ -1019,8 +1410,45 @@ fn download_and_apply_windows(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fmt::Write as _;
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
 
     const VALID_SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    type MockHttpResponse = (String, Vec<(String, String)>, Vec<u8>);
+
+    fn spawn_http_server(
+        responses: Vec<MockHttpResponse>,
+    ) -> (String, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        let handle = std::thread::spawn(move || {
+            for (status, headers, body) in responses {
+                let (mut stream, _) = listener.accept().expect("accept client");
+                let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                        break;
+                    }
+                }
+                let mut head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n",
+                    body.len()
+                );
+                for (k, v) in headers {
+                    let _ = write!(head, "{k}: {v}\r\n");
+                }
+                head.push_str("\r\n");
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+                let _ = stream.flush();
+            }
+        });
+        (format!("http://127.0.0.1:{}", addr.port()), handle)
+    }
 
     fn sample_manifest(version: &str, sha: &str, run_id: Option<&str>) -> CloudManifest {
         CloudManifest {
@@ -1028,7 +1456,7 @@ mod tests {
             app_version: version.to_owned(),
             commit_sha: sha.to_owned(),
             short_sha: sha.chars().take(7).collect(),
-            built_at: "2026-12-20T16:00:00Z".to_owned(),
+            built_at: "2026-12-27T16:00:00Z".to_owned(),
             run_id: run_id.map(str::to_owned),
             artifacts: vec![
                 CloudArtifact {
@@ -1050,11 +1478,12 @@ mod tests {
     }
 
     #[test]
-    fn semver_and_release_comparison_detects_newer_builds() {
+    fn semver_run_id_and_built_at_comparison_detects_newer_builds() {
         let local = BuildIdentity {
             app_version: "2.0.18".to_owned(),
             commit_sha: "aaaaaaa1111111".to_owned(),
             run_id: "50643472751".to_owned(),
+            built_at: "2026-12-27T15:00:00Z".to_owned(),
         };
         assert!(is_newer_release(
             &local,
@@ -1064,14 +1493,19 @@ mod tests {
             &local,
             &sample_manifest("2.0.18", "bbbbbbb2222222", Some("50643472759"))
         ));
+        // Same version & run_id -> newer built_at wins.
         assert!(is_newer_release(
-            &local,
-            &sample_manifest("2.0.18", "bbbbbbb2222222", Some("50643472751"))
-        ));
-        assert!(!is_newer_release(
             &local,
             &sample_manifest("2.0.18", "aaaaaaa1111111", Some("50643472751"))
         ));
+        // Older built_at with same version & run_id is NOT newer.
+        let mut older_time = sample_manifest("2.0.18", "bbbbbbb2222222", Some("50643472751"));
+        older_time.built_at = "2026-12-27T14:00:00Z".to_owned();
+        assert!(!is_newer_release(&local, &older_time));
+
+        let mut same = sample_manifest("2.0.18", "aaaaaaa1111111", Some("50643472751"));
+        same.built_at = "2026-12-27T15:00:00Z".to_owned();
+        assert!(!is_newer_release(&local, &same));
         assert!(!is_newer_release(
             &local,
             &sample_manifest("2.0.17", "bbbbbbb2222222", Some("50643472799"))
@@ -1081,11 +1515,40 @@ mod tests {
             app_version: "2.0.0-dev".to_owned(),
             commit_sha: "dev".to_owned(),
             run_id: String::new(),
+            built_at: String::new(),
         };
         assert!(is_newer_release(
             &dev_local,
             &sample_manifest("2.0.19", "bbbbbbb2222222", Some("50643472752"))
         ));
+    }
+
+    #[test]
+    fn allowed_download_hosts_include_release_assets_and_reject_spoofs() {
+        assert!(validate_redirect_target(
+            "https://github.com/peteclodi/gravitation-releases/releases/download/latest/a.msi",
+            false
+        )
+        .is_ok());
+        assert!(validate_redirect_target(
+            "https://release-assets.githubusercontent.com/github-production-release-asset/123/a.msi",
+            false
+        )
+        .is_ok());
+        assert!(validate_redirect_target(
+            "https://objects.githubusercontent.com/github-production-release-asset/123/a.msi",
+            false
+        )
+        .is_ok());
+        assert!(validate_redirect_target(
+            "https://github-releases.githubusercontent.com/123/a.msi",
+            false
+        )
+        .is_ok());
+        assert!(validate_redirect_target("http://github.com/a.msi", false).is_err());
+        assert!(validate_redirect_target("https://evil.example/a.msi", false).is_err());
+        assert!(validate_redirect_target("https://github.com.evil.example/a.msi", false).is_err());
+        assert!(validate_redirect_target("https://github.com@evil.example/a.msi", false).is_err());
     }
 
     #[test]
@@ -1113,12 +1576,243 @@ mod tests {
         assert_eq!(msi_kind, WindowsInstallKind::PerUserMsi);
         let msi_update = select_update_artifact(&manifest, msi_kind).expect("msi update");
         assert_eq!(msi_update.artifact_id, "windows-msi");
+        assert_eq!(msi_update.built_at, "2026-12-27T16:00:00Z");
 
         let portable_kind =
             detect_windows_install_kind(Path::new(r"C:\Users\user\Downloads\gravitation.exe"));
         assert_eq!(portable_kind, WindowsInstallKind::PortableExe);
         let exe_update = select_update_artifact(&manifest, portable_kind).expect("exe update");
         assert_eq!(exe_update.artifact_id, "windows-exe");
+    }
+
+    #[test]
+    fn http_manifest_fetch_and_version_check_end_to_end() {
+        let body = serde_json::json!({
+            "schemaVersion": 1,
+            "appVersion": "2.0.48",
+            "commitSha": "abcdef0123456789",
+            "shortSha": "abcdef0",
+            "builtAt": "2026-12-27T19:00:00Z",
+            "runId": "999",
+            "artifacts": []
+        })
+        .to_string();
+        let (base, handle) = spawn_http_server(vec![(
+            "200 OK".to_owned(),
+            vec![("Content-Type".to_owned(), "application/json".to_owned())],
+            body.into_bytes(),
+        )]);
+
+        let manifest = fetch_manifest_from_url(&format!("{base}/manifest.json"), true)
+            .expect("fetch manifest");
+        handle.join().expect("server thread");
+
+        assert_eq!(manifest.app_version, "2.0.48");
+        assert_eq!(manifest.built_at, "2026-12-27T19:00:00Z");
+        let older = BuildIdentity {
+            app_version: "2.0.41".to_owned(),
+            commit_sha: "c50a19b".to_owned(),
+            run_id: "52143419443".to_owned(),
+            built_at: "2026-12-27T17:26:29Z".to_owned(),
+        };
+        assert!(is_newer_release(&older, &manifest));
+    }
+
+    #[test]
+    fn http_download_follows_redirect_reports_progress_and_verifies_sha256() {
+        let payload = b"gravitation-binary-payload-v2.0.48".repeat(4096);
+        let expected_sha = format!("{:x}", Sha256::digest(&payload));
+        let (base, handle) = spawn_http_server(vec![
+            (
+                "302 Found".to_owned(),
+                vec![("Location".to_owned(), "/asset/gravitation.msi".to_owned())],
+                Vec::new(),
+            ),
+            (
+                "200 OK".to_owned(),
+                vec![(
+                    "Content-Type".to_owned(),
+                    "application/octet-stream".to_owned(),
+                )],
+                payload.clone(),
+            ),
+        ]);
+
+        let tmp =
+            std::env::temp_dir().join(format!("gravitation_dl_ok_{}.tmp", std::process::id()));
+        let mut progress_seen = Vec::new();
+        let bytes = download_and_verify_to_file(
+            &format!("{base}/latest/gravitation.msi"),
+            &expected_sha,
+            payload.len() as u64,
+            &tmp,
+            true,
+            |p| progress_seen.push(p),
+        )
+        .expect("verified download");
+        handle.join().expect("server thread");
+
+        assert_eq!(bytes, payload.len() as u64);
+        assert!(progress_seen.last().copied().unwrap_or(0.0) >= 0.99);
+        assert_eq!(std::fs::read(&tmp).expect("read tmp"), payload);
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn http_download_rejects_tampered_sha256_and_deletes_staging_file() {
+        let payload = b"tampered-installer-bytes".to_vec();
+        let (base, handle) = spawn_http_server(vec![("200 OK".to_owned(), Vec::new(), payload)]);
+        let tmp =
+            std::env::temp_dir().join(format!("gravitation_dl_tamper_{}.tmp", std::process::id()));
+        let err = download_and_verify_to_file(
+            &format!("{base}/asset.msi"),
+            VALID_SHA,
+            24,
+            &tmp,
+            true,
+            |_| {},
+        )
+        .expect_err("must fail closed on SHA mismatch");
+        handle.join().expect("server thread");
+
+        assert!(err.contains("SHA-256"));
+        assert!(!tmp.exists(), "tampered staging file must be deleted");
+    }
+
+    #[test]
+    fn http_download_rejects_untrusted_redirect_host_and_http_downgrade() {
+        let (base, handle) = spawn_http_server(vec![
+            (
+                "302 Found".to_owned(),
+                vec![(
+                    "Location".to_owned(),
+                    "https://evil.example/x.msi".to_owned(),
+                )],
+                Vec::new(),
+            ),
+            (
+                "302 Found".to_owned(),
+                vec![("Location".to_owned(), "http://github.com/x.msi".to_owned())],
+                Vec::new(),
+            ),
+        ]);
+        let tmp =
+            std::env::temp_dir().join(format!("gravitation_dl_redir_{}.tmp", std::process::id()));
+        let err1 = download_and_verify_to_file(
+            &format!("{base}/1.msi"),
+            VALID_SHA,
+            100,
+            &tmp,
+            true,
+            |_| {},
+        )
+        .expect_err("must block untrusted host");
+        assert!(err1.contains("untrusted host"));
+
+        let err2 = download_and_verify_to_file(
+            &format!("{base}/2.msi"),
+            VALID_SHA,
+            100,
+            &tmp,
+            true,
+            |_| {},
+        )
+        .expect_err("must block http downgrade");
+        assert!(err2.contains("non-HTTPS"));
+        handle.join().expect("server thread");
+        assert!(!tmp.exists());
+    }
+
+    #[test]
+    fn apply_exe_update_files_swaps_and_verifies_sha256() {
+        let dir = std::env::temp_dir().join(format!("gravitation_exe_swap_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let target = dir.join("gravitation.exe");
+        let staged = dir.join("staged.exe");
+        std::fs::write(&target, b"old-binary-v1").expect("write target");
+        std::fs::write(&staged, b"new-binary-v2").expect("write staged");
+
+        apply_exe_update_files(&staged, &target).expect("swap exe");
+        assert_eq!(std::fs::read(&target).expect("read new"), b"new-binary-v2");
+        assert!(!staged.exists());
+        assert_eq!(
+            std::fs::read(target.with_extension("exe.old")).expect("read backup"),
+            b"old-binary-v1"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persisted_update_error_roundtrip_reads_once_and_deletes() {
+        let dir =
+            std::env::temp_dir().join(format!("gravitation_err_roundtrip_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_last_update_error(&dir, "MSI installer exited with code 1603").expect("write err");
+        assert_eq!(
+            take_last_update_error(&dir).as_deref(),
+            Some("MSI installer exited with code 1603")
+        );
+        assert_eq!(take_last_update_error(&dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn android_file_ipc_writes_commands_and_parses_all_phases_with_built_at() {
+        let dir = std::env::temp_dir().join(format!(
+            "gravitation_android_ipc_test_{}",
+            std::process::id()
+        ));
+        let local = BuildIdentity {
+            app_version: "2.0.24".to_owned(),
+            commit_sha: "6f736f8".to_owned(),
+            run_id: "50656758596".to_owned(),
+            built_at: "2026-12-27T17:26:29Z".to_owned(),
+        };
+        write_android_update_command(&dir, "check", &local).expect("write check cmd");
+        let raw = std::fs::read_to_string(dir.join("update_cmd.txt")).expect("read cmd");
+        assert_eq!(raw, "check|2.0.24|6f736f8|50656758596|2026-12-27T17:26:29Z");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let avail = parse_android_update_status(
+            r#"{"seq":2,"phase":"available","version":"2.0.30","shortSha":"abc1234","builtAt":"2026-12-27T18:00:00Z","sizeLabel":"18.2 MB","message":"Update v2.0.30 ready"}"#,
+            1,
+        )
+        .expect("parse available");
+        assert_eq!(avail.0, 2);
+        assert!(matches!(
+            &avail.1,
+            UpdatePhase::Available {
+                built_at,
+                can_auto_install: true,
+                ..
+            } if built_at == "2026-12-27T18:00:00Z"
+        ));
+        assert_eq!(avail.2.as_deref(), Some("Update v2.0.30 ready"));
+        assert!(
+            parse_android_update_status(r#"{"seq":2,"phase":"upToDate"}"#, 2).is_none(),
+            "stale seq must be ignored"
+        );
+        let dl = parse_android_update_status(
+            r#"{"seq":3,"phase":"downloading","version":"2.0.30","progress":0.45}"#,
+            2,
+        )
+        .expect("parse downloading");
+        assert!(matches!(dl.1, UpdatePhase::Downloading { .. }));
+    }
+
+    #[test]
+    fn msiexec_args_include_log_and_avoid_shell_interpreter() {
+        let msi_path = Path::new(r"C:\Temp\Gravitation Update\Gravitation-Windows-x86_64.msi");
+        let log_path = Path::new(r"C:\Temp\Gravitation Update\msi-update.log");
+        let args = build_msiexec_args(msi_path, log_path);
+        assert_eq!(args[0], "/i");
+        assert_eq!(args[1], msi_path.to_string_lossy());
+        assert_eq!(args[2], "/passive");
+        assert_eq!(args[3], "/norestart");
+        assert_eq!(args[4], "/l*v");
+        assert_eq!(args[5], log_path.to_string_lossy());
+        assert!(!args.iter().any(|arg| arg.contains("cmd.exe")));
     }
 
     #[test]
@@ -1172,58 +1866,5 @@ mod tests {
         )
         .expect("android apk");
         assert_eq!(apk.artifact_id, "fire-android-apk");
-    }
-
-    #[test]
-    fn android_file_ipc_writes_commands_and_parses_all_phases() {
-        let dir = std::env::temp_dir().join(format!(
-            "gravitation_android_ipc_test_{}",
-            std::process::id()
-        ));
-        let local = BuildIdentity {
-            app_version: "2.0.24".to_owned(),
-            commit_sha: "6f736f8".to_owned(),
-            run_id: "50656758596".to_owned(),
-        };
-        write_android_update_command(&dir, "check", &local).expect("write check cmd");
-        let raw = std::fs::read_to_string(dir.join("update_cmd.txt")).expect("read cmd");
-        assert_eq!(raw, "check|2.0.24|6f736f8|50656758596");
-        let _ = std::fs::remove_dir_all(&dir);
-
-        let avail = parse_android_update_status(
-            r#"{"seq":2,"phase":"available","version":"2.0.30","shortSha":"abc1234","sizeLabel":"18.2 MB","message":"Update v2.0.30 ready"}"#,
-            1,
-        )
-        .expect("parse available");
-        assert_eq!(avail.0, 2);
-        assert!(matches!(
-            avail.1,
-            UpdatePhase::Available {
-                can_auto_install: true,
-                ..
-            }
-        ));
-        assert_eq!(avail.2.as_deref(), Some("Update v2.0.30 ready"));
-        assert!(
-            parse_android_update_status(r#"{"seq":2,"phase":"upToDate"}"#, 2).is_none(),
-            "stale seq must be ignored"
-        );
-        let dl = parse_android_update_status(
-            r#"{"seq":3,"phase":"downloading","version":"2.0.30","progress":0.45}"#,
-            2,
-        )
-        .expect("parse downloading");
-        assert!(matches!(dl.1, UpdatePhase::Downloading { .. }));
-    }
-
-    #[test]
-    fn msiexec_args_avoid_shell_interpreter() {
-        let msi_path = Path::new(r"C:\Temp\Gravitation Update\Gravitation-Windows-x86_64.msi");
-        let args = build_msiexec_args(msi_path);
-        assert_eq!(args[0], "/i");
-        assert_eq!(args[1], msi_path.to_string_lossy());
-        assert_eq!(args[2], "/passive");
-        assert_eq!(args[3], "/norestart");
-        assert!(!args.iter().any(|arg| arg.contains("cmd.exe")));
     }
 }

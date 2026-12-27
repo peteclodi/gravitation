@@ -1,6 +1,14 @@
-import { ChangeDetectionStrategy, Component, computed, resource, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  resource,
+  signal,
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { HelpShortcutsComponent } from '../components/help-shortcuts.component';
+import { PwaUpdateService } from '../state/pwa-update.service';
 import {
   ArtifactFormat,
   DetectedDevice,
@@ -40,8 +48,8 @@ const DEFAULT_DEB_FILENAME = 'gravitation_2.0.0_amd64.deb';
 
         <div class="dl-nav-actions">
           @if (manifest(); as m) {
-            <span class="release-pill mono">
-              v{{ m.appVersion }} · {{ m.shortSha }} · {{ formatDate(m.builtAt) }}
+            <span class="release-pill mono" [title]="'Built ' + m.builtAt">
+              v{{ m.appVersion }} · {{ m.shortSha }} · Built {{ formatDate(m.builtAt) }}
             </span>
           }
           <button
@@ -302,13 +310,15 @@ const DEFAULT_DEB_FILENAME = 'gravitation_2.0.0_amd64.deb';
 
             <div class="card-body">
               <p>
-                Nothing to install! Powered by Rust/WASM SIMD128 and WebGPU / WebGL2 with offline
-                caching for instant launches and full 2K NASA planetary textures.
+                Nothing to install! Powered by Rust/WASM SIMD128 and WebGPU / WebGL2 with instant
+                refresh updates and full 2K NASA planetary textures.
               </p>
               <div class="chip-row">
                 <span class="spec-chip">WASM SIMD128</span>
                 <span class="spec-chip">WebGPU / WebGL2</span>
-                <span class="spec-chip">Offline Ready</span>
+                <span class="spec-chip mono">
+                  v{{ pwaUpdate.appVersion }} · {{ pwaUpdate.builtAtLabel }}
+                </span>
               </div>
             </div>
 
@@ -897,6 +907,7 @@ const DEFAULT_DEB_FILENAME = 'gravitation_2.0.0_amd64.deb';
   ],
 })
 export class DownloadsPageComponent {
+  protected readonly pwaUpdate = inject(PwaUpdateService);
   protected readonly platformEnum = DownloadPlatform;
   protected readonly formatEnum = ArtifactFormat;
   protected readonly formatBytes = formatBytes;

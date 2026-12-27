@@ -5,6 +5,16 @@ use gravitation_desktop::diag;
 fn main() {
     let config = diag::LaunchConfig::parse_from_args(std::env::args());
     let _log_path = diag::init_logging(&config);
+    if let Some(helper_mode) = config.update_helper_mode.as_ref() {
+        let code = match gravitation_desktop::updater::run_update_helper(helper_mode) {
+            Ok(()) => 0,
+            Err(err) => {
+                diag::log_error(&format!("Update helper failed: {err}"));
+                1
+            }
+        };
+        std::process::exit(code);
+    }
     gravitation_desktop::updater::cleanup_stale_update_artifacts();
     let dump_dir = config
         .dump_dir

@@ -6,6 +6,19 @@ def gravVersionCode = project.hasProperty('gravitationVersionCode')
 def gravVersionName = project.hasProperty('gravitationVersionName')
     ? project.property('gravitationVersionName').toString()
     : "2.0.0-native"
+def gravBuildSha = project.hasProperty('gravitationBuildSha')
+    ? project.property('gravitationBuildSha').toString()
+    : "dev"
+def gravRunId = project.hasProperty('gravitationRunId')
+    ? project.property('gravitationRunId').toString()
+    : ""
+def gravBuiltAt = project.hasProperty('gravitationBuiltAt')
+    ? project.property('gravitationBuiltAt').toString()
+    : ""
+
+def escapeBuildConfigString = { value ->
+    String.valueOf(value).replace("\\", "\\\\").replace("\"", "\\\"")
+}
 
 def keystorePath = System.getenv("GRAVITATION_KEYSTORE_PATH")
 def keystorePassword = System.getenv("GRAVITATION_KEYSTORE_PASSWORD")
@@ -17,12 +30,21 @@ android {
     namespace = "app.gravitation.mobile"
     compileSdk = 37
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId "app.gravitation.mobile"
         minSdk 26
         targetSdk 37
         versionCode gravVersionCode
         versionName gravVersionName
+        buildConfigField "String", "GRAVITATION_APP_VERSION", "\"${escapeBuildConfigString(gravVersionName)}\""
+        buildConfigField "String", "GRAVITATION_BUILD_SHA", "\"${escapeBuildConfigString(gravBuildSha)}\""
+        buildConfigField "String", "GRAVITATION_RUN_ID", "\"${escapeBuildConfigString(gravRunId)}\""
+        buildConfigField "String", "GRAVITATION_BUILT_AT", "\"${escapeBuildConfigString(gravBuiltAt)}\""
+        buildConfigField "boolean", "IS_RELEASE_SIGNED", hasReleaseKeystore ? "true" : "false"
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a", "x86_64"
         }

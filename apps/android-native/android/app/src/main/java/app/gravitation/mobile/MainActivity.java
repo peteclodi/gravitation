@@ -22,7 +22,6 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -55,19 +54,35 @@ public class MainActivity extends NativeActivity {
     private final AtomicLong statusSeq = new AtomicLong(0L);
     private volatile boolean launchedAutoCheck = false;
     private volatile String availableVersion = "";
+    private volatile String availableBuiltAt = "";
     private volatile String availableUrl = "";
     private volatile String availableSha256 = "";
     private volatile long availableSizeBytes = 0L;
-    private volatile String localVersion = "2.0.0";
-    private volatile String localSha = "";
-    private volatile String localRunId = "";
+    private volatile String localVersion = BuildConfig.GRAVITATION_APP_VERSION;
+    private volatile String localSha = BuildConfig.GRAVITATION_BUILD_SHA;
+    private volatile String localRunId = BuildConfig.GRAVITATION_RUN_ID;
+    private volatile String localBuiltAt = BuildConfig.GRAVITATION_BUILT_AT;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         applyImmersiveFullscreen();
+        clearStaleIpcFiles();
         worker = Executors.newSingleThreadExecutor();
+    }
+
+    private void clearStaleIpcFiles() {
+        File cmdFile = new File(getFilesDir(), CMD_FILE_NAME);
+        if (cmdFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            cmdFile.delete();
+        }
+        File statusFile = new File(getFilesDir(), STATUS_FILE_NAME);
+        if (statusFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            statusFile.delete();
+        }
     }
 
     @Override
@@ -78,7 +93,11 @@ public class MainActivity extends NativeActivity {
             poller.scheduleWithFixedDelay(this::pollCommandFile, 250L, 300L, TimeUnit.MILLISECONDS);
             if (!launchedAutoCheck) {
                 launchedAutoCheck = true;
-                poller.schedule(() -> triggerCheckAsync(localVersion, localSha, localRunId), 2000L, TimeUnit.MILLISECONDS);
+                poller.schedule(
+                    () -> triggerCheckAsync(localVersion, localSha, localRunId, localBuiltAt),
+                    2000L,
+                    TimeUnit.MILLISECONDS
+                );
             }
         }
     }
@@ -136,75 +155,101 @@ public class MainActivity extends NativeActivity {
         if (parts.length > 3) {
             localRunId = parts[3];
         }
+        if (parts.length > 4) {
+            localBuiltAt = parts[4];
+        }
         if ("check".equals(action)) {
-            triggerCheckAsync(localVersion, localSha, localRunId);
+            triggerCheckAsync(localVersion, localSha, localRunId, localBuiltAt);
         } else if ("install".equals(action)) {
             triggerInstallAsync();
         }
     }
 
-    private void triggerCheckAsync(String curVer, String curSha, String curRunId) {
+    private boolean fetchAndResolveLatestApk(String curVer, String curSha, String curRunId, String curBuiltAt)
+        throws Exception {
+        String url = CLOUD_MANIFEST_URL + "?t=" + (System.currentTimeMillis() / 1000L);
+        String body = httpGetString(url);
+        JSONObject manifest = new JSONObject(body);
+        if (manifest.optInt("schemaVersion", 0) != 1) {
+            writeStatus("error", "", "", "", "", 0.0, "Unsupported manifest schema");
+            return false;
+        }
+        String remoteVer = manifest.optString("appVersion", "");
+        String remoteSha = manifest.optString("commitSha", "");
+        String shortSha = manifest.optString("shortSha", "");
+        String remoteRunId = manifest.optString("runId", "");
+        String remoteBuiltAt = manifest.optString("builtAt", "");
+        if (!UpdateHttpPolicy.isNewerRelease(
+            curVer,
+            curSha,
+            curRunId,
+            curBuiltAt,
+            remoteVer,
+            remoteSha,
+            remoteRunId,
+            remoteBuiltAt
+        )) {
+            availableVersion = "";
+            availableBuiltAt = "";
+            availableUrl = "";
+            availableSha256 = "";
+            availableSizeBytes = 0L;
+            writeStatus("upToDate", "", "", "", "", 0.0, "App is up to date");
+            return false;
+        }
+        JSONArray artifacts = manifest.optJSONArray("artifacts");
+        JSONObject apk = null;
+        if (artifacts != null) {
+            for (int i = 0; i < artifacts.length(); i++) {
+                JSONObject item = artifacts.optJSONObject(i);
+                if (item != null && "fire-android-apk".equals(item.optString("id"))) {
+                    apk = item;
+                    break;
+                }
+            }
+        }
+        if (apk == null) {
+            writeStatus("error", "", "", "", "", 0.0, "No Android APK listed in manifest");
+            return false;
+        }
+        String dlUrl = apk.optString("url", "");
+        String sha256 = apk.optString("sha256", "").toLowerCase(Locale.US);
+        long sizeBytes = apk.optLong("sizeBytes", 0L);
+        if (!dlUrl.startsWith(ALLOWED_DOWNLOAD_PREFIX)
+            || !UpdateHttpPolicy.isValidSha256Hex(sha256)
+            || sizeBytes <= 0L
+            || sizeBytes > MAX_UPDATE_BYTES) {
+            writeStatus("error", "", "", "", "", 0.0, "APK metadata failed security checks");
+            return false;
+        }
+        availableVersion = remoteVer;
+        availableBuiltAt = remoteBuiltAt;
+        availableUrl = dlUrl;
+        availableSha256 = sha256;
+        availableSizeBytes = sizeBytes;
+        String sizeLabel = formatBytes(sizeBytes);
+        writeStatus(
+            "available",
+            remoteVer,
+            shortSha,
+            remoteBuiltAt,
+            sizeLabel,
+            0.0,
+            "Update v" + remoteVer + " (" + shortSha + ") ready"
+        );
+        return true;
+    }
+
+    private void triggerCheckAsync(String curVer, String curSha, String curRunId, String curBuiltAt) {
         if (worker == null || worker.isShutdown() || !busy.compareAndSet(false, true)) {
             return;
         }
         worker.submit(() -> {
             try {
-                writeStatus("checking", "", "", "", 0.0, "");
-                String url = CLOUD_MANIFEST_URL + "?t=" + (System.currentTimeMillis() / 1000L);
-                String body = httpGetString(url);
-                JSONObject manifest = new JSONObject(body);
-                if (manifest.optInt("schemaVersion", 0) != 1) {
-                    writeStatus("error", "", "", "", 0.0, "Unsupported manifest schema");
-                    return;
-                }
-                String remoteVer = manifest.optString("appVersion", "");
-                String remoteSha = manifest.optString("commitSha", "");
-                String shortSha = manifest.optString("shortSha", "");
-                String remoteRunId = manifest.optString("runId", "");
-                if (!isNewerRelease(curVer, curSha, curRunId, remoteVer, remoteSha, remoteRunId)) {
-                    writeStatus("upToDate", "", "", "", 0.0, "App is up to date");
-                    return;
-                }
-                JSONArray artifacts = manifest.optJSONArray("artifacts");
-                JSONObject apk = null;
-                if (artifacts != null) {
-                    for (int i = 0; i < artifacts.length(); i++) {
-                        JSONObject item = artifacts.optJSONObject(i);
-                        if (item != null && "fire-android-apk".equals(item.optString("id"))) {
-                            apk = item;
-                            break;
-                        }
-                    }
-                }
-                if (apk == null) {
-                    writeStatus("error", "", "", "", 0.0, "No Android APK listed in manifest");
-                    return;
-                }
-                String dlUrl = apk.optString("url", "");
-                String sha256 = apk.optString("sha256", "").toLowerCase(Locale.US);
-                long sizeBytes = apk.optLong("sizeBytes", 0L);
-                if (!dlUrl.startsWith(ALLOWED_DOWNLOAD_PREFIX)
-                    || !isValidSha256Hex(sha256)
-                    || sizeBytes <= 0L
-                    || sizeBytes > MAX_UPDATE_BYTES) {
-                    writeStatus("error", "", "", "", 0.0, "APK metadata failed security checks");
-                    return;
-                }
-                availableVersion = remoteVer;
-                availableUrl = dlUrl;
-                availableSha256 = sha256;
-                availableSizeBytes = sizeBytes;
-                String sizeLabel = formatBytes(sizeBytes);
-                writeStatus(
-                    "available",
-                    remoteVer,
-                    shortSha,
-                    sizeLabel,
-                    0.0,
-                    "Update v" + remoteVer + " (" + shortSha + ") ready"
-                );
+                writeStatus("checking", "", "", "", "", 0.0, "");
+                fetchAndResolveLatestApk(curVer, curSha, curRunId, curBuiltAt);
             } catch (Exception err) {
-                writeStatus("error", "", "", "", 0.0, "Update check failed: " + err.getMessage());
+                writeStatus("error", "", "", "", "", 0.0, "Update check failed: " + err.getMessage());
             } finally {
                 busy.set(false);
             }
@@ -212,18 +257,24 @@ public class MainActivity extends NativeActivity {
     }
 
     private void triggerInstallAsync() {
-        if (availableUrl.isEmpty() || !isValidSha256Hex(availableSha256)) {
-            return;
-        }
         if (worker == null || worker.isShutdown() || !busy.compareAndSet(false, true)) {
             return;
         }
         worker.submit(() -> {
             File tmpFile = null;
             try {
+                // Re-resolve manifest metadata if the activity was recreated since check.
+                if (availableUrl.isEmpty() || !UpdateHttpPolicy.isValidSha256Hex(availableSha256)) {
+                    writeStatus("checking", "", "", "", "", 0.0, "Refreshing update metadata…");
+                    boolean found = fetchAndResolveLatestApk(localVersion, localSha, localRunId, localBuiltAt);
+                    if (!found) {
+                        return;
+                    }
+                }
+
                 File updatesDir = new File(getFilesDir(), "updates");
                 if (!updatesDir.exists() && !updatesDir.mkdirs()) {
-                    writeStatus("error", availableVersion, "", "", 0.0, "Failed to create updates directory");
+                    writeStatus("error", availableVersion, "", availableBuiltAt, "", 0.0, "Failed to create updates directory");
                     return;
                 }
                 tmpFile = new File(updatesDir, ApkUpdateProvider.UPDATE_APK_NAME + ".tmp");
@@ -231,69 +282,39 @@ public class MainActivity extends NativeActivity {
                 String dirCanonical = updatesDir.getCanonicalPath() + File.separator;
                 if (!tmpFile.getCanonicalPath().startsWith(dirCanonical)
                     || !finalFile.getCanonicalPath().startsWith(dirCanonical)) {
-                    writeStatus("error", availableVersion, "", "", 0.0, "Unsafe update path rejected");
+                    writeStatus("error", availableVersion, "", availableBuiltAt, "", 0.0, "Unsafe update path rejected");
                     return;
                 }
 
-                writeStatus("downloading", availableVersion, "", "", 0.0, "");
-                HttpURLConnection conn = openValidatedDownloadConnection(availableUrl);
-                try {
-                    int code = conn.getResponseCode();
-                    if (code < 200 || code >= 300) {
-                        writeStatus("error", availableVersion, "", "", 0.0, "Download HTTP " + code);
-                        return;
-                    }
-                    MessageDigest digest = MessageDigest.getInstance("SHA-256");
-                    long downloaded = 0L;
-                    int lastPct = 0;
-                    byte[] buf = new byte[64 * 1024];
-                    try (InputStream in = conn.getInputStream();
-                         FileOutputStream out = new FileOutputStream(tmpFile)) {
-                        int n;
-                        while ((n = in.read(buf)) != -1) {
-                            downloaded += n;
-                            if (downloaded > MAX_UPDATE_BYTES) {
-                                throw new SecurityException("APK exceeded maximum size limit");
-                            }
-                            digest.update(buf, 0, n);
-                            out.write(buf, 0, n);
-                            double frac = Math.min(1.0, (double) downloaded / Math.max(1L, availableSizeBytes));
-                            int pct = (int) Math.round(frac * 100.0);
-                            if (pct >= lastPct + 3 || pct == 100) {
-                                lastPct = pct;
-                                writeStatus("downloading", availableVersion, "", "", frac, "");
-                            }
-                        }
-                        out.flush();
-                    }
+                writeStatus("downloading", availableVersion, "", availableBuiltAt, "", 0.0, "");
+                UpdateHttpPolicy.downloadAndVerifyFile(
+                    availableUrl,
+                    tmpFile,
+                    availableSha256,
+                    availableSizeBytes,
+                    MAX_UPDATE_BYTES,
+                    UpdateHttpPolicy.ALLOWED_REDIRECT_HOSTS,
+                    false,
+                    frac -> writeStatus("downloading", availableVersion, "", availableBuiltAt, "", frac, "")
+                );
 
-                    String computedSha = bytesToHex(digest.digest());
-                    if (!computedSha.equalsIgnoreCase(availableSha256)) {
-                        //noinspection ResultOfMethodCallIgnored
-                        tmpFile.delete();
-                        writeStatus("error", availableVersion, "", "", 0.0, "SHA-256 mismatch — update deleted");
-                        return;
-                    }
-                } finally {
-                    conn.disconnect();
-                }
                 if (finalFile.exists()) {
                     //noinspection ResultOfMethodCallIgnored
                     finalFile.delete();
                 }
                 if (!tmpFile.renameTo(finalFile)) {
-                    writeStatus("error", availableVersion, "", "", 0.0, "Failed to finalize APK");
+                    writeStatus("error", availableVersion, "", availableBuiltAt, "", 0.0, "Failed to finalize APK");
                     return;
                 }
 
-                writeStatus("installing", availableVersion, "", "", 1.0, "Opening installer…");
+                writeStatus("installing", availableVersion, "", availableBuiltAt, "", 1.0, "Opening installer…");
                 runOnUiThread(this::launchApkInstaller);
             } catch (Exception err) {
                 if (tmpFile != null && tmpFile.exists()) {
                     //noinspection ResultOfMethodCallIgnored
                     tmpFile.delete();
                 }
-                writeStatus("error", availableVersion, "", "", 0.0, "Update failed: " + err.getMessage());
+                writeStatus("error", availableVersion, "", availableBuiltAt, "", 0.0, "Update failed: " + err.getMessage());
             } finally {
                 busy.set(false);
             }
@@ -314,6 +335,7 @@ public class MainActivity extends NativeActivity {
                     "available",
                     availableVersion,
                     "",
+                    availableBuiltAt,
                     formatBytes(availableSizeBytes),
                     0.0,
                     "Allow 'Install unknown apps', then tap Update again"
@@ -328,7 +350,7 @@ public class MainActivity extends NativeActivity {
             installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(installIntent);
         } catch (Exception err) {
-            writeStatus("error", availableVersion, "", "", 0.0, "Installer error: " + err.getMessage());
+            writeStatus("error", availableVersion, "", availableBuiltAt, "", 0.0, "Installer error: " + err.getMessage());
         }
     }
 
@@ -336,6 +358,7 @@ public class MainActivity extends NativeActivity {
         String phase,
         String version,
         String shortSha,
+        String builtAt,
         String sizeLabel,
         double progress,
         String message
@@ -346,6 +369,7 @@ public class MainActivity extends NativeActivity {
             obj.put("phase", phase);
             obj.put("version", version);
             obj.put("shortSha", shortSha);
+            obj.put("builtAt", builtAt);
             obj.put("sizeLabel", sizeLabel);
             obj.put("progress", progress);
             obj.put("message", message);
@@ -364,25 +388,6 @@ public class MainActivity extends NativeActivity {
         } catch (Exception ignored) {
             // Best-effort status reporting inside app sandbox.
         }
-    }
-
-    private static HttpURLConnection openValidatedDownloadConnection(String initialUrl) throws Exception {
-        URL currentUrl = new URL(initialUrl);
-        UpdateHttpPolicy.validateAllowedHttpsUrl(currentUrl);
-        for (int hop = 0; hop <= UpdateHttpPolicy.MAX_REDIRECT_HOPS; hop++) {
-            HttpURLConnection conn = (HttpURLConnection) currentUrl.openConnection();
-            conn.setConnectTimeout(15_000);
-            conn.setReadTimeout(60_000);
-            conn.setInstanceFollowRedirects(false);
-            int code = conn.getResponseCode();
-            if (!UpdateHttpPolicy.isRedirectStatus(code)) {
-                return conn;
-            }
-            String location = conn.getHeaderField("Location");
-            conn.disconnect();
-            currentUrl = UpdateHttpPolicy.resolveAndValidateRedirect(currentUrl, location, hop);
-        }
-        throw new SecurityException("Too many redirects (max " + UpdateHttpPolicy.MAX_REDIRECT_HOPS + ")");
     }
 
     private static String httpGetString(String urlString) throws Exception {
@@ -421,77 +426,6 @@ public class MainActivity extends NativeActivity {
         } catch (Exception err) {
             return null;
         }
-    }
-
-    private static boolean isNewerRelease(
-        String localVer,
-        String localCommit,
-        String localRun,
-        String remoteVer,
-        String remoteCommit,
-        String remoteRun
-    ) {
-        int[] lv = parseSemver(localVer);
-        int[] rv = parseSemver(remoteVer);
-        if (lv != null && rv != null) {
-            for (int i = 0; i < 3; i++) {
-                if (rv[i] > lv[i]) return true;
-                if (rv[i] < lv[i]) return false;
-            }
-        }
-        try {
-            long lr = Long.parseLong(localRun.trim());
-            long rr = Long.parseLong(remoteRun.trim());
-            if (rr > lr) return true;
-            if (rr < lr) return false;
-        } catch (NumberFormatException ignored) {
-            // Fall through to commit comparison.
-        }
-        if (localCommit != null && !localCommit.isEmpty()
-            && !"dev".equalsIgnoreCase(localCommit)
-            && !"unknown".equalsIgnoreCase(localCommit)
-            && remoteCommit != null && !remoteCommit.isEmpty()) {
-            return !remoteCommit.equalsIgnoreCase(localCommit);
-        }
-        return false;
-    }
-
-    private static int[] parseSemver(String raw) {
-        if (raw == null) return null;
-        String clean = raw.trim();
-        if (clean.startsWith("v")) clean = clean.substring(1);
-        String[] parts = clean.split("\\.");
-        if (parts.length < 3) return null;
-        try {
-            return new int[] {
-                Integer.parseInt(parts[0]),
-                Integer.parseInt(parts[1]),
-                Integer.parseInt(parts[2].split("-")[0])
-            };
-        } catch (NumberFormatException err) {
-            return null;
-        }
-    }
-
-    private static boolean isValidSha256Hex(String hash) {
-        if (hash == null || hash.length() != 64) return false;
-        for (int i = 0; i < hash.length(); i++) {
-            char c = hash.charAt(i);
-            boolean ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-            if (!ok) return false;
-        }
-        return true;
-    }
-
-    private static String bytesToHex(byte[] bytes) {
-        char[] hex = "0123456789abcdef".toCharArray();
-        char[] out = new char[bytes.length * 2];
-        for (int i = 0; i < bytes.length; i++) {
-            int v = bytes[i] & 0xFF;
-            out[i * 2] = hex[v >>> 4];
-            out[i * 2 + 1] = hex[v & 0x0F];
-        }
-        return new String(out);
     }
 
     private static String formatBytes(long bytes) {
