@@ -1,10 +1,13 @@
 import type { BoundingBox, CapturedObjectDescriptor } from '@bug-smasher/shared';
 import {
   CaptureTargetKind,
+  mountBugSmasherWidget,
   rectsIntersect,
   WidgetCorner,
   WidgetTheme,
+  type BugSmasherWidgetConfig,
   type CanvasObjectProvider,
+  type MountedBugSmasherWidget,
   type WasmBridge,
   type WasmStateRecord,
 } from '@bug-smasher/web-sdk';
@@ -40,6 +43,105 @@ declare global {
 const DEFAULT_CONFIG_URL = '/bug-smasher-config.json';
 const GRAVITATION_APP_VERSION = '0.1.0';
 const GRAVITATION_WASM_VERSION = '0.1.0';
+const ALLOWED_REMOTE_SDK_ORIGIN = 'https://bug-smasher-ce9fb.web.app';
+const ALLOWED_REMOTE_SDK_PATH_PREFIX = '/sdk/';
+const SAME_ORIGIN_SENTINEL = 'https://same-origin.invalid';
+
+export type MountWidgetFn = (config: BugSmasherWidgetConfig) => MountedBugSmasherWidget;
+
+interface DynamicSdkModule {
+  readonly mountBugSmasherWidget?: unknown;
+}
+
+function appendCacheBust(url: string): string {
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}t=${Date.now()}`;
+}
+
+export async function loadWidgetMountFn(sdkBundleUrl?: string): Promise<MountWidgetFn> {
+  if (sdkBundleUrl === undefined || sdkBundleUrl.trim().length === 0) {
+    return mountBugSmasherWidget;
+  }
+  const validatedUrl = validateSdkBundleUrl(sdkBundleUrl);
+  if (validatedUrl === null) {
+    console.warn('[BugSmasher] Rejected disallowed sdkBundleUrl; using vendored widget bundle.', {
+      sdkBundleUrl,
+    });
+    return mountBugSmasherWidget;
+  }
+  try {
+    const bustUrl = appendCacheBust(validatedUrl);
+    const mod = (await import(/* @vite-ignore */ bustUrl)) as DynamicSdkModule;
+    if (typeof mod.mountBugSmasherWidget === 'function') {
+      return mod.mountBugSmasherWidget as MountWidgetFn;
+    }
+    console.warn(
+      '[BugSmasher] Remote SDK bundle missing mountBugSmasherWidget export; using vendored widget bundle.',
+      { sdkBundleUrl: validatedUrl },
+    );
+  } catch (err: unknown) {
+    console.warn(
+      '[BugSmasher] Failed to load remote SDK bundle; falling back to vendored widget bundle.',
+      { sdkBundleUrl: validatedUrl, error: err },
+    );
+  }
+  return mountBugSmasherWidget;
+}
+
+/**
+ * Validates an optional remote/same-origin Bug Smasher SDK bundle URL against an explicit
+ * allowlist: same-origin root-relative paths (`/…`, excluding protocol-relative `//…` and `/\…`)
+ * or HTTPS bundles strictly under `https://bug-smasher-ce9fb.web.app/sdk/`.
+ * Returns the normalized URL when allowed, or `null` when rejected.
+ */
+export function validateSdkBundleUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return null;
+    }
+  }
+
+  if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+      return null;
+    }
+    try {
+      const parsed = new URL(trimmed, SAME_ORIGIN_SENTINEL);
+      if (
+        parsed.origin !== SAME_ORIGIN_SENTINEL ||
+        parsed.username.length > 0 ||
+        parsed.password.length > 0 ||
+        !parsed.pathname.startsWith('/')
+      ) {
+        return null;
+      }
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+      return null;
+    }
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.origin !== ALLOWED_REMOTE_SDK_ORIGIN ||
+      parsed.username.length > 0 ||
+      parsed.password.length > 0 ||
+      !parsed.pathname.startsWith(ALLOWED_REMOTE_SDK_PATH_PREFIX)
+    ) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
 
 function parseWidgetCorner(raw: unknown): WidgetCorner | undefined {
   switch (raw) {
@@ -97,12 +199,18 @@ export function normalizeBugSmasherConfig(raw: unknown): GravitationBugSmasherCo
 
   const sdkBundleRaw =
     typeof record['sdkBundleUrl'] === 'string' ? record['sdkBundleUrl'].trim() : '';
-  const sdkBundleUrl =
-    sdkBundleRaw.startsWith('http://') ||
-    sdkBundleRaw.startsWith('https://') ||
-    sdkBundleRaw.startsWith('/')
-      ? sdkBundleRaw
-      : undefined;
+  let sdkBundleUrl: string | undefined;
+  if (sdkBundleRaw.length > 0) {
+    const validated = validateSdkBundleUrl(sdkBundleRaw);
+    if (validated !== null) {
+      sdkBundleUrl = validated;
+    } else {
+      console.warn(
+        '[BugSmasher] Rejected disallowed sdkBundleUrl; falling back to vendored widget bundle.',
+        { sdkBundleUrl: sdkBundleRaw },
+      );
+    }
+  }
 
   return {
     enabled: true,

@@ -67,9 +67,7 @@ if (!endpoint || !ingestKey) {
   if (fs.existsSync(CONFIG_OUTPUT_PATH)) {
     console.log('Using existing apps/web/public/bug-smasher-config.json.');
   } else {
-    console.log(
-      'Bug Smasher env vars not set and no config file present; leaving widget dormant.',
-    );
+    console.log('Bug Smasher env vars not set and no config file present; leaving widget dormant.');
   }
   process.exit(0);
 }
@@ -81,17 +79,68 @@ if (!endpoint.startsWith('http://') && !endpoint.startsWith('https://')) {
   process.exit(1);
 }
 
-const sdkBundleUrl = readEnv('BUG_SMASHER_SDK_URL');
-if (
-  sdkBundleUrl &&
-  !sdkBundleUrl.startsWith('http://') &&
-  !sdkBundleUrl.startsWith('https://') &&
-  !sdkBundleUrl.startsWith('/')
-) {
-  console.error(
-    `Invalid BUG_SMASHER_SDK_URL (must start with http://, https://, or /): ${sdkBundleUrl}`,
-  );
-  process.exit(1);
+const ALLOWED_REMOTE_SDK_ORIGIN = 'https://bug-smasher-ce9fb.web.app';
+const ALLOWED_REMOTE_SDK_PATH_PREFIX = '/sdk/';
+const SAME_ORIGIN_SENTINEL = 'https://same-origin.invalid';
+
+function validateSdkBundleUrl(raw) {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return null;
+    }
+  }
+  if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+      return null;
+    }
+    try {
+      const parsed = new URL(trimmed, SAME_ORIGIN_SENTINEL);
+      if (
+        parsed.origin !== SAME_ORIGIN_SENTINEL ||
+        parsed.username.length > 0 ||
+        parsed.password.length > 0 ||
+        !parsed.pathname.startsWith('/')
+      ) {
+        return null;
+      }
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.origin !== ALLOWED_REMOTE_SDK_ORIGIN ||
+      parsed.username.length > 0 ||
+      parsed.password.length > 0 ||
+      !parsed.pathname.startsWith(ALLOWED_REMOTE_SDK_PATH_PREFIX)
+    ) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+const rawSdkBundleUrl = readEnv('BUG_SMASHER_SDK_URL');
+let sdkBundleUrl;
+if (rawSdkBundleUrl) {
+  const validated = validateSdkBundleUrl(rawSdkBundleUrl);
+  if (!validated) {
+    console.error(
+      `Invalid BUG_SMASHER_SDK_URL (must be a same-origin path starting with / or HTTPS under ${ALLOWED_REMOTE_SDK_ORIGIN}${ALLOWED_REMOTE_SDK_PATH_PREFIX}): ${rawSdkBundleUrl}`,
+    );
+    process.exit(1);
+  }
+  sdkBundleUrl = validated;
 }
 
 const config = {

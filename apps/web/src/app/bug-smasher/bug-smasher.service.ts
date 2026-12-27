@@ -1,13 +1,10 @@
 import { inject, Injectable } from '@angular/core';
-import {
-  mountBugSmasherWidget,
-  type BugSmasherWidgetConfig,
-  type MountedBugSmasherWidget,
-} from '@bug-smasher/web-sdk';
+import { type MountedBugSmasherWidget } from '@bug-smasher/web-sdk';
 import { GravitationStore } from '../state/gravitation.store';
 import {
   createCelestialObjectProvider,
   createGravitationWasmBridge,
+  loadWidgetMountFn,
   normalizeBugSmasherConfig,
   resolveBugSmasherRuntimeConfig,
   type GravitationBugSmasherConfig,
@@ -16,37 +13,13 @@ import {
 export {
   createCelestialObjectProvider,
   createGravitationWasmBridge,
+  loadWidgetMountFn,
   normalizeBugSmasherConfig,
   resolveBugSmasherRuntimeConfig,
+  validateSdkBundleUrl,
   type GravitationBugSmasherConfig,
+  type MountWidgetFn,
 } from './bug-smasher-bridge';
-
-type MountWidgetFn = (config: BugSmasherWidgetConfig) => MountedBugSmasherWidget;
-
-interface DynamicSdkModule {
-  readonly mountBugSmasherWidget?: unknown;
-}
-
-function appendCacheBust(url: string): string {
-  const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}t=${Date.now()}`;
-}
-
-export async function loadWidgetMountFn(sdkBundleUrl?: string): Promise<MountWidgetFn> {
-  if (sdkBundleUrl === undefined || sdkBundleUrl.length === 0) {
-    return mountBugSmasherWidget;
-  }
-  try {
-    const bustUrl = appendCacheBust(sdkBundleUrl);
-    const mod = (await import(/* @vite-ignore */ bustUrl)) as DynamicSdkModule;
-    if (typeof mod.mountBugSmasherWidget === 'function') {
-      return mod.mountBugSmasherWidget as MountWidgetFn;
-    }
-  } catch {
-    // Fall back silently to vendored widget bundle when offline or unreachable.
-  }
-  return mountBugSmasherWidget;
-}
 
 @Injectable({ providedIn: 'root' })
 export class GravitationBugSmasherService {

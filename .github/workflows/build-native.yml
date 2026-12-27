@@ -7,25 +7,35 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: wasm32-unknown-unknown
           components: clippy, rustfmt
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - uses: taiki-e/install-action@wasm-pack
+      - uses: taiki-e/install-action@83cfd791da2f2800b05715b423fd526ec5bc9656 # wasm-pack
+        with:
+          tool: wasm-pack
 
       - name: Install web dependencies
         run: npm ci
@@ -56,7 +66,7 @@ jobs:
         run: npm run build:web
 
       - name: Upload built Web PWA artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-web-dist
           path: apps/web/dist/gravitation/browser
@@ -64,12 +74,13 @@ jobs:
   build-windows-native:
     needs: verify
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Build standalone native Windows executable + PDB symbols
         shell: pwsh
@@ -207,7 +218,7 @@ jobs:
           }
 
       - name: Upload native Windows build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-windows-native
           path: |
@@ -219,7 +230,7 @@ jobs:
 
       - name: Upload Windows crash diagnostics on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-windows-crash-diagnostics
           if-no-files-found: ignore
@@ -231,15 +242,16 @@ jobs:
   build-linux-chromebook-crostini:
     needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install ALSA development headers for native audio
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Build native Linux x86_64 binary (Chromebook Crostini)
         env:
@@ -280,7 +292,7 @@ jobs:
           dpkg-deb --build pkg-deb dist-linux/gravitation_2.0.0_amd64.deb
 
       - name: Upload native Linux / Chromebook Crostini package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-linux-chromebook-crostini
           path: |
@@ -290,10 +302,11 @@ jobs:
   build-android-fire-hd10-chromebook-apk:
     needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: 21
@@ -309,11 +322,11 @@ jobs:
           echo "ANDROID_NDK_HOME=${NDK_PATH}" >> "$GITHUB_ENV"
           echo "Using ANDROID_NDK_HOME=${NDK_PATH}"
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
@@ -354,7 +367,7 @@ jobs:
         run: rm -f "${RUNNER_TEMP}/release.jks"
 
       - name: Upload Fire HD 10 & Intel Chromebook Native APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-fire-hd10-chromebook-apk
           path: gravitation-fire-hd10-chromebook-native.apk
@@ -369,29 +382,31 @@ jobs:
       ]
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    timeout-minutes: 15
+    concurrency:
+      group: deploy-firebase-downloads-main
+      cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
 
       - name: Download native Windows artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: gravitation-windows-native
           path: .tmp-downloads/windows
 
       - name: Download native Linux Chromebook artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: gravitation-linux-chromebook-crostini
           path: .tmp-downloads/linux
 
       - name: Download native Android / Fire HD 10 APK artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: gravitation-fire-hd10-chromebook-apk
           path: .tmp-downloads/android
@@ -439,6 +454,10 @@ jobs:
             --latest
 
       - name: Check Firebase service account secret
+        # Keyless OIDC/WIF migration pending: once GCP_WORKLOAD_IDENTITY_PROVIDER and
+        # GCP_SERVICE_ACCOUNT_EMAIL repo vars/secrets are configured, grant `id-token: write`
+        # to this job, authenticate via google-github-actions/auth (SHA-pinned), and remove
+        # FIREBASE_SERVICE_ACCOUNT_GRAVITATION_8F550.
         id: check_sa
         env:
           FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_GRAVITATION_8F550 }}
@@ -452,7 +471,7 @@ jobs:
 
       - name: Download built web PWA
         if: steps.check_sa.outputs.configured == 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: gravitation-web-dist
           path: apps/web/dist/gravitation/browser
