@@ -1,14 +1,15 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { FlightMode, PlacementMode, ScenarioKind, VisualScaleMode } from '@gravitation/engine';
+import { FlightMode, PlacementMode, ScenarioKind, VisualScaleMode } from '@gravitation/engine/core';
 import { GravitationStore } from '../state/gravitation.store';
 import { PwaUpdateService } from '../state/pwa-update.service';
 import { SCENARIO_OPTIONS } from '../state/telemetry-format';
+import { HelpShortcutsComponent } from './help-shortcuts.component';
 
 @Component({
   selector: 'app-top-bar',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink],
+  imports: [RouterLink, HelpShortcutsComponent],
   template: `
     @if (store.telemetry(); as t) {
       <div class="top-bar desktop-bar" role="toolbar" aria-label="Simulation controls">
@@ -156,8 +157,9 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
           <a routerLink="/downloads" class="hud-btn link-btn">Downloads</a>
         </div>
 
-        <div class="hud-panel gpu-badge mono" aria-live="polite">
-          {{ store.gpuBadge() }}
+        <div class="hud-panel utility-cluster">
+          <span class="gpu-badge mono" aria-live="polite">{{ store.gpuBadge() }}</span>
+          <app-help-shortcuts />
         </div>
       </div>
 
@@ -209,6 +211,7 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
         >
           ⚙
         </button>
+        <app-help-shortcuts />
       </div>
 
       @if (store.controlsOpen()) {
@@ -419,15 +422,21 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
         padding: 0 8px;
         border: 1px solid var(--border-subtle);
         border-radius: var(--radius-sm);
-        background: rgba(14, 22, 40, 0.85);
+        background: var(--surface-control);
         color: var(--text-primary);
       }
 
+      .utility-cluster {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 6px 4px 10px;
+        pointer-events: auto;
+      }
+
       .gpu-badge {
-        padding: 6px 10px;
         font-size: 11px;
         color: var(--text-secondary);
-        pointer-events: auto;
       }
 
       .link-btn {

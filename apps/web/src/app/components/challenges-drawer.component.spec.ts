@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const COMPONENT_PATH = resolve(import.meta.dirname, 'challenges-drawer.component.ts');
+const STYLES_PATH = resolve(import.meta.dirname, '../../styles.css');
 
 function relativeLuminance(hex: string): number {
   const clean = hex.replace('#', '');
@@ -22,20 +23,39 @@ function contrastRatio(fgHex: string, bgHex: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-describe('ChallengesDrawerComponent WCAG 2.2 contrast (AUD-006)', () => {
-  const source = readFileSync(COMPONENT_PATH, 'utf8');
+function extractToken(cssBlock: string, tokenName: string): string {
+  const match = cssBlock.match(new RegExp(`${tokenName}:\\s*(#[0-9a-fA-F]{6})`));
+  if (match?.[1] === undefined) {
+    throw new Error(`Missing hex token ${tokenName}`);
+  }
+  return match[1];
+}
 
-  it('does not dim inactive .zone-pill with low opacity and maintains >= 4.5:1 contrast', () => {
+describe('ChallengesDrawerComponent WCAG 2.2 contrast (AUD-006, AUD-013)', () => {
+  const source = readFileSync(COMPONENT_PATH, 'utf8');
+  const styles = readFileSync(STYLES_PATH, 'utf8');
+
+  it('uses semantic theme tokens without low opacity and passes >= 4.5:1 in Dark and Light themes', () => {
     const ruleMatch = source.match(/\.zone-pill\s*\{([^}]*)\}/);
     expect(ruleMatch).not.toBeNull();
     const body = ruleMatch?.[1] ?? '';
     expect(body).not.toMatch(/opacity:\s*0?\.[0-8]/);
+    expect(body).toContain('var(--zone-pill-fg)');
+    expect(body).toContain('var(--zone-pill-bg)');
 
-    const fgMatch = body.match(/color:\s*(#[0-9a-fA-F]{6})/);
-    expect(fgMatch).not.toBeNull();
-    const fgHex = fgMatch?.[1] ?? '#000000';
-    // Effective dark glass background over --bg-cosmos (#03050c).
-    const ratio = contrastRatio(fgHex, '#101a2e');
-    expect(ratio).toBeGreaterThanOrEqual(4.5);
+    const darkBlock = styles.match(/:root\s*\{([^}]*)\}/)?.[1] ?? '';
+    const lightBlock = styles.match(/:root\[data-theme='light'\]\s*\{([^}]*)\}/)?.[1] ?? '';
+
+    const darkRatio = contrastRatio(
+      extractToken(darkBlock, '--zone-pill-fg'),
+      extractToken(darkBlock, '--zone-pill-bg'),
+    );
+    const lightRatio = contrastRatio(
+      extractToken(lightBlock, '--zone-pill-fg'),
+      extractToken(lightBlock, '--zone-pill-bg'),
+    );
+
+    expect(darkRatio).toBeGreaterThanOrEqual(4.5);
+    expect(lightRatio).toBeGreaterThanOrEqual(4.5);
   });
 });

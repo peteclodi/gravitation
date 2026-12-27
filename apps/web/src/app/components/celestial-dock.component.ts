@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { BodyKind, CatalogTab, FlightMode } from '@gravitation/engine';
+import { BodyKind, CatalogTab, FlightMode } from '@gravitation/engine/core';
 import { GravitationStore } from '../state/gravitation.store';
 
 @Component({
@@ -182,16 +182,16 @@ import { GravitationStore } from '../state/gravitation.store';
         border-radius: var(--radius-pill);
         padding: 2px 8px;
         font-size: 10px;
-        background: rgba(4, 10, 22, 0.8);
+        background: var(--surface-inset);
       }
 
       .suspended-pill {
-        border: 1px solid rgba(255, 207, 92, 0.55);
+        border: 1px solid color-mix(in srgb, var(--accent-amber) 55%, transparent);
         border-radius: var(--radius-pill);
         padding: 2px 8px;
         font-size: 10px;
-        color: var(--accent-amber);
-        background: rgba(40, 28, 6, 0.72);
+        color: var(--accent-amber-text);
+        background: var(--accent-amber-soft);
       }
 
       .dock {

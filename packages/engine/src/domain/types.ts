@@ -303,4 +303,6 @@ export interface EngineTelemetry {
   readonly rapidFirePlacement: boolean;
   readonly projectedLabels: readonly ProjectedBodyLabel[];
   readonly challenges: ChallengeSnapshot;
+  readonly graphicsContextLost: boolean;
+  readonly graphicsContextMessage: string | null;
 }

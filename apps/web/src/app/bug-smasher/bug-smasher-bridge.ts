@@ -18,7 +18,7 @@ import {
   type EngineTelemetry,
   type ProjectedBodyBounds,
   type WasmDiagnosticsHandle,
-} from '@gravitation/engine';
+} from '@gravitation/engine/core';
 
 export interface GravitationBugSmasherConfig {
   readonly enabled?: boolean;

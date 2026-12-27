@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { RelativityMode } from '@gravitation/engine';
+import { RelativityMode } from '@gravitation/engine/core';
 import { GravitationStore } from '../state/gravitation.store';
 
 @Component({
@@ -307,9 +307,9 @@ import { GravitationStore } from '../state/gravitation.store';
         line-height: 1.35;
         padding: 5px 8px;
         border-radius: var(--radius-sm);
-        border: 1px solid rgba(255, 196, 86, 0.35);
-        background: rgba(255, 174, 66, 0.1);
-        color: #ffd993;
+        border: 1px solid color-mix(in srgb, var(--accent-amber) 45%, transparent);
+        background: var(--accent-amber-soft);
+        color: var(--accent-amber-text);
       }
 
       .clock-list {
@@ -325,7 +325,7 @@ import { GravitationStore } from '../state/gravitation.store';
         gap: 8px;
         padding: 4px 6px;
         border-radius: var(--radius-sm);
-        background: rgba(255, 255, 255, 0.04);
+        background: var(--surface-subtle);
       }
 
       .clock-row.probe {

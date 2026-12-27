@@ -1,4 +1,4 @@
-import { OrbitClassification } from '@gravitation/engine';
+import { OrbitClassification } from '@gravitation/engine/core';
 import { describe, expect, it } from 'vitest';
 import {
   auPerDayToKmPerSec,

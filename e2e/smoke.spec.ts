@@ -170,3 +170,41 @@ test('desktop renders non-blank moon thumbnails, >=24px jpl-btn, Y hotkey, and E
   expect(tracker.cspViolations).toEqual([]);
   expect(tracker.errors).toEqual([]);
 });
+
+test('supports Dark & Light theme switching with WCAG 2.2 AA contrast and consistent Help dialog', async ({
+  page,
+}) => {
+  const tracker = trackErrors(page);
+  await mockExternalManifest(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  for (const routePath of ['/', '/downloads']) {
+    await page.goto(routePath, { waitUntil: 'domcontentloaded' });
+    if (routePath === '/') {
+      await expect(page.locator('canvas')).toBeVisible({ timeout: 25_000 });
+    } else {
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    }
+
+    const helpBtn = page.getByRole('button', { name: /Help and keyboard shortcuts/i }).first();
+    await expect(helpBtn).toBeVisible();
+    await helpBtn.click();
+
+    const dialog = page.getByRole('dialog', { name: /Help & Keyboard Shortcuts/i });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: /^Light$/i }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await dialog.getByRole('button', { name: /Close help dialog/i }).click();
+    await expect(dialog).toBeHidden();
+
+    const lightAxe = await new AxeBuilder({ page })
+      .exclude('bug-smasher-widget')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])
+      .options({ rules: { 'color-contrast': { enabled: true } } })
+      .analyze();
+    expect(formatViolations(lightAxe.violations)).toEqual([]);
+  }
+
+  expect(tracker.cspViolations).toEqual([]);
+  expect(tracker.errors).toEqual([]);
+});

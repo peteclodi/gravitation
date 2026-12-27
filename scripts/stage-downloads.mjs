@@ -7,60 +7,70 @@ const DOWNLOADS_BASE_URL_DEFAULT =
 const WEB_DOWNLOADS_PAGE_URL = 'https://gravitation-8f550.web.app/downloads';
 const PUBLIC_RELEASE_URL = 'https://github.com/peteclodi/gravitation-releases/releases/tag/latest';
 
+function resolveDebFilename(appVersion) {
+  const safeVersion = String(appVersion || '2.0.0').trim();
+  if (!/^[0-9A-Za-z][0-9A-Za-z.+_-]*$/.test(safeVersion)) {
+    throw new Error(`Invalid app version for .deb filename: ${safeVersion}`);
+  }
+  return `gravitation_${safeVersion}_amd64.deb`;
+}
+
 /**
- * Hardcoded allow-list of end-user native installer artifacts.
+ * Builds the hardcoded allow-list of end-user native installer artifacts.
  * Debug symbols (.pdb) and smoke logs (.log) are intentionally excluded.
  */
-const ARTIFACT_ALLOW_LIST = [
-  {
-    id: 'windows-msi',
-    platform: 'windows',
-    format: 'msi',
-    label: 'Windows Installer (.msi)',
-    sourceName: 'Gravitation-Windows-x86_64.msi',
-    targetName: 'Gravitation-Windows-x86_64.msi',
-    arch: 'x86_64',
-    contentType: 'application/x-msi',
-    recommended: true,
-    required: false,
-  },
-  {
-    id: 'windows-exe',
-    platform: 'windows',
-    format: 'exe',
-    label: 'Windows Portable (.exe)',
-    sourceName: 'gravitation.exe',
-    targetName: 'Gravitation-Windows-x86_64.exe',
-    arch: 'x86_64',
-    contentType: 'application/vnd.microsoft.portable-executable',
-    recommended: false,
-    required: false,
-  },
-  {
-    id: 'fire-android-apk',
-    platform: 'fire-android',
-    format: 'apk',
-    label: 'Native Android / Fire HD 10 APK',
-    sourceName: 'gravitation-fire-hd10-chromebook-native.apk',
-    targetName: 'gravitation-fire-hd10-chromebook-native.apk',
-    arch: 'arm64-v8a / armeabi-v7a / x86_64',
-    contentType: 'application/vnd.android.package-archive',
-    recommended: true,
-    required: false,
-  },
-  {
-    id: 'chromebook-linux-deb',
-    platform: 'chromebook-linux',
-    format: 'deb',
-    label: 'Chromebook Linux (.deb)',
-    sourceName: 'gravitation_2.0.0_amd64.deb',
-    targetName: 'gravitation_2.0.0_amd64.deb',
-    arch: 'amd64 (Crostini)',
-    contentType: 'application/vnd.debian.binary-package',
-    recommended: true,
-    required: false,
-  },
-];
+function buildArtifactAllowList(debFilename) {
+  return [
+    {
+      id: 'windows-msi',
+      platform: 'windows',
+      format: 'msi',
+      label: 'Windows Installer (.msi)',
+      sourceName: 'Gravitation-Windows-x86_64.msi',
+      targetName: 'Gravitation-Windows-x86_64.msi',
+      arch: 'x86_64',
+      contentType: 'application/x-msi',
+      recommended: true,
+      required: false,
+    },
+    {
+      id: 'windows-exe',
+      platform: 'windows',
+      format: 'exe',
+      label: 'Windows Portable (.exe)',
+      sourceName: 'gravitation.exe',
+      targetName: 'Gravitation-Windows-x86_64.exe',
+      arch: 'x86_64',
+      contentType: 'application/vnd.microsoft.portable-executable',
+      recommended: false,
+      required: false,
+    },
+    {
+      id: 'fire-android-apk',
+      platform: 'fire-android',
+      format: 'apk',
+      label: 'Native Android / Fire HD 10 APK',
+      sourceName: 'gravitation-fire-hd10-chromebook-native.apk',
+      targetName: 'gravitation-fire-hd10-chromebook-native.apk',
+      arch: 'arm64-v8a / armeabi-v7a / x86_64',
+      contentType: 'application/vnd.android.package-archive',
+      recommended: true,
+      required: false,
+    },
+    {
+      id: 'chromebook-linux-deb',
+      platform: 'chromebook-linux',
+      format: 'deb',
+      label: 'Chromebook Linux (.deb)',
+      sourceName: debFilename,
+      targetName: debFilename,
+      arch: 'amd64 (Crostini)',
+      contentType: 'application/vnd.debian.binary-package',
+      recommended: true,
+      required: false,
+    },
+  ];
+}
 
 function parseArgs(argv) {
   const args = new Map();
@@ -146,8 +156,10 @@ async function main() {
   fs.mkdirSync(resolvedFirebase, { recursive: true });
 
   const stagedArtifacts = [];
+  const debFilename = resolveDebFilename(appVersion);
+  const artifactAllowList = buildArtifactAllowList(debFilename);
 
-  for (const spec of ARTIFACT_ALLOW_LIST) {
+  for (const spec of artifactAllowList) {
     const safeSourceName = path.basename(spec.sourceName);
     const safeTargetName = path.basename(spec.targetName);
     const sourcePath = findFileRecursive(resolvedInput, safeSourceName);

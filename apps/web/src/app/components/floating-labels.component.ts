@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { LabelDetailLevel } from '@gravitation/engine';
+import { LabelDetailLevel } from '@gravitation/engine/core';
 import { GravitationStore } from '../state/gravitation.store';
 
 @Component({
