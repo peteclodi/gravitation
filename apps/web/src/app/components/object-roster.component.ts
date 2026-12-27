@@ -3,7 +3,6 @@ import { GravitationStore } from '../state/gravitation.store';
 
 @Component({
   selector: 'app-object-roster',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (store.rosterOpen() && store.rosterItems(); as items) {

@@ -3,7 +3,6 @@ import { GravitationStore } from '../state/gravitation.store';
 
 @Component({
   selector: 'app-body-inspector',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (store.inspectorView(); as view) {

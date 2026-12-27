@@ -4,7 +4,6 @@ import { GravitationStore } from '../state/gravitation.store';
 
 @Component({
   selector: 'app-floating-labels',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (store.telemetry(); as t) {

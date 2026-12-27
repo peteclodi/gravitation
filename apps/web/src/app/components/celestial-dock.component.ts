@@ -4,7 +4,6 @@ import { GravitationStore } from '../state/gravitation.store';
 
 @Component({
   selector: 'app-celestial-dock',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (store.telemetry()?.flightMode !== flightEnum.Spaceship) {

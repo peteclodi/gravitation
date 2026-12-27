@@ -25,7 +25,6 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
 
 @Component({
   selector: 'app-downloads-page',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [RouterLink],
   template: `
