@@ -21,11 +21,14 @@
     "lint": "eslint packages apps/web/src",
     "typecheck": "tsc --noEmit && npm run typecheck --workspace=@gravitation/web",
     "test": "vitest run",
+    "test:e2e": "AGENT=1 playwright test",
     "format": "prettier --write \"packages/**/*.ts\" \"apps/web/src/**/*.{ts,html,css}\" \"*.json\" \"apps/web/*.json\"",
     "format:check": "prettier --check \"packages/**/*.ts\" \"apps/web/src/**/*.{ts,html,css}\" \"*.json\" \"apps/web/*.json\""
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^25.1.0",
     "eslint": "^10.17.0",
     "globals": "^17.0.0",

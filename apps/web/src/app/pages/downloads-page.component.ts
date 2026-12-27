@@ -237,7 +237,7 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
                 Development Environment—plus the universal APK if you prefer Android mode.
               </p>
               <div class="cmd-box">
-                <code class="mono">{{ debCommand }}</code>
+                <code class="mono" tabindex="0">{{ debCommand }}</code>
                 <button
                   type="button"
                   class="copy-btn"
@@ -348,7 +348,7 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
                       <span class="checksum-size mono">{{ formatBytes(item.sizeBytes) }}</span>
                     </div>
                     <div class="checksum-hash-wrap">
-                      <code class="mono checksum-hash">{{ item.sha256 }}</code>
+                      <code class="mono checksum-hash" tabindex="0">{{ item.sha256 }}</code>
                       <button
                         type="button"
                         class="copy-btn"

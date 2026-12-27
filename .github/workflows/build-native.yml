@@ -502,3 +502,28 @@ jobs:
       - name: Clean up temporary Firebase credential
         if: always()
         run: rm -f "${RUNNER_TEMP}/firebase-sa.json"
+
+      - name: Post-deploy HTTP, security-header & cache-policy smoke check
+        if: steps.check_sa.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          URL="https://gravitation-8f550.web.app"
+          echo "Checking headers on ${URL}/"
+          HEADERS="$(curl -fsSI "${URL}/")"
+          echo "${HEADERS}"
+          echo "${HEADERS}" | grep -qi "^content-security-policy:"
+          echo "${HEADERS}" | grep -qi "^strict-transport-security:"
+          echo "${HEADERS}" | grep -qi "^x-frame-options: *DENY"
+          echo "${HEADERS}" | grep -qi "^cache-control:.*no-store"
+
+          echo "Checking unhashed asset cache policy on ${URL}/icons/gravitation.svg"
+          ICON_HEADERS="$(curl -fsSI "${URL}/icons/gravitation.svg")"
+          echo "${ICON_HEADERS}"
+          if echo "${ICON_HEADERS}" | grep -qi "^cache-control:.*immutable"; then
+            echo "ERROR: unhashed icon must not be marked immutable"
+            exit 1
+          fi
+
+          echo "Checking downloads route ${URL}/downloads"
+          curl -fsSI "${URL}/downloads" | grep -qi "^content-security-policy:"
+          echo "Post-deploy smoke checks passed."

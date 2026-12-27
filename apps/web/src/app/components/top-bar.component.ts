@@ -11,7 +11,7 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
   imports: [RouterLink],
   template: `
     @if (store.telemetry(); as t) {
-      <header class="top-bar desktop-bar" role="toolbar" aria-label="Simulation controls">
+      <div class="top-bar desktop-bar" role="toolbar" aria-label="Simulation controls">
         <div class="hud-panel group">
           <span class="brand">GRAVITATION</span>
           <label class="sr-only" for="scenario-select">Scenario preset</label>
@@ -79,6 +79,24 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
           <button
             type="button"
             class="hud-btn"
+            title="Zoom in (+)"
+            aria-label="Zoom in"
+            (click)="store.zoomCamera(0.85)"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            class="hud-btn"
+            title="Zoom out (-)"
+            aria-label="Zoom out"
+            (click)="store.zoomCamera(1.18)"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            class="hud-btn"
             title="Center on gravitational center of mass (R / Home)"
             (click)="store.recenterOnCenterOfMass()"
           >
@@ -141,10 +159,10 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
         <div class="hud-panel gpu-badge mono" aria-live="polite">
           {{ store.gpuBadge() }}
         </div>
-      </header>
+      </div>
 
       <!-- Compact single-row mobile & tablet toolbar -->
-      <header class="mobile-bar hud-panel" role="toolbar" aria-label="Compact simulation controls">
+      <div class="mobile-bar hud-panel" role="toolbar" aria-label="Compact simulation controls">
         <button
           type="button"
           class="hud-btn compact-btn"
@@ -191,7 +209,7 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
         >
           ⚙
         </button>
-      </header>
+      </div>
 
       @if (store.controlsOpen()) {
         <section class="hud-panel controls-drawer" aria-label="Controls menu">
@@ -275,6 +293,24 @@ import { SCENARIO_OPTIONS } from '../state/telemetry-format';
               </button>
               <button type="button" class="hud-btn" (click)="store.setTopDownView()">2D</button>
               <button type="button" class="hud-btn" (click)="store.setSpacetime3DView()">3D</button>
+              <button
+                type="button"
+                class="hud-btn"
+                title="Zoom in (+)"
+                aria-label="Zoom in"
+                (click)="store.zoomCamera(0.85)"
+              >
+                Zoom +
+              </button>
+              <button
+                type="button"
+                class="hud-btn"
+                title="Zoom out (-)"
+                aria-label="Zoom out"
+                (click)="store.zoomCamera(1.18)"
+              >
+                Zoom −
+              </button>
               <button
                 type="button"
                 class="hud-btn"

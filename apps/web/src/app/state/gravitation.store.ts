@@ -568,4 +568,16 @@ export class GravitationStore {
   public setSpacePanActive(active: boolean): boolean {
     return this.engine?.setSpacePanActive(active) ?? false;
   }
+
+  public orbitCamera(deltaYawRad: number, deltaPitchRad: number): void {
+    this.engine?.orbitCamera(deltaYawRad, deltaPitchRad);
+  }
+
+  public panCamera(dxPx: number, dyPx: number): void {
+    this.engine?.panCamera(dxPx, dyPx);
+  }
+
+  public zoomCamera(factor: number): void {
+    this.engine?.zoomByFactor(factor);
+  }
 }

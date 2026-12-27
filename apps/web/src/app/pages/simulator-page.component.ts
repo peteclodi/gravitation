@@ -251,6 +251,57 @@ export class SimulatorPageComponent implements OnDestroy {
       return;
     }
 
+    if (!inFlight && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const orbitStepRad = 0.08;
+      const panStepPx = 48;
+      switch (event.key) {
+        case 'ArrowLeft':
+          event.preventDefault();
+          if (event.shiftKey) {
+            this.store.panCamera(panStepPx, 0);
+          } else {
+            this.store.orbitCamera(orbitStepRad, 0);
+          }
+          return;
+        case 'ArrowRight':
+          event.preventDefault();
+          if (event.shiftKey) {
+            this.store.panCamera(-panStepPx, 0);
+          } else {
+            this.store.orbitCamera(-orbitStepRad, 0);
+          }
+          return;
+        case 'ArrowUp':
+          event.preventDefault();
+          if (event.shiftKey) {
+            this.store.panCamera(0, panStepPx);
+          } else {
+            this.store.orbitCamera(0, -orbitStepRad);
+          }
+          return;
+        case 'ArrowDown':
+          event.preventDefault();
+          if (event.shiftKey) {
+            this.store.panCamera(0, -panStepPx);
+          } else {
+            this.store.orbitCamera(0, orbitStepRad);
+          }
+          return;
+        case '+':
+        case '=':
+          event.preventDefault();
+          this.store.zoomCamera(0.85);
+          return;
+        case '-':
+        case '_':
+          event.preventDefault();
+          this.store.zoomCamera(1.18);
+          return;
+        default:
+          break;
+      }
+    }
+
     switch (event.key.toLowerCase()) {
       case 'o':
         this.store.togglePlacementMode();
@@ -273,6 +324,9 @@ export class SimulatorPageComponent implements OnDestroy {
       case 'm':
         this.store.toggleAudio();
         break;
+      case 'y':
+        this.store.toggleInvertControls();
+        break;
       case 'home':
         this.store.recenterOnCenterOfMass();
         break;
@@ -288,6 +342,8 @@ export class SimulatorPageComponent implements OnDestroy {
         this.store.closeLab();
         this.store.closeChallenges();
         this.store.closeControls();
+        this.store.closeRoster();
+        this.store.closeInspector();
         break;
       default:
         break;

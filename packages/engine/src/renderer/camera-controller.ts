@@ -164,6 +164,17 @@ export class CameraController {
     this.emit();
   }
 
+  public orbitBy(deltaYawRad: number, deltaPitchRad: number): void {
+    this.yawRad += deltaYawRad;
+    this.pitchRad = Math.min(MAX_PITCH_RAD, Math.max(MIN_PITCH_RAD, this.pitchRad + deltaPitchRad));
+    this.emit();
+  }
+
+  public panByScreenPixels(dx: number, dy: number): void {
+    this.panByPixels(dx, dy);
+    this.emit();
+  }
+
   private emit(): void {
     this.handlers.onCameraChange?.(this.getState());
   }
