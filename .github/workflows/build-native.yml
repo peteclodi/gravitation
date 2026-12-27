@@ -66,10 +66,12 @@ jobs:
         run: npm run build:web
 
       - name: Upload built Web PWA artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-web-dist
           path: apps/web/dist/gravitation/browser
+          retention-days: 3
 
   build-windows-native:
     needs: verify
@@ -218,9 +220,11 @@ jobs:
           }
 
       - name: Upload native Windows build
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-windows-native
+          retention-days: 3
           path: |
             dist-windows/gravitation.exe
             dist-windows/gravitation.pdb
@@ -234,6 +238,7 @@ jobs:
         with:
           name: gravitation-windows-crash-diagnostics
           if-no-files-found: ignore
+          retention-days: 3
           path: |
             dist-windows/*.log
             dist-windows/*.dmp
@@ -292,9 +297,11 @@ jobs:
           dpkg-deb --build pkg-deb dist-linux/gravitation_2.0.0_amd64.deb
 
       - name: Upload native Linux / Chromebook Crostini package
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-linux-chromebook-crostini
+          retention-days: 3
           path: |
             dist-linux/gravitation
             dist-linux/gravitation_2.0.0_amd64.deb
@@ -367,9 +374,11 @@ jobs:
         run: rm -f "${RUNNER_TEMP}/release.jks"
 
       - name: Upload Fire HD 10 & Intel Chromebook Native APK
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-fire-hd10-chromebook-apk
+          retention-days: 3
           path: gravitation-fire-hd10-chromebook-native.apk
 
   deploy-firebase-downloads:
