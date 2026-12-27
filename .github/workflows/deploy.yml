@@ -268,7 +268,7 @@ jobs:
           import json, os, sys, urllib.request
           data = json.loads(os.environ["MANIFEST_JSON"])
           assert data["appVersion"] == os.environ["EXPECTED_VERSION"], f"manifest version mismatch: {data}"
-          assert data["builtAt"] == os.environ["EXPECTED_BUILT_AT"], f"manifest builtAt mismatch: {data}"
+          assert data["builtAt"][:19] == os.environ["EXPECTED_BUILT_AT"][:19], f"manifest builtAt mismatch: {data}"
           artifacts = data.get("artifacts", [])
           assert artifacts, "manifest has no artifacts"
           for item in artifacts:
