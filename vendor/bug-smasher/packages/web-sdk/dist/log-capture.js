@@ -1,4 +1,4 @@
-import { LogLevel, redactPii, sanitizeAttributes } from '@bug-smasher/shared';
+import { LogLevel, redactPii, sanitizeAttributes } from '@bug-smasher/shared/core';
 import { RingBuffer } from './ring-buffer.js';
 const DEFAULT_MAX_LOG_ENTRIES = 500;
 const MAX_MESSAGE_LENGTH = 16000;

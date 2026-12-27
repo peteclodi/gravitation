@@ -117,7 +117,8 @@ export class CosmicAudio {
       this.gwOsc = gwOsc;
       this.gwGain = gwGain;
       return ctx;
-    } catch {
+    } catch (err: unknown) {
+      console.debug('[CosmicAudio] AudioContext initialization unavailable:', err);
       return null;
     }
   }

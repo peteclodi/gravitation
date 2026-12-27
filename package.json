@@ -21,9 +21,10 @@
     "lint": "eslint packages apps/web/src",
     "typecheck": "tsc --noEmit && npm run typecheck --workspace=@gravitation/web",
     "test": "vitest run",
+    "test:json": "vitest run --reporter=json --outputFile=test-results/vitest-report.json",
     "test:e2e": "AGENT=1 playwright test",
-    "format": "prettier --write \"packages/**/*.ts\" \"apps/web/src/**/*.{ts,html,css}\" \"*.json\" \"apps/web/*.json\"",
-    "format:check": "prettier --check \"packages/**/*.ts\" \"apps/web/src/**/*.{ts,html,css}\" \"*.json\" \"apps/web/*.json\""
+    "format": "prettier --write \"packages/**/*.ts\" \"apps/web/src/**/*.{ts,html,css}\" \"*.json\" \"apps/web/*.json\" \"*.md\" \"docs/**/*.md\"",
+    "format:check": "prettier --check \"packages/**/*.ts\" \"apps/web/src/**/*.{ts,html,css}\" \"*.json\" \"apps/web/*.json\" \"*.md\" \"docs/**/*.md\""
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

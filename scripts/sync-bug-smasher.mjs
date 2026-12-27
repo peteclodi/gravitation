@@ -86,6 +86,20 @@ Note: Both Rust crates are intentionally excluded from the root Cargo workspace 
   fs.writeFileSync(path.join(VENDOR_ROOT, 'README.md'), content, 'utf8');
 }
 
+function syncPackageExports(pkgDir, dstPkgDir) {
+  const srcPkgPath = path.join(pkgDir, 'package.json');
+  const dstPkgPath = path.join(dstPkgDir, 'package.json');
+  if (!fs.existsSync(srcPkgPath) || !fs.existsSync(dstPkgPath)) {
+    return;
+  }
+  const srcPkg = JSON.parse(fs.readFileSync(srcPkgPath, 'utf8'));
+  const dstPkg = JSON.parse(fs.readFileSync(dstPkgPath, 'utf8'));
+  if (srcPkg.exports !== undefined) {
+    dstPkg.exports = srcPkg.exports;
+    fs.writeFileSync(dstPkgPath, `${JSON.stringify(dstPkg, null, 2)}\n`, 'utf8');
+  }
+}
+
 function syncAll(sourceDir) {
   const absSource = path.resolve(sourceDir);
   if (!fs.existsSync(absSource)) {
@@ -102,8 +116,10 @@ function syncAll(sourceDir) {
       stdio: 'inherit',
     });
     const srcDist = path.join(pkgDir, 'dist');
-    const dstDist = path.join(VENDOR_ROOT, 'packages', pkg, 'dist');
+    const dstPkgDir = path.join(VENDOR_ROOT, 'packages', pkg);
+    const dstDist = path.join(dstPkgDir, 'dist');
     clearAndCopyDist(srcDist, dstDist);
+    syncPackageExports(pkgDir, dstPkgDir);
   }
 
   for (const crate of RUST_CRATES) {

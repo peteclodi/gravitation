@@ -1,4 +1,4 @@
-import { AppCapability, AppParadigm, BugPlatform, CanvasContextKind, type CanvasSurfaceInfo, type HostAppProfile } from '@bug-smasher/shared';
+import { AppCapability, AppParadigm, BugPlatform, CanvasContextKind, type CanvasSurfaceInfo, type HostAppProfile } from '@bug-smasher/shared/core';
 import type { CanvasObjectProvider } from './object-picker.js';
 interface TrackedCanvasMeta {
     contextType: CanvasContextKind;

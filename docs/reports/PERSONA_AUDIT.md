@@ -1,6 +1,27 @@
 # Gravitation — 8-Persona Holistic Audit Report
 
-Audit Date: `2026-12-27` · Target Repo: `gravitation` · Branch: `main` (ahead 2 commits of `origin/main`, 12 uncommitted modified files)
+Audit Date: `2026-12-27` · Target Repo: `gravitation` · Re-baselined: `2026-12-27` (Waves 1–4)
+
+---
+
+## Remediation Status Summary
+
+All `P0`–`P3` backlog items (`AUD-001` through `AUD-024`) have been remediated across four PR waves (`#1`, `#2`, `#3`, and Wave 4) with the following operational/manual notes:
+
+| Wave       | Scope                                                | Status / Notes                                                                                                                                                                                                                                                                               |
+| :--------- | :--------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Wave 1** | `AUD-001`, `AUD-002`, `AUD-005` (workflow hardening) | **Complete** (PR `#1`, `0d56ab2`). Strict CSP/HSTS/`Permissions-Policy`/`X-Frame-Options: DENY`, `sdkBundleUrl` allowlist, SHA-pinned Actions, `permissions`, `concurrency`, `retention-days: 3`.                                                                                            |
+| **Wave 2** | `AUD-003`, `AUD-006`–`AUD-010`                       | **Complete** (PR `#2`, `6f7e053`). Desktop moon thumbnails, WCAG 2.2 AA fixes, immutable cache split, Android redirect/cap hardening, Playwright E2E + axe, Angular component specs.                                                                                                         |
+| **Wave 3** | `AUD-012`–`AUD-018`                                  | **Complete** (PR `#3`, `9b54643`). `ChallengeStoragePort`, Dark/Light/System tokens + Help dialog, GPU context-loss recovery, lazy `three/webgpu`, `.deb` version parity, direct `msiexec.exe`, `README.md` + docs refresh.                                                                  |
+| **Wave 4** | `AUD-019`–`AUD-024`, SDK Sync (`2792fdf`), ADRs      | **Complete**. Dead Tauri/Capacitor checks removed, CI version injection via `sync-wasm.mjs`, `catch {}` audit, CI `npm audit` + `cargo audit`, `test:json`, `.prettierignore` + Markdown Prettier, `docs/adr/0001` & `0002`, and `@bug-smasher/web-sdk` synced with axe widget scan enabled. |
+
+**Manual / Deferred Items:**
+
+- **`AUD-004` (Admin UI / MCP):** Update `allowedOrigins` on hosted (`proj_0af198ede6354bca`) and local (`proj_d1831ff74de74644`) Bug Smasher projects to include `https://127.0.0.1:4304`, `https://localhost:4304`, `https://127.0.0.1:4604`, and `https://localhost:4604`.
+- **`AUD-005` (OIDC/WIF Secret Removal):** Replacing `FIREBASE_SERVICE_ACCOUNT_GRAVITATION_8F550` with keyless `google-github-actions/auth` awaits manual `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT_EMAIL` repository configuration.
+- **`AUD-011` (Bug Smasher Closure Comment):** Commits `9ffed5a` and `1c7b8a6` are live on `main`; confirm via `add_bug_comment` if not already logged on hosted Bug Smasher.
+- **`AUD-019` (>1,000 LOC Decomposition Candidates):** `packages/engine/src/engine.ts`, `packages/engine/src/renderer/gravitation-renderer.ts`, `apps/desktop-native/src/updater.rs`, `apps/desktop-native/src/bug_smasher.rs`, and `apps/web/src/app/pages/downloads-page.component.ts` remain intentionally deferred to dedicated refactoring PRs.
+- **CI Artifact Quota:** PR runs skip deploy-handoff artifact uploads and retention is capped at `3` days (`aeec78b`).
 
 ---
 

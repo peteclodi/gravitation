@@ -1,5 +1,5 @@
-import { BugPriority, ReportType, WidgetCorner, WidgetTheme } from '@bug-smasher/shared';
-import type { CaptureTarget, HostAppProfile } from '@bug-smasher/shared';
+import { BugPriority, ReportType, WidgetCorner, WidgetTheme } from '@bug-smasher/shared/core';
+import type { BoundingBox, CapturedObjectDescriptor, CaptureTarget, HostAppProfile } from '@bug-smasher/shared/core';
 import { BugSmasherClient } from './client.js';
 import type { AttachedImageInput, BugSmasherClientConfig, SubmitBugResult } from './client.js';
 export declare const BUG_SMASHER_WIDGET_TAG = "bug-smasher-widget";
@@ -30,6 +30,12 @@ export interface CaptureModeSpec {
     ariaLabel: string;
     visible: boolean;
 }
+export interface SelectedRegionEntry {
+    id: string;
+    label: string;
+    boundingBox: BoundingBox;
+    objects: CapturedObjectDescriptor[];
+}
 export declare function getCaptureModeSpecs(profile: HostAppProfile | null): CaptureModeSpec[];
 declare const BaseHtmlElement: typeof HTMLElement;
 export declare class BugSmasherWidgetElement extends BaseHtmlElement {
@@ -46,6 +52,12 @@ export declare class BugSmasherWidgetElement extends BaseHtmlElement {
     private toastDurationMs;
     private reportType;
     private captureMode;
+    private selectedFullPage;
+    private fullPageDescriptor;
+    private selectedElements;
+    private selectedRegions;
+    private regionCounter;
+    private highlightTimer;
     private selectedPriority;
     private hostProfile;
     private captureTarget;
@@ -106,18 +118,26 @@ export declare class BugSmasherWidgetElement extends BaseHtmlElement {
     getReportType(): ReportType;
     setReportType(type: ReportType): void;
     removeCapturedObject(objectId: string): void;
+    clearSelections(): void;
+    isFullPageSelected(): boolean;
+    getSelectedRegions(): readonly SelectedRegionEntry[];
+    selectFullPage(): CapturedObjectDescriptor | null;
     setPriority(priority: BugPriority): void;
     getAttachedImages(): readonly AttachedImageInput[];
     getClient(): BugSmasherClient | null;
-    getCaptureMode(): WidgetCaptureMode;
+    getCaptureMode(): WidgetCaptureMode | null;
     setTheme(theme: WidgetTheme): void;
     getCaptureTarget(): CaptureTarget | undefined;
     setCaptureTarget(target: CaptureTarget | undefined): void;
-    setCaptureMode(mode: WidgetCaptureMode): void;
+    setCaptureMode(mode: WidgetCaptureMode | null): void;
     isDialogOpen(): boolean;
     open(): Promise<void>;
     close(): void;
     destroy(): void;
+    private clearHighlightTimer;
+    private focusFullPageChip;
+    private syncModeButtons;
+    private rebuildCaptureTarget;
     private setStatus;
     private setAttachmentError;
     private announceToast;

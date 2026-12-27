@@ -1,4 +1,4 @@
-import { AppCapability, AppParadigm, BugPlatform, CanvasContextKind, } from '@bug-smasher/shared';
+import { AppCapability, AppParadigm, BugPlatform, CanvasContextKind, } from '@bug-smasher/shared/core';
 import { buildSafeCssSelector } from './object-picker.js';
 function normalizeCanvasContextKind(rawContextId) {
     switch (rawContextId.toLowerCase()) {

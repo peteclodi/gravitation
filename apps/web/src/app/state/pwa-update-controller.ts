@@ -126,7 +126,8 @@ export class PwaUpdateController {
         this.setState(PwaUpdateState.UpToDate, `Up to date (${this.buildHash})`);
       }
       return false;
-    } catch {
+    } catch (err: unknown) {
+      console.warn('[PWA] Update check failed:', err);
       this.setState(PwaUpdateState.Error, 'Check failed');
       return false;
     }
@@ -138,8 +139,8 @@ export class PwaUpdateController {
       if (this.swUpdate !== null && this.swUpdate.isEnabled) {
         await this.swUpdate.activateUpdate();
       }
-    } catch {
-      // Fall through to reload so the browser fetches the latest entry point.
+    } catch (err: unknown) {
+      console.warn('[PWA] Service worker activation failed; reloading to fetch latest:', err);
     }
     this.reloadPage();
   }
@@ -155,8 +156,8 @@ export class PwaUpdateController {
         const keys = await caches.keys();
         await Promise.all(keys.map((key) => caches.delete(key)));
       }
-    } catch {
-      // Proceed to cache-busted navigation even if cache cleanup fails.
+    } catch (err: unknown) {
+      console.debug('[PWA] Cache cleanup during force refresh failed:', err);
     }
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
@@ -185,6 +186,7 @@ export class PwaUpdateController {
       sessionStorage.setItem(RELOAD_GUARD_KEY, String(now));
       return true;
     } catch {
+      // Ignore sessionStorage access errors in strict privacy modes.
       return false;
     }
   }
@@ -212,8 +214,8 @@ export class PwaUpdateController {
         const keys = await caches.keys();
         await Promise.all(keys.map((key) => caches.delete(key)));
       }
-    } catch {
-      // Ignore cache API errors and continue recovery reload.
+    } catch (err: unknown) {
+      console.warn('[PWA] Unrecoverable cache recovery cleanup failed:', err);
     }
     if (this.canAutoReload()) {
       this.reloadPage();

@@ -33,10 +33,10 @@ Importing pure domain enums, types, and catalog helpers from `@gravitation/engin
 
 | Chunk                                |    Raw Size | Transfer Size | Role                                    |
 | :----------------------------------- | ----------: | ------------: | :-------------------------------------- |
-| `main-*.js` + `styles-*.css`         | `256.94 kB` |    `70.13 kB` | Initial shell (budget warning: `1.6MB`) |
+| `main-*.js` + `styles-*.css`         | `256.89 kB` |    `70.02 kB` | Initial shell (budget warning: `1.6MB`) |
 | `downloads-page-component` (lazy)    |  `27.66 kB` |     `7.74 kB` | Downloads portal (no `three/webgpu`)    |
-| `simulator-page-component` (lazy)    | `690.10 kB` |   `135.15 kB` | Simulator route & UI panels             |
-| `index` (lazy `@gravitation/engine`) | `952.36 kB` |   `211.65 kB` | `GravitationEngine` + `three/webgpu`    |
+| `simulator-page-component` (lazy)    | `263.48 kB` |    `58.82 kB` | Simulator route & UI panels (Zod-free)  |
+| `index` (lazy `@gravitation/engine`) | `952.76 kB` |   `211.80 kB` | `GravitationEngine` + `three/webgpu`    |
 
 ---
 

@@ -1,4 +1,4 @@
-import type { AppLogEntry, WasmDiagnosticsSummary } from '@bug-smasher/shared';
+import type { AppLogEntry, WasmDiagnosticsSummary } from '@bug-smasher/shared/core';
 export type WasmStateValue = string | number | boolean | null;
 export type WasmStateRecord = Record<string, WasmStateValue>;
 export interface WasmBridgeDiagnostics {

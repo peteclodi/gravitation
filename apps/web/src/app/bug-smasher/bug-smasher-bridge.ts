@@ -1,4 +1,4 @@
-import type { BoundingBox, CapturedObjectDescriptor } from '@bug-smasher/shared';
+import type { BoundingBox, CapturedObjectDescriptor } from '@bug-smasher/shared/core';
 import {
   CaptureTargetKind,
   mountBugSmasherWidget,
@@ -19,6 +19,7 @@ import {
   type ProjectedBodyBounds,
   type WasmDiagnosticsHandle,
 } from '@gravitation/engine/core';
+import { GRAVITATION_APP_VERSION, GRAVITATION_WASM_VERSION } from '../state/wasm-version';
 
 export interface GravitationBugSmasherConfig {
   readonly enabled?: boolean;
@@ -41,8 +42,6 @@ declare global {
 }
 
 const DEFAULT_CONFIG_URL = '/bug-smasher-config.json';
-const GRAVITATION_APP_VERSION = '0.1.0';
-const GRAVITATION_WASM_VERSION = '0.1.0';
 const ALLOWED_REMOTE_SDK_ORIGIN = 'https://bug-smasher-ce9fb.web.app';
 const ALLOWED_REMOTE_SDK_PATH_PREFIX = '/sdk/';
 const SAME_ORIGIN_SENTINEL = 'https://same-origin.invalid';
@@ -122,6 +121,7 @@ export function validateSdkBundleUrl(raw: string): string | null {
       }
       return `${parsed.pathname}${parsed.search}${parsed.hash}`;
     } catch {
+      // Invalid URL syntax; reject as disallowed.
       return null;
     }
   }
@@ -139,6 +139,7 @@ export function validateSdkBundleUrl(raw: string): string | null {
     }
     return parsed.toString();
   } catch {
+    // Invalid URL syntax; reject as disallowed.
     return null;
   }
 }
@@ -263,7 +264,8 @@ export async function resolveBugSmasherRuntimeConfig(
     }
     const json: unknown = await response.json();
     return normalizeBugSmasherConfig(json);
-  } catch {
+  } catch (err: unknown) {
+    console.debug('[BugSmasher] Runtime config fetch unavailable; widget remains dormant.', err);
     return null;
   }
 }

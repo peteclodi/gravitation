@@ -1,5 +1,5 @@
-import { ArtifactMimeType } from '@bug-smasher/shared';
-import type { BoundingBox } from '@bug-smasher/shared';
+import { ArtifactMimeType } from '@bug-smasher/shared/core';
+import type { BoundingBox } from '@bug-smasher/shared/core';
 export interface ScreenshotCaptureOptions {
     crop?: BoundingBox;
     customCapture?: (options?: {

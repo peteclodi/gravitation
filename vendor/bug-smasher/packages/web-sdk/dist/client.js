@@ -1,4 +1,4 @@
-import { ArtifactKind, ArtifactMimeType, BugPlatform, IngestBugResponseSchema, MAX_ARTIFACT_BYTES, MAX_BUG_TOTAL_BYTES, priorityToSeverity, redactPii, redactUrl, ReportSource, ReportType, resolveBugPriority, validateMagicBytes, } from '@bug-smasher/shared';
+import { ArtifactKind, ArtifactMimeType, BugPlatform, BugStatus, MAX_ARTIFACT_BYTES, MAX_BUG_TOTAL_BYTES, priorityToSeverity, redactPii, redactUrl, ReportSource, ReportType, resolveBugPriority, validateMagicBytes, } from '@bug-smasher/shared/core';
 import { CanvasContextTracker, detectHostAppProfile } from './capability-detector.js';
 import { LogCapture } from './log-capture.js';
 import { NetworkCapture } from './network-capture.js';
@@ -178,6 +178,70 @@ export async function sha256Hex(bytes) {
     }
     const digest = await globalThis.crypto.subtle.digest('SHA-256', toArrayBuffer(bytes));
     return bytesToHex(new Uint8Array(digest));
+}
+const VALID_BUG_STATUSES = new Set(Object.values(BugStatus));
+function isPlainRecord(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function assertBoundedNonEmptyString(record, field, maxLength, context) {
+    const value = record[field];
+    if (typeof value !== 'string' || value.length === 0 || value.length > maxLength) {
+        throw new Error(`Invalid ${context}: ${field} must be a non-empty string (<= ${maxLength})`);
+    }
+    return value;
+}
+function assertValidUrlString(record, field, maxLength, context) {
+    const value = assertBoundedNonEmptyString(record, field, maxLength, context);
+    let parsed;
+    try {
+        parsed = new URL(value);
+    }
+    catch {
+        throw new Error(`Invalid ${context}: ${field} must be a valid URL`);
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error(`Invalid ${context}: ${field} must use http or https`);
+    }
+    return value;
+}
+function parseUploadGrant(raw, index) {
+    const context = `ingest response uploadGrants[${index}]`;
+    if (!isPlainRecord(raw)) {
+        throw new Error(`Invalid ${context}: expected object`);
+    }
+    return {
+        artifactId: assertBoundedNonEmptyString(raw, 'artifactId', 128, context),
+        uploadUrl: assertValidUrlString(raw, 'uploadUrl', 4096, context),
+        gcsPath: assertBoundedNonEmptyString(raw, 'gcsPath', 512, context),
+        expiresAt: assertBoundedNonEmptyString(raw, 'expiresAt', 64, context),
+    };
+}
+export function parseIngestBugResponse(raw) {
+    const context = 'ingest response';
+    if (!isPlainRecord(raw)) {
+        throw new Error(`Invalid ${context}: expected object`);
+    }
+    const bugId = assertBoundedNonEmptyString(raw, 'bugId', 128, context);
+    const rawStatus = raw['status'];
+    if (typeof rawStatus !== 'string' || !VALID_BUG_STATUSES.has(rawStatus)) {
+        throw new Error(`Invalid ${context}: status is not a recognized BugStatus`);
+    }
+    const rawGrants = raw['uploadGrants'];
+    if (!Array.isArray(rawGrants)) {
+        throw new Error(`Invalid ${context}: uploadGrants must be an array`);
+    }
+    const uploadGrants = rawGrants.map((grant, index) => parseUploadGrant(grant, index));
+    const createdAt = assertBoundedNonEmptyString(raw, 'createdAt', 64, context);
+    const dashboardUrl = raw['dashboardUrl'] === undefined
+        ? undefined
+        : assertValidUrlString(raw, 'dashboardUrl', 2048, context);
+    return {
+        bugId,
+        status: rawStatus,
+        uploadGrants,
+        createdAt,
+        ...(dashboardUrl !== undefined ? { dashboardUrl } : {}),
+    };
 }
 function encodeJsonBytes(payload) {
     return new TextEncoder().encode(JSON.stringify(payload));
@@ -493,7 +557,7 @@ export class BugSmasherClient {
             if (!createResponse.ok) {
                 throw new Error(`Bug Smasher ingest failed with HTTP ${createResponse.status}`);
             }
-            const parsedCreate = IngestBugResponseSchema.parse(await createResponse.json());
+            const parsedCreate = parseIngestBugResponse(await createResponse.json());
             const artifactById = new Map();
             for (const item of pendingArtifacts) {
                 artifactById.set(item.manifest.artifactId, item);

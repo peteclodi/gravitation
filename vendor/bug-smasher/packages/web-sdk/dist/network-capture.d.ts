@@ -1,4 +1,4 @@
-import type { NetworkLogEntry } from '@bug-smasher/shared';
+import type { NetworkLogEntry } from '@bug-smasher/shared/core';
 export interface NetworkCaptureOptions {
     maxEntries?: number;
     ignoreUrlPrefixes?: readonly string[];

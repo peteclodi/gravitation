@@ -282,7 +282,11 @@ export class GravitationRenderer implements RendererPort {
         if (this.particlePoints !== null) {
           this.particlePoints.visible = false;
         }
-      } catch {
+      } catch (err: unknown) {
+        console.warn(
+          '[GravitationRenderer] WebGPU compute initialization failed; falling back to CPU WASM SIMD particles.',
+          err,
+        );
         this.gpuParticles = null;
         this.particleComputeMode = ParticleComputeMode.CpuWasmSimd;
       }

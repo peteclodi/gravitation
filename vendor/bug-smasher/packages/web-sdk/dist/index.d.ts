@@ -1,5 +1,7 @@
-export { AppCapability, AppParadigm, ArtifactKind, ArtifactMimeType, BUG_PRIORITY_META, BUG_PRIORITY_ORDER, BugPlatform, BugPriority, BugSeverity, BugStatus, CanvasContextKind, CaptureTargetKind, LogLevel, PriorityShape, WidgetCorner, WidgetTheme, getBugPriorityMeta, priorityToSeverity, resolveBugPriority, severityToPriority, } from '@bug-smasher/shared';
-export type { BugPriorityMeta, CanvasSurfaceInfo, HostAppProfile } from '@bug-smasher/shared';
+export declare const WIDGET_SDK_VERSION: string;
+export declare const BUILD_SHA: string;
+export { AppCapability, AppParadigm, ArtifactKind, ArtifactMimeType, BUG_PRIORITY_META, BUG_PRIORITY_ORDER, BugPlatform, BugPriority, BugSeverity, BugStatus, CanvasContextKind, CaptureTargetKind, LogLevel, PriorityShape, WidgetCorner, WidgetTheme, getBugPriorityMeta, priorityToSeverity, resolveBugPriority, severityToPriority, } from '@bug-smasher/shared/core';
+export type { BugPriorityMeta, CanvasSurfaceInfo, HostAppProfile } from '@bug-smasher/shared/core';
 export { CanvasContextTracker, detectHostAppProfile, probeWebGlRenderer, } from './capability-detector.js';
 export type { HostAppDetectionOptions } from './capability-detector.js';
 export { RingBuffer } from './ring-buffer.js';

@@ -2,7 +2,7 @@
 
 This directory vendors the Bug Smasher SDK packages and Rust crates required by Gravitation so the repository is completely self-contained and CI-reproducible without accessing the private `peteclodi/bug-smasher` repository or relying on machine-local paths.
 
-- **Source commit:** `7d6d04d` (`peteclodi/bug-smasher`, `main`)
+- **Source commit:** `2792fdf` (`peteclodi/bug-smasher`, `main`)
 - **Sync script:** `BUG_SMASHER_REPO_DIR=<path-to-bug-smasher> npm run sync:bug-smasher`
 - **Dev hot reload:** `BUG_SMASHER_REPO_DIR=<path-to-bug-smasher> npm run sync:bug-smasher:watch`
 

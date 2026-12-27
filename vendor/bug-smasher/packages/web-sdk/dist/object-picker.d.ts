@@ -1,4 +1,4 @@
-import type { BoundingBox, CanvasSurfaceInfo, CapturedObjectDescriptor, CaptureTarget } from '@bug-smasher/shared';
+import type { BoundingBox, CanvasSurfaceInfo, CapturedObjectDescriptor, CaptureTarget } from '@bug-smasher/shared/core';
 export declare enum PickerMode {
     Single = "single",
     Group = "group",
@@ -20,11 +20,16 @@ export interface DescribeDomOptions {
     includeComputedStyles?: boolean;
     canvasContextLookup?: (canvas: HTMLCanvasElement) => CanvasSurfaceInfo | undefined;
 }
+export interface DescribeFullPageOptions extends DescribeDomOptions {
+    label?: string;
+}
+export declare const FULL_PAGE_OBJECT_ID = "full_page:document";
 export declare function extractComputedStyles(element: Element): Record<string, string> | undefined;
 export declare function rectsIntersect(a: BoundingBox, b: BoundingBox): boolean;
 export declare function computeUnionBoundingBox(boxes: readonly BoundingBox[]): BoundingBox | undefined;
 export declare function buildSafeCssSelector(element: Element): string;
 export declare function describeDomElement(element: Element, customIdOrOptions?: string | DescribeDomOptions): CapturedObjectDescriptor;
+export declare function describeFullPageElement(documentRef?: Document, options?: DescribeFullPageOptions): CapturedObjectDescriptor | null;
 export declare class ObjectPicker {
     private readonly providers;
     private canvasContextLookup?;
@@ -40,6 +45,7 @@ export declare class ObjectPicker {
     pickSingle(options?: ObjectPickerStartOptions): Promise<CaptureTarget | null>;
     pickGroup(options?: ObjectPickerStartOptions): Promise<CaptureTarget | null>;
     pickMarquee(options?: ObjectPickerStartOptions): Promise<CaptureTarget | null>;
+    captureFullPage(documentRef?: Document, includeComputedStyles?: boolean, label?: string): CapturedObjectDescriptor | null;
     cancel(): void;
     start(mode: PickerMode, options?: ObjectPickerStartOptions): Promise<CaptureTarget | null>;
 }
