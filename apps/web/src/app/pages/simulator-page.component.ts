@@ -7,7 +7,7 @@ import {
   OnDestroy,
   viewChild,
 } from '@angular/core';
-import { BodyKind, FlightMode } from '@gravitation/engine';
+import { BodyKind, FlightMode } from '@gravitation/engine/core';
 import { GravitationBugSmasherService } from '../bug-smasher/bug-smasher.service';
 import { BodyInspectorComponent } from '../components/body-inspector.component';
 import { CelestialDockComponent } from '../components/celestial-dock.component';
@@ -67,6 +67,26 @@ const SHORTCUT_KINDS: Readonly<Record<string, BodyKind>> = {
           <div class="hud-panel status-card error">
             <h1>Unable to Start Simulation</h1>
             <p>{{ error }}</p>
+            <button type="button" class="hud-btn retry-btn" (click)="reloadSimulator()">
+              Reload Simulator
+            </button>
+          </div>
+        </div>
+      }
+
+      @if (store.telemetry()?.graphicsContextLost) {
+        <div class="overlay-status" role="alert" aria-live="assertive">
+          <div class="hud-panel status-card error">
+            <h1>Graphics Context Lost</h1>
+            <p>
+              {{
+                store.telemetry()?.graphicsContextMessage ??
+                  'Your GPU reset the graphics context. Reload to resume rendering.'
+              }}
+            </p>
+            <button type="button" class="hud-btn retry-btn" (click)="reloadSimulator()">
+              Reload Simulator
+            </button>
           </div>
         </div>
       }
@@ -112,8 +132,12 @@ const SHORTCUT_KINDS: Readonly<Record<string, BodyKind>> = {
         display: flex;
         align-items: center;
         justify-content: center;
-        background: rgba(3, 5, 12, 0.85);
+        background: var(--backdrop-overlay);
         z-index: 40;
+      }
+
+      .retry-btn {
+        margin-top: 14px;
       }
 
       .status-card {
@@ -147,8 +171,8 @@ const SHORTCUT_KINDS: Readonly<Record<string, BodyKind>> = {
         align-items: center;
         gap: 2px;
         padding: 8px 16px;
-        border-color: rgba(86, 240, 255, 0.45);
-        background: rgba(10, 18, 36, 0.88);
+        border-color: var(--border-active);
+        background: var(--surface-glass-strong);
         z-index: 28;
         pointer-events: none;
         animation: toast-in 180ms ease-out;
@@ -358,6 +382,10 @@ export class SimulatorPageComponent implements OnDestroy {
         this.store.togglePaused();
       }
     }
+  }
+
+  protected reloadSimulator(): void {
+    void this.store.mount(this.viewportRef().nativeElement);
   }
 
   protected onWindowBlur(): void {

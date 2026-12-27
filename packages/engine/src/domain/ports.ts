@@ -117,4 +117,19 @@ export interface RendererPort {
   dispose(): void;
 }
 
+/**
+ * Hexagonal persistence port for challenge completion progress.
+ * Keeps `domain/challenges.ts` pure and decoupled from browser globals.
+ */
+export interface ChallengeStoragePort {
+  load(): string | null;
+  save(serialized: string): void;
+  clear(): void;
+}
+
+export interface GraphicsContextCallbacks {
+  readonly onContextLost: (reason: string) => void;
+  readonly onContextRestored: () => void;
+}
+
 export type TelemetryListener = (telemetry: EngineTelemetry) => void;

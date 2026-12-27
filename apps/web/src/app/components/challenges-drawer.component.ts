@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { ChallengeId, GoldilocksZoneState } from '@gravitation/engine';
+import { ChallengeId, GoldilocksZoneState } from '@gravitation/engine/core';
 import { GravitationStore } from '../state/gravitation.store';
 
 @Component({
@@ -146,9 +146,9 @@ import { GravitationStore } from '../state/gravitation.store';
         font-size: 11px;
         padding: 2px 7px;
         border-radius: 999px;
-        border: 1px solid rgba(77, 255, 158, 0.4);
-        background: rgba(77, 255, 158, 0.12);
-        color: #7effbc;
+        border: 1px solid color-mix(in srgb, var(--accent-green) 45%, transparent);
+        background: var(--accent-green-soft);
+        color: var(--accent-green-text);
       }
 
       .head-actions {
@@ -173,13 +173,13 @@ import { GravitationStore } from '../state/gravitation.store';
       .challenge-card {
         padding: 9px 10px;
         border-radius: var(--radius-sm);
-        border: 1px solid rgba(130, 175, 240, 0.22);
-        background: rgba(10, 18, 34, 0.65);
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-card);
       }
 
       .challenge-card.completed {
-        border-color: rgba(77, 255, 158, 0.5);
-        background: rgba(16, 46, 36, 0.45);
+        border-color: color-mix(in srgb, var(--accent-green) 55%, transparent);
+        background: var(--surface-card-done);
       }
 
       .card-top {
@@ -212,9 +212,9 @@ import { GravitationStore } from '../state/gravitation.store';
       }
 
       .badge-icon.done {
-        border-color: #4dff9e;
-        background: rgba(77, 255, 158, 0.2);
-        color: #4dff9e;
+        border-color: var(--accent-green);
+        background: var(--accent-green-soft);
+        color: var(--accent-green);
       }
 
       .card-title {
@@ -230,7 +230,7 @@ import { GravitationStore } from '../state/gravitation.store';
       }
 
       .challenge-card.completed .status-text {
-        color: #4dff9e;
+        color: var(--accent-green);
       }
 
       .card-desc {
@@ -244,8 +244,8 @@ import { GravitationStore } from '../state/gravitation.store';
         margin-bottom: 7px;
         padding: 6px 7px;
         border-radius: var(--radius-sm);
-        background: rgba(4, 9, 20, 0.55);
-        border: 1px solid rgba(130, 175, 240, 0.16);
+        background: var(--surface-inset);
+        border: 1px solid var(--border-subtle);
       }
 
       .meter-row {
@@ -261,27 +261,27 @@ import { GravitationStore } from '../state/gravitation.store';
         font-weight: 600;
         padding: 2px 4px;
         border-radius: 4px;
-        border: 1px solid rgba(160, 190, 230, 0.28);
-        background: rgba(16, 26, 46, 0.82);
-        color: #a9bbd6;
+        border: 1px solid var(--zone-pill-border);
+        background: var(--zone-pill-bg);
+        color: var(--zone-pill-fg);
       }
 
       .zone-pill.cold.active {
-        color: #9be0ff;
-        border-color: #5cc8ff;
-        background: rgba(92, 200, 255, 0.2);
+        color: var(--accent-cyan-text);
+        border-color: var(--accent-cyan-border);
+        background: var(--accent-cyan-soft);
       }
 
       .zone-pill.right.active {
-        color: #7effbc;
-        border-color: #4dff9e;
-        background: rgba(77, 255, 158, 0.22);
+        color: var(--accent-green-text);
+        border-color: var(--accent-green);
+        background: var(--accent-green-soft);
       }
 
       .zone-pill.hot.active {
-        color: #ffb09c;
-        border-color: #ff6b4a;
-        background: rgba(255, 107, 74, 0.24);
+        color: var(--accent-red-text);
+        border-color: var(--accent-red-border);
+        background: var(--accent-red-soft);
       }
 
       .earth-temp {
@@ -294,14 +294,18 @@ import { GravitationStore } from '../state/gravitation.store';
         height: 4px;
         width: 100%;
         border-radius: 999px;
-        background: rgba(255, 255, 255, 0.1);
+        background: var(--surface-track);
         overflow: hidden;
       }
 
       .progress-fill {
         height: 100%;
         border-radius: 999px;
-        background: linear-gradient(90deg, #38bdf8, #4dff9e);
+        background: linear-gradient(
+          90deg,
+          var(--accent-progress-start),
+          var(--accent-progress-end)
+        );
         transition: width 180ms ease-out;
       }
 

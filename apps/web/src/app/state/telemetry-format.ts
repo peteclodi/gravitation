@@ -1,4 +1,4 @@
-import { OrbitClassification, ScenarioKind } from '@gravitation/engine';
+import { OrbitClassification, ScenarioKind } from '@gravitation/engine/core';
 
 export interface ScenarioOption {
   readonly kind: ScenarioKind;

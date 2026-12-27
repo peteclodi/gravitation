@@ -6,7 +6,7 @@
   "scripts": {
     "sync:wasm": "node ../../scripts/sync-wasm.mjs",
     "prestart": "npm run sync:wasm && bash ../../scripts/setup-ssl.sh",
-    "start": "node -e \"const p = process.env.PORT || ((process.env.AI_PORT_MODE || process.env.AGENT) ? '4604' : '4304'); import('node:child_process').then(cp => cp.spawn('npx', ['ng', 'serve', '--host', '127.0.0.1', '--port', p], { stdio: 'inherit' }).on('exit', c => process.exit(c ?? 0)))\"",
+    "start": "node -e \"const t = (v) => v === '1' || v === 'true'; const p = process.env.PORT || (t(process.env.AI_PORT_MODE) || t(process.env.AGENT) ? '4604' : '4304'); import('node:child_process').then(cp => cp.spawn('npx', ['ng', 'serve', '--host', '127.0.0.1', '--port', p], { stdio: 'inherit' }).on('exit', c => process.exit(c ?? 0)))\"",
     "prebuild": "npm run sync:wasm",
     "build": "ng build --configuration production",
     "typecheck": "tsc -p tsconfig.app.json --noEmit"

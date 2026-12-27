@@ -94,7 +94,7 @@
           ]
         },
         {
-          "source": "/@(safety-worker.js|worker-basic.min.js)",
+          "source": "/@(safety-worker.js|worker-basic.min.js|theme-init.js)",
           "headers": [
             {
               "key": "Cache-Control",

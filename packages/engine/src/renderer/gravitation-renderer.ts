@@ -37,7 +37,7 @@ import {
   VisualScaleMode,
 } from '../domain/enums.js';
 import { filterProjectedLabels, type LabelCandidate } from './label-lod.js';
-import type { RendererPort, RenderFrameInput } from '../domain/ports.js';
+import type { GraphicsContextCallbacks, RendererPort, RenderFrameInput } from '../domain/ports.js';
 import {
   BODY_BUFFER_STRIDE,
   PARTICLE_BUFFER_STRIDE,
@@ -49,6 +49,11 @@ import {
 } from '../domain/types.js';
 import { TIER_BUDGETS } from '../gpu/gpu-profiler.js';
 import { computeCameraClipPlanes } from './camera-controller.js';
+import {
+  attachWebGlContextListeners,
+  watchWebGpuDeviceLost,
+  type WebGpuDeviceLike,
+} from './context-loss.js';
 import { GpuParticleCompute } from './gpu-particle-compute.js';
 import {
   disposePlanetTextureSet,
@@ -161,6 +166,10 @@ export class GravitationRenderer implements RendererPort {
   private width = 1280;
   private height = 720;
   private fallbackActivated = false;
+  private contextLost = false;
+  private disposed = false;
+  private detachContextListeners: (() => void) | null = null;
+  private contextCallbacks: GraphicsContextCallbacks | null = null;
 
   public constructor(initialProfile: GpuProfile) {
     this.profile = initialProfile;
@@ -281,6 +290,14 @@ export class GravitationRenderer implements RendererPort {
     return this.profile;
   }
 
+  public setContextCallbacks(callbacks: GraphicsContextCallbacks | null): void {
+    this.contextCallbacks = callbacks;
+  }
+
+  public isContextLost(): boolean {
+    return this.contextLost;
+  }
+
   public getParticleComputeMode(): ParticleComputeMode {
     return this.particleComputeMode;
   }
@@ -324,6 +341,8 @@ export class GravitationRenderer implements RendererPort {
     forceWebGL: boolean,
   ): Promise<boolean> {
     // Per Modern Web Guidance: always create a fresh <canvas> when falling back from WebGPU to WebGL2.
+    this.detachContextListeners?.();
+    this.detachContextListeners = null;
     if (this.canvas !== null && this.canvas.parentElement === container) {
       container.removeChild(this.canvas);
     }
@@ -353,10 +372,28 @@ export class GravitationRenderer implements RendererPort {
       this.canvas = canvas;
       this.renderer = renderer;
 
-      const backendObj = renderer.backend as { isWebGPUBackend?: boolean } | null;
+      const backendObj = renderer.backend as {
+        isWebGPUBackend?: boolean;
+        device?: WebGpuDeviceLike;
+      } | null;
       const actualBackend =
         backendObj?.isWebGPUBackend === true ? GraphicsBackend.WebGPU : GraphicsBackend.WebGL2;
       this.profile = { ...this.profile, backend: actualBackend };
+
+      const contextHandlers: GraphicsContextCallbacks = {
+        onContextLost: (reason) => {
+          this.contextLost = true;
+          this.contextCallbacks?.onContextLost(reason);
+        },
+        onContextRestored: () => {
+          this.contextLost = false;
+          this.contextCallbacks?.onContextRestored();
+        },
+      };
+      this.detachContextListeners = attachWebGlContextListeners(canvas, contextHandlers);
+      if (actualBackend === GraphicsBackend.WebGPU) {
+        watchWebGpuDeviceLost(backendObj?.device, contextHandlers, () => this.disposed);
+      }
 
       return true;
     } catch (err: unknown) {
@@ -833,7 +870,7 @@ export class GravitationRenderer implements RendererPort {
   }
 
   public render(input: RenderFrameInput): number {
-    if (this.renderer === null) {
+    if (this.renderer === null || this.contextLost) {
       return 0;
     }
     const dtSec = Math.max(0, Math.min(0.1, input.timeSeconds - this.lastTimeSeconds));
@@ -1331,6 +1368,10 @@ export class GravitationRenderer implements RendererPort {
   }
 
   public dispose(): void {
+    this.disposed = true;
+    this.detachContextListeners?.();
+    this.detachContextListeners = null;
+    this.contextCallbacks = null;
     for (const visual of this.bodyVisuals.values()) {
       this.disposeVisual(visual);
     }

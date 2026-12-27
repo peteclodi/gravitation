@@ -1,3 +1,4 @@
+import { BrowserChallengeStorage } from './adapters/browser-challenge-storage.js';
 import { WasmSimulationAdapter } from './adapters/wasm-simulation-adapter.js';
 import { CosmicAudio } from './audio/cosmic-audio.js';
 import { computeDisplayRadiusAu, getCatalogEntry } from './domain/catalog.js';
@@ -86,7 +87,9 @@ export class GravitationEngine {
   private readonly spaceship = new SpaceshipController();
   private readonly governor: FrameGovernor;
   private readonly perfGuard: AdaptivePerformanceGuard;
-  private readonly challenges = new ChallengeTracker();
+  private readonly challenges = new ChallengeTracker(new BrowserChallengeStorage());
+  private graphicsContextLost = false;
+  private graphicsContextMessage: string | null = null;
   private readonly baseBudget: TierBudget;
   private readonly audio = new CosmicAudio();
   private readonly container: HTMLElement;
@@ -222,6 +225,20 @@ export class GravitationEngine {
       }
     });
     this.resizeObserver.observe(container);
+
+    this.renderer.setContextCallbacks({
+      onContextLost: (reason) => {
+        this.graphicsContextLost = true;
+        this.graphicsContextMessage = reason;
+        this.paused = true;
+        this.emitTelemetry(true);
+      },
+      onContextRestored: () => {
+        this.graphicsContextLost = false;
+        this.graphicsContextMessage = null;
+        this.emitTelemetry(true);
+      },
+    });
 
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
   }
@@ -1115,6 +1132,8 @@ export class GravitationEngine {
             )
           : [],
       challenges: this.challenges.getSnapshot(),
+      graphicsContextLost: this.graphicsContextLost,
+      graphicsContextMessage: this.graphicsContextMessage,
     };
     for (const listener of this.listeners) {
       listener(snapshot);

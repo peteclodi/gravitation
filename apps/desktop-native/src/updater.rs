@@ -862,15 +862,15 @@ fn resolve_windows_updates_dir() -> Option<std::path::PathBuf> {
         .or_else(|| Some(std::env::temp_dir().join("GravitationUpdates")))
 }
 
-#[cfg(windows)]
-fn has_unsafe_cmd_chars(path: &Path) -> bool {
-    let raw = path.to_string_lossy();
-    raw.chars().any(|c| {
-        matches!(
-            c,
-            '"' | '&' | '|' | '<' | '>' | '^' | '%' | '!' | '\r' | '\n'
-        )
-    })
+/// Builds direct `msiexec.exe` argument list without invoking any shell interpreter.
+#[cfg(any(windows, test))]
+fn build_msiexec_args(staged_msi: &Path) -> Vec<String> {
+    vec![
+        "/i".to_owned(),
+        staged_msi.to_string_lossy().into_owned(),
+        "/passive".to_owned(),
+        "/norestart".to_owned(),
+    ]
 }
 
 #[cfg(windows)]
@@ -1004,23 +1004,10 @@ fn download_and_apply_windows(
         std::fs::rename(&staging_path, &staged_msi)
             .map_err(|err| format!("failed to finalize staged MSI: {err}"))?;
 
-        if has_unsafe_cmd_chars(&staged_msi) || has_unsafe_cmd_chars(&current_exe) {
-            return Err("unsupported characters in local install path for MSI helper".to_owned());
-        }
-
-        let cmd_path = canonical_dir.join("apply-update.cmd");
-        let script = format!(
-            "@echo off\r\ntimeout /t 2 /nobreak >nul\r\nmsiexec.exe /i \"{}\" /passive /norestart\r\nif exist \"{}\" start \"\" \"{}\"\r\n",
-            staged_msi.display(),
-            current_exe.display(),
-            current_exe.display()
-        );
-        std::fs::write(&cmd_path, script)
-            .map_err(|err| format!("failed to write MSI update helper: {err}"))?;
-
-        Command::new("cmd.exe")
-            .args(["/C", &cmd_path.to_string_lossy()])
-            .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+        let msi_args = build_msiexec_args(&staged_msi);
+        Command::new("msiexec.exe")
+            .args(&msi_args)
+            .creation_flags(CREATE_NEW_PROCESS_GROUP)
             .spawn()
             .map_err(|err| format!("failed to launch MSI updater: {err}"))?;
     }
@@ -1227,5 +1214,16 @@ mod tests {
         )
         .expect("parse downloading");
         assert!(matches!(dl.1, UpdatePhase::Downloading { .. }));
+    }
+
+    #[test]
+    fn msiexec_args_avoid_shell_interpreter() {
+        let msi_path = Path::new(r"C:\Temp\Gravitation Update\Gravitation-Windows-x86_64.msi");
+        let args = build_msiexec_args(msi_path);
+        assert_eq!(args[0], "/i");
+        assert_eq!(args[1], msi_path.to_string_lossy());
+        assert_eq!(args[2], "/passive");
+        assert_eq!(args[3], "/norestart");
+        assert!(!args.iter().any(|arg| arg.contains("cmd.exe")));
     }
 }

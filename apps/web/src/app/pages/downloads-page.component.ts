@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, resource, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { HelpShortcutsComponent } from '../components/help-shortcuts.component';
 import {
   ArtifactFormat,
   DetectedDevice,
@@ -21,12 +22,12 @@ interface PlatformMeta {
   readonly primaryFormat: ArtifactFormat | null;
 }
 
-const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
+const DEFAULT_DEB_FILENAME = 'gravitation_2.0.0_amd64.deb';
 
 @Component({
   selector: 'app-downloads-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink],
+  imports: [RouterLink, HelpShortcutsComponent],
   template: `
     <div class="dl-page">
       <div class="dl-backdrop" aria-hidden="true"></div>
@@ -54,6 +55,7 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
             ↻
           </button>
           <a routerLink="/" class="hud-btn nav-cta">← Launch Web Simulator</a>
+          <app-help-shortcuts />
         </div>
       </header>
 
@@ -237,12 +239,12 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
                 Development Environment—plus the universal APK if you prefer Android mode.
               </p>
               <div class="cmd-box">
-                <code class="mono" tabindex="0">{{ debCommand }}</code>
+                <code class="mono" tabindex="0">{{ debCommand() }}</code>
                 <button
                   type="button"
                   class="copy-btn"
                   [attr.aria-label]="'Copy install command'"
-                  (click)="copyText(debCommand, 'deb-cmd')"
+                  (click)="copyText(debCommand(), 'deb-cmd')"
                 >
                   {{ copiedKey() === 'deb-cmd' ? 'Copied!' : 'Copy' }}
                 </button>
@@ -270,9 +272,9 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
                     <strong>Turn on Linux development environment</strong>.
                   </li>
                   <li>
-                    Download <code>gravitation_2.0.0_amd64.deb</code>, open the
-                    <strong>Files</strong> app, right-click it, and pick
-                    <strong>Install with Linux</strong> (or run the command above inside Terminal).
+                    Download <code>{{ debFilename() }}</code>, open the <strong>Files</strong> app,
+                    right-click it, and pick <strong>Install with Linux</strong> (or run the command
+                    above inside Terminal).
                   </li>
                   <li>
                     Prefer not to enable Linux? Use the <strong>Android Runtime APK</strong> button
@@ -406,7 +408,7 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
         gap: 12px;
         padding: max(12px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) 12px
           max(18px, env(safe-area-inset-left));
-        background: rgba(3, 5, 12, 0.82);
+        background: var(--surface-nav);
         border-bottom: 1px solid var(--border-subtle);
         backdrop-filter: blur(14px);
         -webkit-backdrop-filter: blur(14px);
@@ -434,7 +436,7 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
         font-size: 11px;
         padding: 5px 10px;
         border-radius: var(--radius-pill);
-        background: rgba(20, 32, 56, 0.75);
+        background: var(--surface-control);
         border: 1px solid var(--border-subtle);
         color: var(--text-secondary);
       }
@@ -561,9 +563,7 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
 
       .dl-card.is-recommended {
         border-color: var(--border-active);
-        box-shadow:
-          0 0 0 1px rgba(86, 212, 255, 0.25),
-          0 14px 38px rgba(10, 80, 140, 0.32);
+        box-shadow: var(--shadow-recommended);
       }
 
       .card-head {
@@ -598,7 +598,7 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.08em;
-        color: #03150c;
+        color: var(--text-on-accent);
         background: var(--accent-green);
       }
 
@@ -626,8 +626,8 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
         font-size: 11px;
         padding: 3px 8px;
         border-radius: var(--radius-sm);
-        background: rgba(86, 212, 255, 0.1);
-        border: 1px solid rgba(86, 212, 255, 0.2);
+        background: var(--accent-cyan-soft);
+        border: 1px solid color-mix(in srgb, var(--accent-cyan) 28%, transparent);
         color: var(--text-primary);
       }
 
@@ -640,7 +640,7 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
         max-width: 100%;
         padding: 8px 10px;
         border-radius: var(--radius-sm);
-        background: rgba(3, 6, 15, 0.85);
+        background: var(--surface-code);
         border: 1px solid var(--border-subtle);
       }
 
@@ -700,24 +700,28 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
       }
 
       .dl-btn.primary {
-        background: linear-gradient(135deg, #2798d8, #1974b8);
-        border-color: rgba(112, 224, 255, 0.6);
-        color: #ffffff;
+        background: linear-gradient(135deg, var(--btn-primary-start), var(--btn-primary-end));
+        border-color: color-mix(in srgb, var(--accent-cyan) 60%, transparent);
+        color: var(--text-on-primary);
       }
 
       .dl-btn.primary:hover {
-        background: linear-gradient(135deg, #32a8eb, #1f84ce);
+        background: linear-gradient(
+          135deg,
+          var(--btn-primary-hover-start),
+          var(--btn-primary-hover-end)
+        );
       }
 
       .dl-btn.secondary {
-        background: rgba(20, 32, 56, 0.72);
+        background: var(--surface-control);
         border-color: var(--border-subtle);
         color: var(--text-primary);
       }
 
       .dl-btn.secondary:hover {
-        background: rgba(34, 52, 86, 0.9);
-        border-color: rgba(120, 190, 255, 0.5);
+        background: var(--surface-control-hover);
+        border-color: var(--border-hover);
       }
 
       .dl-btn.large {
@@ -895,7 +899,6 @@ const DEB_INSTALL_COMMAND = 'sudo apt install ./gravitation_2.0.0_amd64.deb';
 export class DownloadsPageComponent {
   protected readonly platformEnum = DownloadPlatform;
   protected readonly formatEnum = ArtifactFormat;
-  protected readonly debCommand = DEB_INSTALL_COMMAND;
   protected readonly formatBytes = formatBytes;
   protected readonly formatDate = formatBuildDate;
   protected readonly copiedKey = signal<string | null>(null);
@@ -950,6 +953,14 @@ export class DownloadsPageComponent {
     }
     return map;
   });
+
+  protected readonly debFilename = computed<string>(
+    () => this.artifactsByFormat().get(ArtifactFormat.Deb)?.filename ?? DEFAULT_DEB_FILENAME,
+  );
+
+  protected readonly debCommand = computed<string>(
+    () => `sudo apt install ./${this.debFilename()}`,
+  );
 
   private readonly detectedDevice: DetectedDevice =
     typeof navigator !== 'undefined'

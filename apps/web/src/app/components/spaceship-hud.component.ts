@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { FlightMode, type SpaceshipRadarContact } from '@gravitation/engine';
+import { FlightMode, type SpaceshipRadarContact } from '@gravitation/engine/core';
 import { GravitationStore } from '../state/gravitation.store';
 
 interface RadarBlip {
@@ -26,13 +26,21 @@ interface RadarBlip {
             >
               <defs>
                 <linearGradient id="strutGrad" x1="0" y1="0" x2="1" y2="0">
-                  <stop offset="0%" stop-color="#050912" />
-                  <stop offset="50%" stop-color="#172438" />
-                  <stop offset="100%" stop-color="#050912" />
+                  <stop offset="0%" style="stop-color: var(--cockpit-edge)" />
+                  <stop offset="50%" style="stop-color: var(--cockpit-mid)" />
+                  <stop offset="100%" style="stop-color: var(--cockpit-edge)" />
                 </linearGradient>
                 <linearGradient id="dashGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#101a2d" stop-opacity="0.92" />
-                  <stop offset="100%" stop-color="#04070f" stop-opacity="0.98" />
+                  <stop
+                    offset="0%"
+                    style="stop-color: var(--cockpit-dash-top)"
+                    stop-opacity="0.92"
+                  />
+                  <stop
+                    offset="100%"
+                    style="stop-color: var(--cockpit-dash-bot)"
+                    stop-opacity="0.98"
+                  />
                 </linearGradient>
               </defs>
               <!-- Upper canopy brow & angled A-pillars -->
@@ -318,7 +326,7 @@ interface RadarBlip {
         border: 1px solid rgba(86, 240, 255, 0.45);
         border-radius: 6px;
         background: rgba(6, 18, 30, 0.55);
-        color: #7df6ff;
+        color: var(--hud-readout);
         font-size: 11px;
         letter-spacing: 0.1em;
         display: flex;
@@ -342,7 +350,7 @@ interface RadarBlip {
       }
 
       .reticle-dot {
-        fill: #7df6ff;
+        fill: var(--hud-readout);
         stroke: none;
       }
 
@@ -356,8 +364,8 @@ interface RadarBlip {
         padding: 5px 14px;
         border: 1px solid rgba(255, 196, 86, 0.7);
         border-radius: 6px;
-        background: rgba(60, 34, 6, 0.78);
-        color: #ffd98a;
+        background: var(--hud-shield-bg);
+        color: var(--hud-shield-fg);
         font-size: 11px;
         letter-spacing: 0.08em;
       }
@@ -377,7 +385,7 @@ interface RadarBlip {
 
       .mfd,
       .center-deck {
-        background: rgba(8, 15, 28, 0.88);
+        background: var(--hud-panel-bg);
         border: 1px solid rgba(86, 240, 255, 0.35);
         border-radius: 10px;
         padding: 8px 10px;
@@ -423,7 +431,7 @@ interface RadarBlip {
       }
 
       .ship-arrow {
-        fill: #7df6ff;
+        fill: var(--hud-readout);
       }
 
       .nearest-meta {
@@ -465,7 +473,7 @@ interface RadarBlip {
       }
 
       .v.warn {
-        color: #ffd166;
+        color: var(--hud-warning);
       }
 
       .control-row {

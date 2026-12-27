@@ -43,6 +43,9 @@ jobs:
       - name: Build WASM SIMD core
         run: npm run wasm:build
 
+      - name: Verify port governance
+        run: node scripts/verify-ports.mjs
+
       - name: Format check
         run: make format-check
 
@@ -274,14 +277,16 @@ jobs:
           cp target/release/gravitation pkg-deb/usr/bin/gravitation
           chmod 755 pkg-deb/usr/bin/gravitation
           cp assets/icons/128x128.png pkg-deb/usr/share/icons/hicolor/128x128/apps/gravitation.png
+          DEB_VERSION="2.0.${GITHUB_RUN_NUMBER}"
+          DEB_FILENAME="gravitation_${DEB_VERSION}_amd64.deb"
           cat > pkg-deb/DEBIAN/control <<EOF
           Package: gravitation
-          Version: 2.0.${GITHUB_RUN_NUMBER}
+          Version: ${DEB_VERSION}
           Section: science
           Priority: optional
           Architecture: amd64
           Depends: libc6, libasound2 | libasound2t64
-          Maintainer: Pete Clodi <pete.clodi@gmail.com>
+          Maintainer: Gravitation Maintainers <peteclodi@users.noreply.github.com>
           Description: True native relativistic N-body gravity simulator (wgpu)
           EOF
           cat > pkg-deb/usr/share/applications/gravitation.desktop <<'EOF'
@@ -294,7 +299,7 @@ jobs:
           Categories=Science;Education;
           Terminal=false
           EOF
-          dpkg-deb --build pkg-deb dist-linux/gravitation_2.0.0_amd64.deb
+          dpkg-deb --build pkg-deb "dist-linux/${DEB_FILENAME}"
 
       - name: Upload native Linux / Chromebook Crostini package
         if: github.event_name != 'pull_request'
@@ -304,7 +309,7 @@ jobs:
           retention-days: 3
           path: |
             dist-linux/gravitation
-            dist-linux/gravitation_2.0.0_amd64.deb
+            dist-linux/gravitation_*_amd64.deb
 
   build-android-fire-hd10-chromebook-apk:
     needs: verify

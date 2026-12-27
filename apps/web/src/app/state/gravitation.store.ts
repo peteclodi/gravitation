@@ -1,4 +1,5 @@
 import { computed, Injectable, signal } from '@angular/core';
+import type { GravitationEngine } from '@gravitation/engine';
 import {
   BodyKind,
   CatalogTab,
@@ -6,7 +7,6 @@ import {
   FlightMode,
   getCatalogEntry,
   GraphicsBackend,
-  GravitationEngine,
   ParticleComputeMode,
   PlacementMode,
   RelativityMode,
@@ -18,7 +18,7 @@ import {
   type OverlaySettings,
   type ProjectedBodyBounds,
   type WasmDiagnosticsHandle,
-} from '@gravitation/engine';
+} from '@gravitation/engine/core';
 import {
   auPerDayToKmPerSec,
   auToKm,
@@ -268,7 +268,8 @@ export class GravitationStore {
         `wasm/gravitation_wasm_bg.wasm?v=${WASM_BUILD_HASH}`,
         document.baseURI,
       );
-      const engine = await GravitationEngine.mount(container, {
+      const { GravitationEngine: EngineClass } = await import('@gravitation/engine');
+      const engine = await EngineClass.mount(container, {
         initialScenario: ScenarioKind.OurSolarSystem,
         wasmUrl,
       });

@@ -1,4 +1,5 @@
 import { BodyKind, ChallengeId, GoldilocksZoneState, SimEventKind } from './enums.js';
+import type { ChallengeStoragePort } from './ports.js';
 import type {
   BodySnapshot,
   ChallengeProgressItem,
@@ -7,7 +8,6 @@ import type {
   Vec3Data,
 } from './types.js';
 
-const STORAGE_KEY = 'gravitation.challenges.v1';
 const G_AU3_SOLAR_DAY2 = 2.959_122_082_855_911e-4;
 const AU_KM = 149_597_870.7;
 
@@ -157,16 +157,16 @@ function hasBoundStellarPair(bodies: readonly BodySnapshot[]): boolean {
   return false;
 }
 
-function loadPersistedChallenges(): Set<ChallengeId> {
+function loadPersistedChallenges(storage?: ChallengeStoragePort): Set<ChallengeId> {
   const loaded = new Set<ChallengeId>();
+  if (storage === undefined) {
+    return loaded;
+  }
+  const raw = storage.load();
+  if (raw === null) {
+    return loaded;
+  }
   try {
-    if (typeof localStorage === 'undefined') {
-      return loaded;
-    }
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw === null) {
-      return loaded;
-    }
     const parsed: unknown = JSON.parse(raw);
     if (Array.isArray(parsed)) {
       for (const item of parsed) {
@@ -176,20 +176,19 @@ function loadPersistedChallenges(): Set<ChallengeId> {
       }
     }
   } catch {
-    // Ignore storage access or malformed JSON errors.
+    // Ignore malformed persisted challenge JSON.
   }
   return loaded;
 }
 
-function savePersistedChallenges(completed: ReadonlySet<ChallengeId>): void {
-  try {
-    if (typeof localStorage === 'undefined') {
-      return;
-    }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify([...completed]));
-  } catch {
-    // Ignore storage quota or private-mode errors.
+function savePersistedChallenges(
+  completed: ReadonlySet<ChallengeId>,
+  storage?: ChallengeStoragePort,
+): void {
+  if (storage === undefined) {
+    return;
   }
+  storage.save(JSON.stringify([...completed]));
 }
 
 /**
@@ -197,6 +196,7 @@ function savePersistedChallenges(completed: ReadonlySet<ChallengeId>): void {
  */
 export class ChallengeTracker {
   private readonly completed: Set<ChallengeId>;
+  private readonly storage: ChallengeStoragePort | undefined;
   private goldilocksDays = 0;
   private binaryDanceDays = 0;
   private maxBlackHoleMassSolar = 0;
@@ -206,8 +206,9 @@ export class ChallengeTracker {
   private earthTempK: number | null = null;
   private goldilocksState: GoldilocksZoneState = GoldilocksZoneState.None;
 
-  public constructor() {
-    this.completed = loadPersistedChallenges();
+  public constructor(storage?: ChallengeStoragePort) {
+    this.storage = storage;
+    this.completed = loadPersistedChallenges(storage);
   }
 
   public onScenarioReset(): void {
@@ -224,13 +225,7 @@ export class ChallengeTracker {
   public resetProgress(): void {
     this.completed.clear();
     this.onScenarioReset();
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem(STORAGE_KEY);
-      }
-    } catch {
-      // Ignore storage errors.
-    }
+    this.storage?.clear();
   }
 
   public update(input: ChallengeUpdateInput): readonly ChallengeProgressItem[] {
@@ -359,7 +354,7 @@ export class ChallengeTracker {
     if (newlyCompletedIds.length === 0) {
       return [];
     }
-    savePersistedChallenges(this.completed);
+    savePersistedChallenges(this.completed, this.storage);
     const snapshot = this.getSnapshot();
     return snapshot.items.filter((item) => newlyCompletedIds.includes(item.id));
   }

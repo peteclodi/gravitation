@@ -261,4 +261,36 @@ describe('ChallengeTracker', () => {
     });
     expect(unlockedGw.some((c) => c.id === ChallengeId.EinsteinWitness)).toBe(true);
   });
+
+  it('persists progress strictly through an injected ChallengeStoragePort', () => {
+    let stored: string | null = null;
+    const memoryStorage = {
+      load: (): string | null => stored,
+      save: (serialized: string): void => {
+        stored = serialized;
+      },
+      clear: (): void => {
+        stored = null;
+      },
+    };
+
+    const first = new ChallengeTracker(memoryStorage);
+    first.update({
+      bodies: [makeBody({ id: 1, kind: BodyKind.AtomicClockProbe, properTimeRate: 0.95 })],
+      events: [],
+      dtDays: 0,
+      gwStrain: 0,
+      spaceshipActive: false,
+      spaceshipPositionAu: { x: 0, y: 0, z: 0 },
+    });
+    expect(stored).not.toBeNull();
+    expect(stored).toContain(ChallengeId.EinsteinWitness);
+
+    const reloaded = new ChallengeTracker(memoryStorage);
+    expect(reloaded.getSnapshot().completedCount).toBe(1);
+
+    reloaded.resetProgress();
+    expect(stored).toBeNull();
+    expect(reloaded.getSnapshot().completedCount).toBe(0);
+  });
 });

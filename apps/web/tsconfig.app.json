@@ -5,6 +5,7 @@
     "outDir": "./out-tsc/app",
     "types": [],
     "paths": {
+      "@gravitation/engine/core": ["../../packages/engine/src/core.ts"],
       "@gravitation/engine": ["../../packages/engine/src/index.ts"]
     }
   },
