@@ -2,7 +2,7 @@ import { BodyKind, CatalogTab, VisualScaleMode } from './enums.js';
 import { CatalogEntry } from './types.js';
 
 /**
- * Authoritative metadata for all 23 spawnable astrophysical catalog presets.
+ * Authoritative metadata for all 25 spawnable astrophysical catalog presets.
  */
 export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
   {
@@ -350,6 +350,37 @@ export const CELESTIAL_CATALOG: readonly CatalogEntry[] = [
     axialTiltRad: 0.00524,
     precessionRateRadPerDay: 0,
     spinPeriodDays: 15.945,
+  },
+  {
+    kind: BodyKind.Nebula,
+    tab: CatalogTab.StarsAndWorlds,
+    name: 'Nebula',
+    shortName: 'Nebula',
+    massLabel: '0.15 M☉',
+    radiusLabel: 'Gas Cloud',
+    factCard: 'Ionized emission gas cloud birthed by massive collisions; accretes into protostars.',
+    accentHex: '#f56bc7',
+    shortcutKey: '',
+    exhibitRadiusAu: 0.22,
+    axialTiltRad: 0,
+    precessionRateRadPerDay: 0,
+    spinPeriodDays: 45.0,
+  },
+  {
+    kind: BodyKind.Protostar,
+    tab: CatalogTab.StarsAndWorlds,
+    name: 'Protostar',
+    shortName: 'Protostar',
+    massLabel: '0.18 M☉',
+    radiusLabel: '1.8 R☉',
+    factCard:
+      'Contracting young star glowing in infrared; accretes mass into a main-sequence star.',
+    accentHex: '#ff9e47',
+    shortcutKey: '',
+    exhibitRadiusAu: 0.11,
+    axialTiltRad: 0,
+    precessionRateRadPerDay: 0,
+    spinPeriodDays: 4.5,
   },
 ];
 

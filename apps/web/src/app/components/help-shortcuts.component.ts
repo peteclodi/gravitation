@@ -1,6 +1,5 @@
-import { ChangeDetectionStrategy, Component, ElementRef, inject, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { ThemeMode, ThemeService } from '../state/theme.service';
 
 @Component({
   selector: 'app-help-shortcuts',
@@ -8,25 +7,6 @@ import { ThemeMode, ThemeService } from '../state/theme.service';
   imports: [RouterLink],
   template: `
     <div class="help-utility-group">
-      <button
-        type="button"
-        class="hud-btn theme-btn"
-        [attr.aria-label]="'Theme: ' + theme.label() + ' (click to switch)'"
-        [title]="'Theme: ' + theme.label() + ' — click to cycle System / Light / Dark'"
-        (click)="theme.cycleMode()"
-      >
-        @switch (theme.mode()) {
-          @case (themeEnum.Light) {
-            <span aria-hidden="true">☀</span> Light
-          }
-          @case (themeEnum.Dark) {
-            <span aria-hidden="true">☾</span> Dark
-          }
-          @default {
-            <span aria-hidden="true">◐</span> System
-          }
-        }
-      </button>
       <button
         type="button"
         class="hud-btn help-btn"
@@ -55,39 +35,6 @@ import { ThemeMode, ThemeService } from '../state/theme.service';
           ✕
         </button>
       </div>
-
-      <section class="help-section" aria-label="Appearance">
-        <h3>Appearance</h3>
-        <div class="theme-segmented" role="group" aria-label="Color theme">
-          <button
-            type="button"
-            class="hud-btn"
-            [class.active]="theme.mode() === themeEnum.System"
-            [attr.aria-pressed]="theme.mode() === themeEnum.System"
-            (click)="theme.setMode(themeEnum.System)"
-          >
-            System
-          </button>
-          <button
-            type="button"
-            class="hud-btn"
-            [class.active]="theme.mode() === themeEnum.Light"
-            [attr.aria-pressed]="theme.mode() === themeEnum.Light"
-            (click)="theme.setMode(themeEnum.Light)"
-          >
-            Light
-          </button>
-          <button
-            type="button"
-            class="hud-btn"
-            [class.active]="theme.mode() === themeEnum.Dark"
-            [attr.aria-pressed]="theme.mode() === themeEnum.Dark"
-            (click)="theme.setMode(themeEnum.Dark)"
-          >
-            Dark
-          </button>
-        </div>
-      </section>
 
       <section class="help-section" aria-label="Camera and simulation shortcuts">
         <h3>Simulator Controls</h3>
@@ -150,12 +97,6 @@ import { ThemeMode, ThemeService } from '../state/theme.service';
         pointer-events: auto;
       }
 
-      .theme-btn {
-        min-height: 34px;
-        padding: 0 9px;
-        font-size: 11px;
-      }
-
       .help-btn {
         min-width: 34px;
         min-height: 34px;
@@ -210,12 +151,6 @@ import { ThemeMode, ThemeService } from '../state/theme.service';
         color: var(--text-secondary);
       }
 
-      .theme-segmented {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 6px;
-      }
-
       .shortcut-list {
         margin: 0;
         display: flex;
@@ -265,8 +200,6 @@ import { ThemeMode, ThemeService } from '../state/theme.service';
   ],
 })
 export class HelpShortcutsComponent {
-  protected readonly theme = inject(ThemeService);
-  protected readonly themeEnum = ThemeMode;
   private readonly dialogRef = viewChild.required<ElementRef<HTMLDialogElement>>('helpDialog');
 
   protected openDialog(): void {

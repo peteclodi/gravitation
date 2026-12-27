@@ -146,7 +146,7 @@ mod tests {
     }
 
     #[test]
-    fn roche_tidal_stream_and_merger_ejecta_cool_smoothly() {
+    fn roche_tidal_stream_cools_smoothly_and_merger_avoids_particle_flood() {
         let mut rt = SimRuntime::new(ScenarioKind::BlankCosmos);
         rt.add_preset_body(BodyKind::Sun, Vec3::ZERO, Vec3::ZERO);
         rt.add_preset_body(
@@ -164,16 +164,27 @@ mod tests {
         }
         assert!(saw_merger);
         assert!(rt.gw_ringdown_amp() > 0.0);
-        let initial_hot = rt
+        assert_eq!(rt.particle_count(), 0);
+
+        // Roche tidal disruption still creates a glowing particle stream that cools smoothly.
+        let mut roche_rt = SimRuntime::new(ScenarioKind::RocheTidalShredding);
+        for _ in 0..120 {
+            roche_rt.step(0.02);
+            if roche_rt.particle_count() > 0 {
+                break;
+            }
+        }
+        assert!(roche_rt.particle_count() > 0);
+        let initial_hot = roche_rt
             .particles()
             .temp_norm()
             .iter()
             .copied()
             .fold(0.0_f32, f32::max);
-        assert!(initial_hot > 0.5);
+        assert!(initial_hot > 0.3);
 
-        rt.step(20.0);
-        let cooled_max = rt
+        roche_rt.step(20.0);
+        let cooled_max = roche_rt
             .particles()
             .temp_norm()
             .iter()
@@ -181,7 +192,7 @@ mod tests {
             .fold(0.0_f32, f32::max);
         assert!(
             cooled_max < initial_hot,
-            "expected ejecta cooling: {cooled_max} < {initial_hot}"
+            "expected tidal stream cooling: {cooled_max} < {initial_hot}"
         );
     }
 
@@ -358,7 +369,7 @@ mod tests {
             assert_eq!(entry.kind, kind);
             assert_ne!(entry.name, "");
         }
-        assert_eq!(dock_catalog().len(), 23);
+        assert_eq!(dock_catalog().len(), 25);
 
         let scenarios = [
             ScenarioKind::BlankCosmos,
@@ -450,15 +461,38 @@ mod tests {
         assert!((mag.mass - 1.8).abs() < 1e-12);
         assert!((mag.radius - km_to_au(12.0)).abs() < 1e-12);
 
-        // Two 12 M_sun Blue Giants merging cross 20 M_sun -> Black Hole with Supernova.
+        // Two 12 M_sun Blue Giants merging cross 20 M_sun -> Black Hole with Supernova
+        // and eject 2 interactive Nebulae + 2 interactive Protostars while conserving mass.
         let mut rt_bh = SimRuntime::new(ScenarioKind::BlankCosmos);
         rt_bh.add_preset_body(BodyKind::BlueGiant, Vec3::ZERO, Vec3::ZERO);
         rt_bh.add_preset_body(BodyKind::BlueGiant, Vec3::new(0.01, 0.0, 0.0), Vec3::ZERO);
         rt_bh.step(0.01);
-        assert_eq!(rt_bh.body_count(), 1);
-        let bh = &rt_bh.bodies()[0];
-        assert_eq!(bh.kind, BodyKind::BlackHole);
-        assert!((bh.radius - schwarzschild_radius_au(24.0, C_AU_PER_DAY)).abs() < 1e-12);
+        assert_eq!(rt_bh.body_count(), 5);
+        assert_eq!(
+            rt_bh
+                .bodies()
+                .iter()
+                .filter(|b| b.kind == BodyKind::Nebula)
+                .count(),
+            2
+        );
+        assert_eq!(
+            rt_bh
+                .bodies()
+                .iter()
+                .filter(|b| b.kind == BodyKind::Protostar)
+                .count(),
+            2
+        );
+        let bh = rt_bh
+            .bodies()
+            .iter()
+            .find(|b| b.kind == BodyKind::BlackHole)
+            .expect("expected Black Hole remnant");
+        assert!((bh.radius - schwarzschild_radius_au(bh.mass, C_AU_PER_DAY)).abs() < 1e-12);
+        let bh_total_mass: f64 = rt_bh.bodies().iter().map(|b| b.mass).sum();
+        assert!((bh_total_mass - 24.0).abs() < 1e-12);
+        assert_eq!(rt_bh.particle_count(), 0);
         let evs_bh = rt_bh.drain_recent_events();
         assert!(evs_bh.iter().any(|e| matches!(
             e,
@@ -469,13 +503,32 @@ mod tests {
             }
         )));
 
-        // Two 0.8 M_sun White Dwarfs merging cross Chandrasekhar (1.44 M_sun) -> Magnetar.
+        // Two 0.8 M_sun White Dwarfs merging cross Chandrasekhar (1.44 M_sun) -> Magnetar
+        // + 2 interactive Nebulae + 2 interactive Protostars.
         let mut rt_mag = SimRuntime::new(ScenarioKind::BlankCosmos);
         rt_mag.add_preset_body(BodyKind::WhiteDwarf, Vec3::ZERO, Vec3::ZERO);
         rt_mag.add_preset_body(BodyKind::WhiteDwarf, Vec3::new(1e-5, 0.0, 0.0), Vec3::ZERO);
         rt_mag.step(0.01);
-        assert_eq!(rt_mag.body_count(), 1);
-        assert_eq!(rt_mag.bodies()[0].kind, BodyKind::Magnetar);
+        assert_eq!(rt_mag.body_count(), 5);
+        assert!(rt_mag.bodies().iter().any(|b| b.kind == BodyKind::Magnetar));
+        assert_eq!(
+            rt_mag
+                .bodies()
+                .iter()
+                .filter(|b| b.kind == BodyKind::Nebula)
+                .count(),
+            2
+        );
+        assert_eq!(
+            rt_mag
+                .bodies()
+                .iter()
+                .filter(|b| b.kind == BodyKind::Protostar)
+                .count(),
+            2
+        );
+        let mag_total_mass: f64 = rt_mag.bodies().iter().map(|b| b.mass).sum();
+        assert!((mag_total_mass - 1.6).abs() < 1e-12);
         let evs_mag = rt_mag.drain_recent_events();
         assert!(evs_mag.iter().any(|e| matches!(
             e,
@@ -496,7 +549,7 @@ mod tests {
         let mut merged = false;
         for _ in 0..40 {
             rt.step(6.0);
-            if rt.body_count() == 1 {
+            if rt.bodies().iter().any(|b| b.kind == BodyKind::Nebula) {
                 merged = true;
                 break;
             }
@@ -508,9 +561,80 @@ mod tests {
         }
         assert!(
             merged,
-            "expected Sun and Red Dwarf to mutually fall together and merge without tunneling"
+            "expected Sun and Red Dwarf to mutually fall together and spawn nebulae/protostars"
         );
-        assert!((rt.bodies()[0].mass - 1.25).abs() < 1e-12);
+        assert_eq!(
+            rt.bodies()
+                .iter()
+                .filter(|b| b.kind == BodyKind::Nebula)
+                .count(),
+            2
+        );
+        assert_eq!(
+            rt.bodies()
+                .iter()
+                .filter(|b| b.kind == BodyKind::Protostar)
+                .count(),
+            2
+        );
+        let total_mass: f64 = rt.bodies().iter().map(|b| b.mass).sum();
+        assert!((total_mass - 1.25).abs() < 1e-12);
+        let total_p = rt
+            .bodies()
+            .iter()
+            .fold(Vec3::ZERO, |acc, b| acc + b.velocity * b.mass);
+        // 1PN/2.5PN harmonic gauge allows O(v^2/c^2) ~5e-10 linear coordinate momentum shift.
+        assert!(total_p.norm() < 1e-8, "momentum drift: {total_p:?}");
+        assert_eq!(rt.particle_count(), 0);
+    }
+
+    #[test]
+    fn sun_blue_giant_collision_emits_interactive_nebulae_and_protostars_without_particle_flood_or_lockup(
+    ) {
+        let mut rt = SimRuntime::new(ScenarioKind::OurSolarSystem);
+        rt.step(3.0);
+        rt.add_preset_body(BodyKind::BlueGiant, Vec3::new(0.35, 0.0, 0.0), Vec3::ZERO);
+
+        let mut saw_nebula = false;
+        let mut saw_protostar = false;
+        let mut post_collision_frames = 0_usize;
+        for _ in 0..260 {
+            let t0 = rt.time_days();
+            rt.step_bounded(0.5, 64);
+            let dt = rt.time_days() - t0;
+            assert!(
+                rt.particle_count() <= 2_820,
+                "collision must not flood particle pool: {}",
+                rt.particle_count()
+            );
+            if rt.bodies().iter().any(|b| b.kind == BodyKind::Nebula) {
+                saw_nebula = true;
+            }
+            if rt.bodies().iter().any(|b| b.kind == BodyKind::Protostar) {
+                saw_protostar = true;
+            }
+            if saw_nebula && saw_protostar {
+                post_collision_frames += 1;
+                assert!(
+                    dt > 0.25,
+                    "post-collision orbit step stalled: dt={dt:.6} at frame {post_collision_frames}"
+                );
+                if post_collision_frames >= 200 {
+                    break;
+                }
+            }
+        }
+        assert!(saw_nebula, "expected interactive Nebula remnants");
+        assert!(saw_protostar, "expected interactive Protostar remnants");
+        assert!(
+            post_collision_frames >= 200,
+            "expected 200 smooth post-collision frames, got {post_collision_frames}"
+        );
+        for b in rt.bodies() {
+            assert!(
+                b.position.x.is_finite() && b.position.y.is_finite() && b.position.z.is_finite()
+            );
+        }
     }
 
     #[test]

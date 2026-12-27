@@ -26,6 +26,8 @@ export enum BodyKind {
   Ganymede = 21,
   Callisto = 22,
   Titan = 23,
+  Nebula = 24,
+  Protostar = 25,
 }
 
 /**

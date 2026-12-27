@@ -7,7 +7,11 @@ import { GravitationStore } from '../state/gravitation.store';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (store.labOpen() && store.telemetry(); as t) {
-      <section class="hud-panel lab" aria-label="Relativity Lab and Overlays">
+      <section
+        class="hud-panel lab"
+        [class.with-roster]="store.rosterOpen()"
+        aria-label="Relativity Lab and Overlays"
+      >
         <div class="lab-head">
           <h2>Relativity Lab &amp; Overlays</h2>
           <button
@@ -219,26 +223,32 @@ import { GravitationStore } from '../state/gravitation.store';
     `
       .lab {
         position: fixed;
-        top: 64px;
-        left: max(246px, calc(env(safe-area-inset-left) + 234px));
-        width: min(300px, calc(100vw - 260px));
+        top: var(--hud-top-offset, 64px);
+        left: max(12px, env(safe-area-inset-left));
+        width: min(300px, calc(100vw - 24px));
+        max-height: calc(
+          100vh - var(--hud-top-offset, 64px) - var(--hud-bottom-offset, 140px) - 8px
+        );
+        overflow-y: auto;
         padding: 12px 14px;
         z-index: 25;
       }
 
-      @media (max-width: 1460px) {
-        .lab {
-          top: 110px;
-        }
+      .lab.with-roster {
+        left: max(246px, calc(env(safe-area-inset-left) + 234px));
+        width: min(300px, calc(100vw - 260px));
       }
 
       @media (max-width: 1024px), (max-height: 540px) {
-        .lab {
-          top: max(56px, calc(env(safe-area-inset-top) + 48px));
+        .lab,
+        .lab.with-roster {
+          top: var(--hud-top-offset, 56px);
           left: auto;
           right: max(8px, env(safe-area-inset-right));
           width: min(320px, calc(100vw - 16px));
-          max-height: calc(100vh - 135px);
+          max-height: calc(
+            100vh - var(--hud-top-offset, 56px) - var(--hud-bottom-offset, 120px) - 8px
+          );
           overflow-y: auto;
           z-index: 30;
         }

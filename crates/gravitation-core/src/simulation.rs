@@ -215,6 +215,9 @@ impl Simulation {
         );
         self.last_substeps = substeps;
         self.time_days += actual_dt;
+        self.next_id = self
+            .next_id
+            .max(self.bodies.iter().map(|b| b.id).max().unwrap_or(0) + 1);
         update_radiative_temperatures(&mut self.bodies);
         actual_dt
     }
@@ -238,6 +241,9 @@ impl Simulation {
         );
         self.last_substeps = substeps;
         self.time_days += actual_dt;
+        self.next_id = self
+            .next_id
+            .max(self.bodies.iter().map(|b| b.id).max().unwrap_or(0) + 1);
         update_radiative_temperatures(&mut self.bodies);
         actual_dt
     }

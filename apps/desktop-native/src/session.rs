@@ -345,7 +345,7 @@ impl AppSession {
                 SimEvent::Merger { .. } => {
                     self.hud
                         .state
-                        .push_toast("Gravitational Merger — Ringdown Active!", 3.5);
+                        .push_toast("Cosmic Merger — Nebulae & Protostars Formed!", 3.5);
                 }
                 SimEvent::RocheDisruption { .. } => {
                     self.hud

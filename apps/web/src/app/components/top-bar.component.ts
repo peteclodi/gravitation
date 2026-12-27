@@ -1,4 +1,12 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import {
+  afterNextRender,
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  inject,
+  OnDestroy,
+  viewChild,
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FlightMode, PlacementMode, ScenarioKind, VisualScaleMode } from '@gravitation/engine/core';
 import { GravitationStore } from '../state/gravitation.store';
@@ -12,7 +20,7 @@ import { HelpShortcutsComponent } from './help-shortcuts.component';
   imports: [RouterLink, HelpShortcutsComponent],
   template: `
     @if (store.telemetry(); as t) {
-      <div class="top-bar desktop-bar" role="toolbar" aria-label="Simulation controls">
+      <div #desktopBar class="top-bar desktop-bar" role="toolbar" aria-label="Simulation controls">
         <div class="hud-panel group">
           <span class="brand">GRAVITATION</span>
           <label class="sr-only" for="scenario-select">Scenario preset</label>
@@ -164,7 +172,12 @@ import { HelpShortcutsComponent } from './help-shortcuts.component';
       </div>
 
       <!-- Compact single-row mobile & tablet toolbar -->
-      <div class="mobile-bar hud-panel" role="toolbar" aria-label="Compact simulation controls">
+      <div
+        #mobileBar
+        class="mobile-bar hud-panel"
+        role="toolbar"
+        aria-label="Compact simulation controls"
+      >
         <button
           type="button"
           class="hud-btn compact-btn"
@@ -472,10 +485,12 @@ import { HelpShortcutsComponent } from './help-shortcuts.component';
 
       .controls-drawer {
         position: fixed;
-        top: max(56px, calc(env(safe-area-inset-top) + 48px));
+        top: var(--hud-top-offset, 56px);
         right: max(8px, env(safe-area-inset-right));
         width: min(320px, calc(100vw - 16px));
-        max-height: calc(100vh - 120px);
+        max-height: calc(
+          100vh - var(--hud-top-offset, 56px) - var(--hud-bottom-offset, 120px) - 8px
+        );
         overflow-y: auto;
         padding: 10px 12px;
         display: flex;
@@ -554,9 +569,61 @@ import { HelpShortcutsComponent } from './help-shortcuts.component';
     `,
   ],
 })
-export class TopBarComponent {
+export class TopBarComponent implements OnDestroy {
   protected readonly store = inject(GravitationStore);
   protected readonly pwaUpdate = inject(PwaUpdateService);
+  private readonly desktopBarRef = viewChild<ElementRef<HTMLElement>>('desktopBar');
+  private readonly mobileBarRef = viewChild<ElementRef<HTMLElement>>('mobileBar');
+  private resizeObserver: ResizeObserver | null = null;
+  private readonly handleWindowResize = (): void => {
+    this.syncTopOffset();
+  };
+
+  public constructor() {
+    afterNextRender(() => {
+      if (typeof ResizeObserver !== 'undefined') {
+        this.resizeObserver = new ResizeObserver(() => this.syncTopOffset());
+        const desktop = this.desktopBarRef()?.nativeElement;
+        const mobile = this.mobileBarRef()?.nativeElement;
+        if (desktop !== undefined) {
+          this.resizeObserver.observe(desktop);
+        }
+        if (mobile !== undefined) {
+          this.resizeObserver.observe(mobile);
+        }
+      }
+      window.addEventListener('resize', this.handleWindowResize);
+      this.syncTopOffset();
+    });
+  }
+
+  public ngOnDestroy(): void {
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('resize', this.handleWindowResize);
+    }
+  }
+
+  private syncTopOffset(): void {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    const desktopRect = this.desktopBarRef()?.nativeElement.getBoundingClientRect();
+    const mobileRect = this.mobileBarRef()?.nativeElement.getBoundingClientRect();
+    const activeRect =
+      desktopRect !== undefined && desktopRect.height > 0
+        ? desktopRect
+        : mobileRect !== undefined && mobileRect.height > 0
+          ? mobileRect
+          : null;
+    if (activeRect !== null) {
+      document.documentElement.style.setProperty(
+        '--hud-top-offset',
+        `${Math.ceil(activeRect.bottom + 8)}px`,
+      );
+    }
+  }
   protected readonly scenarios = SCENARIO_OPTIONS;
   protected readonly placementEnum = PlacementMode;
   protected readonly scaleEnum = VisualScaleMode;

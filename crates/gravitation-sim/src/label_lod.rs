@@ -66,6 +66,7 @@ fn is_star_kind(kind: BodyKind) -> bool {
             | BodyKind::Pulsar
             | BodyKind::Magnetar
             | BodyKind::BlackHole
+            | BodyKind::Protostar
     )
 }
 

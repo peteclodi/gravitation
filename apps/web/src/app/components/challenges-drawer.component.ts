@@ -103,10 +103,12 @@ import { GravitationStore } from '../state/gravitation.store';
     `
       .drawer {
         position: fixed;
-        top: max(68px, calc(env(safe-area-inset-top) + 58px));
+        top: var(--hud-top-offset, 64px);
         right: max(12px, env(safe-area-inset-right));
         width: min(336px, calc(100vw - 24px));
-        max-height: calc(100vh - 190px);
+        max-height: calc(
+          100vh - var(--hud-top-offset, 64px) - var(--hud-bottom-offset, 140px) - 8px
+        );
         overflow-y: auto;
         padding: 12px 14px;
         z-index: 26;
@@ -114,10 +116,12 @@ import { GravitationStore } from '../state/gravitation.store';
 
       @media (max-width: 1024px), (max-height: 540px) {
         .drawer {
-          top: max(56px, calc(env(safe-area-inset-top) + 48px));
+          top: var(--hud-top-offset, 56px);
           right: max(8px, env(safe-area-inset-right));
           width: min(320px, calc(100vw - 16px));
-          max-height: calc(100vh - 135px);
+          max-height: calc(
+            100vh - var(--hud-top-offset, 56px) - var(--hud-bottom-offset, 120px) - 8px
+          );
           z-index: 30;
         }
       }

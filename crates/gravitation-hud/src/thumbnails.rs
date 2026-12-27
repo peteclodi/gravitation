@@ -229,6 +229,8 @@ fn shade_body_pixel(kind: BodyKind, nx: f32, ny: f32, layers: &[Vec<u8>]) -> [f3
             Some([0.96, 0.66, 0.24]),
             false,
         ),
+        BodyKind::Nebula => shade_nebula(nx, ny),
+        BodyKind::Protostar => shade_protostar(nx, ny),
         BodyKind::Custom => shade_textured_planet(
             nx,
             ny,
@@ -713,6 +715,50 @@ fn shade_procedural_moon(
             cb = (cb + rim_col[2] * f).min(1.0);
         }
         out = blend_over(out, [cr, cg, cb, mask]);
+    }
+    out
+}
+
+fn shade_nebula(nx: f32, ny: f32) -> [f32; 4] {
+    let r = nx.hypot(ny);
+    let swirl = 0.5 + 0.28 * (nx * 4.5 + ny * 3.8).sin() + 0.22 * (ny * 6.2 - nx * 5.1).cos();
+    let ion = (0.5 + 0.5 * (nx * 3.2 - ny * 4.4).sin()).clamp(0.0, 1.0);
+    let envelope = (1.0 - (r / 0.96).clamp(0.0, 1.0)).powf(1.35);
+    let alpha = (envelope * (0.45 + 0.55 * swirl)).clamp(0.0, 1.0);
+    if alpha <= 1e-4 {
+        return [0.0; 4];
+    }
+    let cr = lerp(0.96, 0.30, ion) * (0.65 + 0.35 * swirl);
+    let cg = lerp(0.36, 0.92, ion) * (0.55 + 0.45 * swirl);
+    let cb = lerp(0.72, 1.0, ion);
+    [
+        cr.clamp(0.0, 1.0),
+        cg.clamp(0.0, 1.0),
+        cb.clamp(0.0, 1.0),
+        alpha,
+    ]
+}
+
+fn shade_protostar(nx: f32, ny: f32) -> [f32; 4] {
+    let r = nx.hypot(ny);
+    let sr = 0.52;
+    let halo = (1.0 - ((r - sr) / 0.44).clamp(0.0, 1.0)).powf(2.0) * 0.72;
+    let mut out = [0.95 * halo, 0.40 * halo, 0.22 * halo, halo];
+    let mask = smoothstep(sr + 0.04, sr - 0.04, r);
+    if mask > 0.0 {
+        let sx = (nx / sr).clamp(-1.0, 1.0);
+        let sy = (ny / sr).clamp(-1.0, 1.0);
+        let sz = (1.0 - sx * sx - sy * sy).max(0.0).sqrt();
+        let turb = 0.5
+            + 0.28 * (sx * 10.0 + sy * 8.0).sin()
+            + 0.22 * (sy * 12.0 - sx * 9.0 + sz * 5.0).cos();
+        let t = (sz.powf(0.55) * 0.72 + 0.28 * turb).clamp(0.0, 1.0);
+        let col = [
+            lerp(0.84, 1.0, t),
+            lerp(0.28, 0.90, t),
+            lerp(0.14, 0.58, t * t),
+        ];
+        out = blend_over(out, [col[0], col[1], col[2], mask]);
     }
     out
 }

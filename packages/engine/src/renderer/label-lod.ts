@@ -54,7 +54,8 @@ function isStarKind(kind: BodyKind): boolean {
     kind === BodyKind.NeutronStar ||
     kind === BodyKind.Pulsar ||
     kind === BodyKind.Magnetar ||
-    kind === BodyKind.BlackHole
+    kind === BodyKind.BlackHole ||
+    kind === BodyKind.Protostar
   );
 }
 
