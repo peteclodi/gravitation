@@ -1,30 +1,258 @@
-name: Build & Verify Gravitation (Web PWA, Native Windows, Crostini Linux, Native Android APK)
+name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:
+    inputs:
+      upload_artifacts:
+        description: Upload built Web PWA and native installer artifacts for deploy handoff
+        required: false
+        type: boolean
+        default: false
+      force_all:
+        description: Force all CI jobs to run regardless of changed paths
+        required: false
+        type: boolean
+        default: false
+      build_all_native_if_any_native:
+        description: Build all native targets when any native target changes so rolling releases stay complete
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      run_web_build:
+        description: Whether the Web PWA build ran and should be deployed
+        value: ${{ jobs.detect.outputs.run_web_build }}
+      run_windows:
+        description: Whether the Windows native build ran
+        value: ${{ jobs.detect.outputs.run_windows }}
+      run_linux:
+        description: Whether the Linux Chromebook Crostini build ran
+        value: ${{ jobs.detect.outputs.run_linux }}
+      run_android:
+        description: Whether the Android / Fire HD 10 APK build ran
+        value: ${{ jobs.detect.outputs.run_android }}
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  verify:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      run_web: ${{ steps.paths.outputs.run_web }}
+      run_web_build: ${{ steps.paths.outputs.run_web_build }}
+      run_wasm: ${{ steps.paths.outputs.run_wasm }}
+      run_rust: ${{ steps.paths.outputs.run_rust }}
+      run_windows: ${{ steps.paths.outputs.run_windows }}
+      run_linux: ${{ steps.paths.outputs.run_linux }}
+      run_android: ${{ steps.paths.outputs.run_android }}
+      run_e2e: ${{ steps.paths.outputs.run_e2e }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate workflow YAML and SHA pinning
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys, yaml
+
+          sha_re = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+          errors = []
+
+          def walk(node, where):
+              if isinstance(node, dict):
+                  for k, v in node.items():
+                      if k == "uses" and isinstance(v, str):
+                          if not v.startswith("./") and not sha_re.match(v):
+                              errors.append(f"{where}: unpinned external action '{v}'")
+                      else:
+                          walk(v, f"{where}.{k}")
+              elif isinstance(node, list):
+                  for i, item in enumerate(node):
+                      walk(item, f"{where}[{i}]")
+
+          wf_dir = pathlib.Path(".github/workflows")
+          files = sorted(wf_dir.glob("*.yml")) + sorted(wf_dir.glob("*.yaml"))
+          if not files:
+              errors.append("No workflow files found under .github/workflows")
+          for wf in files:
+              try:
+                  doc = yaml.safe_load(wf.read_text(encoding="utf-8"))
+              except yaml.YAMLError as exc:
+                  errors.append(f"{wf}: invalid YAML: {exc}")
+                  continue
+              walk(doc, str(wf))
+
+          if errors:
+              for err in errors:
+                  print(f"ERROR: {err}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Validated {len(files)} workflow file(s): all external actions pinned to 40-char SHAs.")
+          PY
+
+      - name: Detect changed paths
+        id: paths
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+          FORCE_ALL: ${{ inputs.force_all }}
+          BUILD_ALL_NATIVE_IF_ANY: ${{ inputs.build_all_native_if_any_native }}
+        run: |
+          set -euo pipefail
+
+          run_all=false
+          run_web=false
+          run_web_build=false
+          run_wasm=false
+          run_rust=false
+          run_windows=false
+          run_linux=false
+          run_android=false
+          run_e2e=false
+          changed_files=""
+
+          if [[ "${FORCE_ALL:-false}" == "true" || "${EVENT_NAME:-}" == "workflow_dispatch" ]]; then
+            run_all=true
+          elif [[ -n "${DRY_RUN_FILES+x}" ]]; then
+            changed_files="${DRY_RUN_FILES}"
+          elif [[ "${EVENT_NAME:-}" == "pull_request" ]]; then
+            base_sha="$(git merge-base "origin/${BASE_REF}" HEAD 2>/dev/null || true)"
+            if [[ -z "${base_sha}" ]]; then
+              echo "Could not resolve merge-base against origin/${BASE_REF}; running all jobs."
+              run_all=true
+            else
+              changed_files="$(git diff --name-only "${base_sha}" HEAD || true)"
+            fi
+          elif [[ "${EVENT_NAME:-}" == "push" ]]; then
+            zero_sha="0000000000000000000000000000000000000000"
+            if [[ -n "${BEFORE_SHA:-}" && "${BEFORE_SHA}" != "${zero_sha}" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              changed_files="$(git diff --name-only "${BEFORE_SHA}" HEAD || true)"
+            else
+              echo "Before SHA missing or unavailable; running all jobs."
+              run_all=true
+            fi
+          else
+            echo "Unhandled event '${EVENT_NAME:-}'; running all jobs."
+            run_all=true
+          fi
+
+          if [[ "${run_all}" == "false" && -z "${DRY_RUN_FILES+x}" && -z "${changed_files}" ]]; then
+            echo "Empty diff detected; falling back to running all jobs."
+            run_all=true
+          fi
+
+          if [[ "${run_all}" == "false" ]]; then
+            while IFS= read -r file; do
+              [[ -z "${file}" ]] && continue
+              case "${file}" in
+                .github/*|docs/*|*.md|.gitignore|.prettierignore|.githooks/*|LICENSE*)
+                  ;;
+                e2e/*|playwright.config.ts)
+                  run_e2e=true
+                  ;;
+                *.spec.ts|*.test.ts|vitest.config.ts)
+                  run_web=true
+                  ;;
+                crates/gravitation-wasm/*|vendor/bug-smasher/crates/bug-smasher-wasm/*)
+                  run_rust=true
+                  run_wasm=true
+                  run_web=true
+                  run_web_build=true
+                  run_e2e=true
+                  ;;
+                crates/gravitation-core/*|crates/gravitation-sim/*|Cargo.toml|Cargo.lock)
+                  run_rust=true
+                  run_wasm=true
+                  run_web=true
+                  run_web_build=true
+                  run_e2e=true
+                  run_windows=true
+                  run_linux=true
+                  run_android=true
+                  ;;
+                crates/gravitation-render-wgpu/*|crates/gravitation-audio/*|crates/gravitation-hud/*|vendor/bug-smasher/crates/bug-smasher-rust/*|assets/*)
+                  run_rust=true
+                  run_windows=true
+                  run_linux=true
+                  run_android=true
+                  ;;
+                apps/desktop-native/wix/*)
+                  run_windows=true
+                  ;;
+                apps/desktop-native/*)
+                  run_rust=true
+                  run_windows=true
+                  run_linux=true
+                  ;;
+                apps/android-native/*)
+                  run_rust=true
+                  run_android=true
+                  ;;
+                apps/web/*|packages/*|vendor/bug-smasher/packages/*|scripts/verify-ports.mjs|scripts/sync-wasm.mjs|scripts/sync-bug-smasher.mjs|scripts/write-bug-smasher-config.mjs|scripts/stage-downloads.mjs|ports.json|package.json|package-lock.json|tsconfig.json|tsconfig.base.json|eslint.config.mjs|.prettierrc.json|firebase.json|.firebaserc)
+                  run_web=true
+                  run_web_build=true
+                  run_e2e=true
+                  ;;
+                Makefile)
+                  run_web=true
+                  run_rust=true
+                  ;;
+                *)
+                  echo "Unrecognized changed path '${file}'; enabling all jobs."
+                  run_all=true
+                  break
+                  ;;
+              esac
+            done <<< "${changed_files}"
+          fi
+
+          if [[ "${run_all}" == "true" ]]; then
+            run_web=true
+            run_web_build=true
+            run_wasm=true
+            run_rust=true
+            run_windows=true
+            run_linux=true
+            run_android=true
+            run_e2e=true
+          fi
+
+          if [[ "${BUILD_ALL_NATIVE_IF_ANY:-false}" == "true" ]]; then
+            if [[ "${run_windows}" == "true" || "${run_linux}" == "true" || "${run_android}" == "true" ]]; then
+              run_windows=true
+              run_linux=true
+              run_android=true
+            fi
+          fi
+
+          {
+            echo "run_web=${run_web}"
+            echo "run_web_build=${run_web_build}"
+            echo "run_wasm=${run_wasm}"
+            echo "run_rust=${run_rust}"
+            echo "run_windows=${run_windows}"
+            echo "run_linux=${run_linux}"
+            echo "run_android=${run_android}"
+            echo "run_e2e=${run_e2e}"
+          } | tee -a "${GITHUB_OUTPUT}"
+
+  rust-check:
+    needs: [detect]
+    if: needs.detect.outputs.run_rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-          cache: npm
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
@@ -33,37 +261,87 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - uses: taiki-e/install-action@83cfd791da2f2800b05715b423fd526ec5bc9656 # wasm-pack, cargo-audit
+      - uses: taiki-e/install-action@83cfd791da2f2800b05715b423fd526ec5bc9656 # cargo-audit
         with:
-          tool: wasm-pack,cargo-audit
+          tool: cargo-audit
+
+      - name: Rust format check
+        run: cargo fmt --all -- --check
+
+      - name: Rust clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Rust typecheck (workspace + wasm32)
+        run: |
+          cargo check --workspace --all-targets
+          cargo check -p gravitation-core -p gravitation-sim -p gravitation-wasm --target wasm32-unknown-unknown
+
+      - name: Rust release tests
+        run: cargo test --workspace --release
+
+      - name: Cargo security audit
+        run: cargo audit
+
+  web-check:
+    needs: [detect]
+    if: needs.detect.outputs.run_web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
 
       - name: Install web dependencies
         run: npm ci
 
+      - name: Cache compiled WASM package
+        id: wasm-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: crates/gravitation-wasm/pkg
+          key: wasm-pkg-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/gravitation-core/**', 'crates/gravitation-sim/**', 'crates/gravitation-wasm/**', 'vendor/bug-smasher/crates/bug-smasher-wasm/**') }}
+
+      - if: steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - if: steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - if: steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@83cfd791da2f2800b05715b423fd526ec5bc9656 # wasm-pack
+        with:
+          tool: wasm-pack
+
       - name: Build WASM SIMD core
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
         run: npm run wasm:build
 
       - name: Verify port governance
         run: node scripts/verify-ports.mjs
 
-      - name: Format check
-        run: make format-check
+      - name: Web format check
+        run: npm run format:check
 
-      - name: Lint
-        run: make lint
+      - name: Web lint
+        run: npm run lint
 
-      - name: Typecheck
-        run: make typecheck
+      - name: Web typecheck
+        run: npm run typecheck
 
-      - name: Test (Rust release + Vitest)
-        run: make test
+      - name: Web unit tests (Vitest)
+        run: npm run test
 
-      - name: Security dependency audit (npm + cargo)
-        run: |
-          npm audit --omit=dev --audit-level=high
-          cargo audit
+      - name: npm production security audit
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Generate Bug Smasher runtime config (when configured)
+        if: needs.detect.outputs.run_web_build == 'true'
         env:
           BUG_SMASHER_ENDPOINT: ${{ secrets.BUG_SMASHER_ENDPOINT }}
           BUG_SMASHER_INGEST_KEY: ${{ secrets.BUG_SMASHER_INGEST_KEY }}
@@ -71,6 +349,7 @@ jobs:
         run: npm run config:bug-smasher
 
       - name: Build Angular 22 PWA
+        if: needs.detect.outputs.run_web_build == 'true'
         env:
           BUG_SMASHER_APP_VERSION: "2.0.${{ github.run_number }}"
           GRAVITATION_APP_VERSION: "2.0.${{ github.run_number }}"
@@ -78,15 +357,86 @@ jobs:
         run: npm run build:web
 
       - name: Upload built Web PWA artifact
-        if: github.event_name != 'pull_request'
+        if: needs.detect.outputs.run_web_build == 'true' && (inputs.upload_artifacts == true || needs.detect.outputs.run_e2e == 'true')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-web-dist
           path: apps/web/dist/gravitation/browser
           retention-days: 1
 
+  e2e:
+    needs: [detect, web-check]
+    if: always() && needs.detect.outputs.run_e2e == 'true' && (needs.web-check.result == 'success' || needs.web-check.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download pre-built Web PWA artifact
+        if: needs.web-check.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gravitation-web-dist
+          path: apps/web/dist/gravitation/browser
+
+      - name: Cache compiled WASM package (fallback build)
+        if: needs.web-check.result != 'success'
+        id: wasm-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: crates/gravitation-wasm/pkg
+          key: wasm-pkg-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/gravitation-core/**', 'crates/gravitation-sim/**', 'crates/gravitation-wasm/**', 'vendor/bug-smasher/crates/bug-smasher-wasm/**') }}
+
+      - if: needs.web-check.result != 'success' && steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - if: needs.web-check.result != 'success' && steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - if: needs.web-check.result != 'success' && steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@83cfd791da2f2800b05715b423fd526ec5bc9656 # wasm-pack
+        with:
+          tool: wasm-pack
+
+      - name: Build WASM SIMD core (fallback)
+        if: needs.web-check.result != 'success' && steps.wasm-cache.outputs.cache-hit != 'true'
+        run: npm run wasm:build
+
+      - name: Build Angular 22 PWA (fallback)
+        if: needs.web-check.result != 'success'
+        run: npm run build:web
+
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium system deps (cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+
+      - name: Install Playwright Chromium and system deps (cache miss)
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E smoke suite
+        run: npm run test:e2e
+
   build-windows-native:
-    needs: verify
+    needs: [detect, rust-check]
+    if: always() && needs.detect.outputs.run_windows == 'true' && (needs.rust-check.result == 'success' || needs.rust-check.result == 'skipped')
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -232,7 +582,7 @@ jobs:
           }
 
       - name: Upload native Windows build
-        if: github.event_name != 'pull_request'
+        if: inputs.upload_artifacts == true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-windows-native
@@ -257,7 +607,8 @@ jobs:
             dist-windows/dumps/*.dmp
 
   build-linux-chromebook-crostini:
-    needs: verify
+    needs: [detect, rust-check]
+    if: always() && needs.detect.outputs.run_linux == 'true' && (needs.rust-check.result == 'success' || needs.rust-check.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -311,7 +662,7 @@ jobs:
           dpkg-deb --build pkg-deb "dist-linux/${DEB_FILENAME}"
 
       - name: Upload native Linux / Chromebook Crostini package
-        if: github.event_name != 'pull_request'
+        if: inputs.upload_artifacts == true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-linux-chromebook-crostini
@@ -321,7 +672,8 @@ jobs:
             dist-linux/gravitation_*_amd64.deb
 
   build-android-fire-hd10-chromebook-apk:
-    needs: verify
+    needs: [detect, rust-check]
+    if: always() && needs.detect.outputs.run_android == 'true' && (needs.rust-check.result == 'success' || needs.rust-check.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -388,156 +740,56 @@ jobs:
         run: rm -f "${RUNNER_TEMP}/release.jks"
 
       - name: Upload Fire HD 10 & Intel Chromebook Native APK
-        if: github.event_name != 'pull_request'
+        if: inputs.upload_artifacts == true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gravitation-fire-hd10-chromebook-apk
           retention-days: 1
           path: gravitation-fire-hd10-chromebook-native.apk
 
-  deploy-firebase-downloads:
+  ci-gate:
+    name: CI Gate
     needs:
       [
-        verify,
+        detect,
+        rust-check,
+        web-check,
+        e2e,
         build-windows-native,
         build-linux-chromebook-crostini,
         build-android-fire-hd10-chromebook-apk,
       ]
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    concurrency:
-      group: deploy-firebase-downloads-main
-      cancel-in-progress: false
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-
-      - name: Download native Windows artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: gravitation-windows-native
-          path: .tmp-downloads/windows
-
-      - name: Download native Linux Chromebook artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: gravitation-linux-chromebook-crostini
-          path: .tmp-downloads/linux
-
-      - name: Download native Android / Fire HD 10 APK artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: gravitation-fire-hd10-chromebook-apk
-          path: .tmp-downloads/android
-
-      - name: Stage native installers & generate manifest.json
-        run: |
-          node scripts/stage-downloads.mjs \
-            --input-dir .tmp-downloads \
-            --output-dir dist-downloads \
-            --firebase-dir dist-downloads-firebase \
-            --commit-sha "$GITHUB_SHA" \
-            --run-id "$GITHUB_RUN_ID" \
-            --run-number "$GITHUB_RUN_NUMBER" \
-            --version "2.0.${GITHUB_RUN_NUMBER}"
-
-      - name: Check public releases repository token
-        id: check_release_token
+      - name: Verify all CI jobs succeeded or were skipped
         env:
-          RELEASES_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
-        run: |
-          if [ -z "${RELEASES_TOKEN}" ]; then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Secret RELEASES_REPO_TOKEN is not set yet. Add a fine-grained PAT with Contents: read/write on peteclodi/gravitation-releases to auto-publish public native installers."
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Publish rolling latest release to peteclodi/gravitation-releases
-        if: steps.check_release_token.outputs.configured == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
-        run: |
-          SHORT_SHA="${GITHUB_SHA:0:7}"
-          BUILT_UTC="$(date -u '+%Y-%m-%d %H:%M UTC')"
-          TITLE="Gravitation v2.0.${GITHUB_RUN_NUMBER} (${SHORT_SHA})"
-          NOTES="Automated native builds for Windows (x64 .msi / .exe), Amazon Fire HD 10 & Android (.apk), and Intel Chromebook Linux (.deb) from commit ${SHORT_SHA} (Build #${GITHUB_RUN_NUMBER}, CI run ${GITHUB_RUN_ID}, built ${BUILT_UTC}). Browse with install guides at https://gravitation-8f550.web.app/downloads"
-          if gh release view latest --repo peteclodi/gravitation-releases >/dev/null 2>&1; then
-            gh release delete latest --repo peteclodi/gravitation-releases --yes --cleanup-tag
-          fi
-          gh release create latest dist-downloads/* \
-            --repo peteclodi/gravitation-releases \
-            --target main \
-            --title "$TITLE" \
-            --notes "$NOTES" \
-            --latest
-
-      - name: Check Firebase service account secret
-        # Keyless OIDC/WIF migration pending: once GCP_WORKLOAD_IDENTITY_PROVIDER and
-        # GCP_SERVICE_ACCOUNT_EMAIL repo vars/secrets are configured, grant `id-token: write`
-        # to this job, authenticate via google-github-actions/auth (SHA-pinned), and remove
-        # FIREBASE_SERVICE_ACCOUNT_GRAVITATION_8F550.
-        id: check_sa
-        env:
-          FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_GRAVITATION_8F550 }}
-        run: |
-          if [ -z "${FIREBASE_SA}" ]; then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Secret FIREBASE_SERVICE_ACCOUNT_GRAVITATION_8F550 is not set yet. Add it under Settings > Secrets and variables > Actions to enable automatic Firebase Hosting deploys."
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Download built web PWA
-        if: steps.check_sa.outputs.configured == 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: gravitation-web-dist
-          path: apps/web/dist/gravitation/browser
-
-      - name: Deploy web PWA & downloads manifest to Firebase Hosting
-        if: steps.check_sa.outputs.configured == 'true'
-        env:
-          FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_GRAVITATION_8F550 }}
-        run: |
-          SA_FILE="${RUNNER_TEMP}/firebase-sa.json"
-          printf '%s' "${FIREBASE_SA}" > "${SA_FILE}"
-          chmod 600 "${SA_FILE}"
-          GOOGLE_APPLICATION_CREDENTIALS="${SA_FILE}" \
-            npx -y firebase-tools@latest deploy \
-            --only hosting:downloads,hosting:web \
-            --project gravitation-8f550 \
-            --non-interactive
-
-      - name: Clean up temporary Firebase credential
-        if: always()
-        run: rm -f "${RUNNER_TEMP}/firebase-sa.json"
-
-      - name: Post-deploy HTTP, security-header & cache-policy smoke check
-        if: steps.check_sa.outputs.configured == 'true'
+          RES_DETECT: ${{ needs.detect.result }}
+          RES_RUST: ${{ needs.rust-check.result }}
+          RES_WEB: ${{ needs.web-check.result }}
+          RES_E2E: ${{ needs.e2e.result }}
+          RES_WIN: ${{ needs.build-windows-native.result }}
+          RES_LINUX: ${{ needs.build-linux-chromebook-crostini.result }}
+          RES_ANDROID: ${{ needs.build-android-fire-hd10-chromebook-apk.result }}
         run: |
           set -euo pipefail
-          URL="https://gravitation-8f550.web.app"
-          echo "Checking headers on ${URL}/"
-          HEADERS="$(curl -fsSI "${URL}/")"
-          echo "${HEADERS}"
-          echo "${HEADERS}" | grep -qi "^content-security-policy:"
-          echo "${HEADERS}" | grep -qi "^strict-transport-security:"
-          echo "${HEADERS}" | grep -qi "^x-frame-options: *DENY"
-          echo "${HEADERS}" | grep -qi "^cache-control:.*no-store"
-
-          echo "Checking unhashed asset cache policy on ${URL}/icons/gravitation.svg"
-          ICON_HEADERS="$(curl -fsSI "${URL}/icons/gravitation.svg")"
-          echo "${ICON_HEADERS}"
-          if echo "${ICON_HEADERS}" | grep -qi "^cache-control:.*immutable"; then
-            echo "ERROR: unhashed icon must not be marked immutable"
+          echo "detect=${RES_DETECT} rust-check=${RES_RUST} web-check=${RES_WEB} e2e=${RES_E2E} windows=${RES_WIN} linux=${RES_LINUX} android=${RES_ANDROID}"
+          if [[ "${RES_DETECT}" != "success" ]]; then
+            echo "ERROR: detect job did not succeed (${RES_DETECT})"
             exit 1
           fi
-
-          echo "Checking downloads route ${URL}/downloads"
-          curl -fsSI "${URL}/downloads" | grep -qi "^content-security-policy:"
-          echo "Post-deploy smoke checks passed."
+          for pair in \
+            "rust-check=${RES_RUST}" \
+            "web-check=${RES_WEB}" \
+            "e2e=${RES_E2E}" \
+            "build-windows-native=${RES_WIN}" \
+            "build-linux-chromebook-crostini=${RES_LINUX}" \
+            "build-android-fire-hd10-chromebook-apk=${RES_ANDROID}"; do
+            val="${pair#*=}"
+            if [[ "${val}" != "success" && "${val}" != "skipped" ]]; then
+              echo "ERROR: job ${pair%%=*} ended with status '${val}'"
+              exit 1
+            fi
+          done
+          echo "CI Gate passed."

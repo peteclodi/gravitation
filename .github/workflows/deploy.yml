@@ -1,0 +1,207 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/web/**'
+      - 'apps/desktop-native/**'
+      - 'apps/android-native/**'
+      - 'packages/**'
+      - 'crates/**'
+      - 'vendor/bug-smasher/**'
+      - 'assets/**'
+      - 'scripts/verify-ports.mjs'
+      - 'scripts/sync-wasm.mjs'
+      - 'scripts/sync-bug-smasher.mjs'
+      - 'scripts/write-bug-smasher-config.mjs'
+      - 'scripts/stage-downloads.mjs'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'ports.json'
+      - 'tsconfig.json'
+      - 'tsconfig.base.json'
+      - 'firebase.json'
+      - '.firebaserc'
+      - '!**/*.spec.ts'
+      - '!**/*.test.ts'
+      - '!**/*.stories.ts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    with:
+      upload_artifacts: true
+      force_all: ${{ github.event_name == 'workflow_dispatch' }}
+      build_all_native_if_any_native: true
+    secrets: inherit
+
+  deploy-firebase-downloads:
+    needs: [ci]
+    if: >-
+      needs.ci.outputs.run_web_build == 'true' ||
+      needs.ci.outputs.run_windows == 'true' ||
+      needs.ci.outputs.run_linux == 'true' ||
+      needs.ci.outputs.run_android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+
+      - name: Download native Windows artifact
+        if: needs.ci.outputs.run_windows == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gravitation-windows-native
+          path: .tmp-downloads/windows
+
+      - name: Download native Linux Chromebook artifact
+        if: needs.ci.outputs.run_linux == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gravitation-linux-chromebook-crostini
+          path: .tmp-downloads/linux
+
+      - name: Download native Android / Fire HD 10 APK artifact
+        if: needs.ci.outputs.run_android == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gravitation-fire-hd10-chromebook-apk
+          path: .tmp-downloads/android
+
+      - name: Stage native installers & generate manifest.json
+        if: >-
+          needs.ci.outputs.run_windows == 'true' ||
+          needs.ci.outputs.run_linux == 'true' ||
+          needs.ci.outputs.run_android == 'true'
+        run: |
+          node scripts/stage-downloads.mjs \
+            --input-dir .tmp-downloads \
+            --output-dir dist-downloads \
+            --firebase-dir dist-downloads-firebase \
+            --commit-sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-number "$GITHUB_RUN_NUMBER" \
+            --version "2.0.${GITHUB_RUN_NUMBER}"
+
+      - name: Publish rolling latest release to peteclodi/gravitation-releases
+        if: >-
+          needs.ci.outputs.run_windows == 'true' ||
+          needs.ci.outputs.run_linux == 'true' ||
+          needs.ci.outputs.run_android == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        run: |
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::warning::Secret RELEASES_REPO_TOKEN is not set yet. Skipping public release publication."
+            exit 0
+          fi
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          BUILT_UTC="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          TITLE="Gravitation v2.0.${GITHUB_RUN_NUMBER} (${SHORT_SHA})"
+          NOTES="Automated native builds for Windows (x64 .msi / .exe), Amazon Fire HD 10 & Android (.apk), and Intel Chromebook Linux (.deb) from commit ${SHORT_SHA} (Build #${GITHUB_RUN_NUMBER}, CI run ${GITHUB_RUN_ID}, built ${BUILT_UTC}). Browse with install guides at https://gravitation-8f550.web.app/downloads"
+          if gh release view latest --repo peteclodi/gravitation-releases >/dev/null 2>&1; then
+            gh release delete latest --repo peteclodi/gravitation-releases --yes --cleanup-tag
+          fi
+          gh release create latest dist-downloads/* \
+            --repo peteclodi/gravitation-releases \
+            --target main \
+            --title "$TITLE" \
+            --notes "$NOTES" \
+            --latest
+
+      - name: Download built web PWA
+        if: needs.ci.outputs.run_web_build == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gravitation-web-dist
+          path: apps/web/dist/gravitation/browser
+
+      - name: Deploy targeted sites to Firebase Hosting
+        # Keyless OIDC/WIF migration pending: once GCP_WORKLOAD_IDENTITY_PROVIDER and
+        # GCP_SERVICE_ACCOUNT_EMAIL repo vars/secrets are configured, grant `id-token: write`
+        # to this job, authenticate via google-github-actions/auth (SHA-pinned), and remove
+        # FIREBASE_SERVICE_ACCOUNT_GRAVITATION_8F550.
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_GRAVITATION_8F550 }}
+          DEPLOY_WEB: ${{ needs.ci.outputs.run_web_build }}
+          RUN_WINDOWS: ${{ needs.ci.outputs.run_windows }}
+          RUN_LINUX: ${{ needs.ci.outputs.run_linux }}
+          RUN_ANDROID: ${{ needs.ci.outputs.run_android }}
+        run: |
+          if [ -z "${FIREBASE_SA:-}" ]; then
+            echo "::warning::Secret FIREBASE_SERVICE_ACCOUNT_GRAVITATION_8F550 is not set yet. Skipping Firebase Hosting deploy."
+            exit 0
+          fi
+          DEPLOY_DOWNLOADS="false"
+          if [ "${RUN_WINDOWS}" = "true" ] || [ "${RUN_LINUX}" = "true" ] || [ "${RUN_ANDROID}" = "true" ]; then
+            DEPLOY_DOWNLOADS="true"
+          fi
+          TARGETS=""
+          if [ "${DEPLOY_DOWNLOADS}" = "true" ] && [ "${DEPLOY_WEB}" = "true" ]; then
+            TARGETS="hosting:downloads,hosting:web"
+          elif [ "${DEPLOY_DOWNLOADS}" = "true" ]; then
+            TARGETS="hosting:downloads"
+          elif [ "${DEPLOY_WEB}" = "true" ]; then
+            TARGETS="hosting:web"
+          else
+            echo "No Firebase Hosting targets selected; skipping deploy."
+            exit 0
+          fi
+          SA_FILE="${RUNNER_TEMP}/firebase-sa.json"
+          printf '%s' "${FIREBASE_SA}" > "${SA_FILE}"
+          chmod 600 "${SA_FILE}"
+          GOOGLE_APPLICATION_CREDENTIALS="${SA_FILE}" \
+            npx -y firebase-tools@latest deploy \
+            --only "${TARGETS}" \
+            --project gravitation-8f550 \
+            --non-interactive
+
+      - name: Clean up temporary Firebase credential
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/firebase-sa.json"
+
+      - name: Post-deploy HTTP, security-header & cache-policy smoke check
+        if: needs.ci.outputs.run_web_build == 'true'
+        env:
+          FIREBASE_SA_SET: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_GRAVITATION_8F550 != '' }}
+        run: |
+          set -euo pipefail
+          if [ "${FIREBASE_SA_SET}" != "true" ]; then
+            echo "Firebase deploy secret unset; skipping live smoke check."
+            exit 0
+          fi
+          URL="https://gravitation-8f550.web.app"
+          echo "Checking headers on ${URL}/"
+          HEADERS="$(curl -fsSI "${URL}/")"
+          echo "${HEADERS}"
+          echo "${HEADERS}" | grep -qi "^content-security-policy:"
+          echo "${HEADERS}" | grep -qi "^strict-transport-security:"
+          echo "${HEADERS}" | grep -qi "^x-frame-options: *DENY"
+          echo "${HEADERS}" | grep -qi "^cache-control:.*no-store"
+
+          echo "Checking unhashed asset cache policy on ${URL}/icons/gravitation.svg"
+          ICON_HEADERS="$(curl -fsSI "${URL}/icons/gravitation.svg")"
+          echo "${ICON_HEADERS}"
+          if echo "${ICON_HEADERS}" | grep -qi "^cache-control:.*immutable"; then
+            echo "ERROR: unhashed icon must not be marked immutable"
+            exit 1
+          fi
+
+          echo "Checking downloads route ${URL}/downloads"
+          curl -fsSI "${URL}/downloads" | grep -qi "^content-security-policy:"
+          echo "Post-deploy smoke checks passed."
